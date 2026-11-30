@@ -3,26 +3,27 @@ rules_version = '2';
 /**
  * ==============================================================================
  * FIRESTORE SECURITY RULES - ASHTATIC INTERNET SOLUTION
- * Project ID   : ashetic-93d32
+ * Project ID    : ashetic-93d32
  * Storage Bucket: ashetic-93d32.firebasestorage.app
- * Terakhir Diperbarui : 22 November 2026 (Fitur Lapor Gangguan Jaringan)
+ * Terakhir Diperbarui : 30 November 2026 (Fix: Tambah Registrasi Manual Admin)
  * ==============================================================================
  * Aturan keamanan Cloud Firestore untuk:
- * 1. Pendaftaran Pasang Baru (Formulir Publik)
- * 2. Lacak Status Tiket & Cari via Nomor HP (Tracking Publik)
- * 3. Pengaturan Nama WiFi (SSID) & Kata Sandi (Password) oleh Pelanggan
- * 4. Pemantauan & Blokir Perangkat Pengguna WiFi (wifiDevices) via ID Langganan
- * 5. Input & Pengelolaan Daftar Pengguna WiFi Pelanggan oleh Admin
- * 6. Lapor Gangguan Jaringan (Kendala Internet, Lemot, Putus, Ganti Sandi)
- * 7. Pengelolaan Status Laporan & Penugasan Teknisi oleh Admin
- * 8. Hapus Data Permanen dari Database oleh Admin
+ * 1. Pendaftaran Pasang Baru (Formulir Publik di Web Utama)
+ * 2. Tambah Registrasi Manual oleh Admin di Panel Admin (Bebas status awal)
+ * 3. Lacak Status Tiket & Cari via Nomor HP / ID Langganan (Tracking Publik)
+ * 4. Pengaturan Nama WiFi (SSID) & Kata Sandi (Password) oleh Pelanggan
+ * 5. Pemantauan & Blokir Perangkat Pengguna WiFi (wifiDevices) via ID Langganan
+ * 6. Input & Pengelolaan Daftar Pengguna WiFi Pelanggan oleh Admin
+ * 7. Lapor Gangguan Jaringan (Kendala Internet, Lemot, Putus, Ganti Sandi)
+ * 8. Pengelolaan Status Laporan & Penugasan Teknisi oleh Admin
+ * 9. Hapus Data Permanen dari Database oleh Admin
  *
  * CARA MEMASANG RULES INI DI FIREBASE CONSOLE:
  * 1. Buka https://console.firebase.google.com/
  * 2. Masuk ke project "ashetic-93d32"
  * 3. Di menu sebelah kiri, klik "Firestore Database"
  * 4. Klik tab "Rules" di bagian atas
- * 5. Hapus rules yang lama, lalu Paste seluruh isi kode ini
+ * 5. Hapus semua rules yang lama, lalu Paste seluruh isi kode file ini
  * 6. Klik tombol "Publish" (Publikasikan)
  * ==============================================================================
  */
@@ -36,6 +37,8 @@ service cloud.firestore {
     match /registrations/{ticketId} {
 
       // A. CREATE (Pendaftaran Baru Pengunjung & Input Manual Admin):
+      //    - Mengizinkan pembuatan tiket baru baik dari web utama maupun admin
+      //    - Tidak membatasi status awal (bisa langsung 'terverifikasi', 'selesai', dll)
       allow create: if request.resource.data.keys().hasAll([
                         'ticketId', 'fullName', 'phone', 'email', 'packageId', 
                         'address', 'status', 'createdAt'
@@ -46,12 +49,17 @@ service cloud.firestore {
                       && request.resource.data.phone.size() >= 9;
 
       // B. READ (Lacak Status, Cek Pengguna WiFi, & Pencarian Admin):
+      //    - Pelanggan melacak via Nomor Tiket (ASH-YYMM-XXXX) atau ID Langganan
+      //    - Admin memuat seluruh data pelanggan di dashboard
       allow read: if true;
 
       // C. UPDATE (Update Status, SSID/Password, & Perangkat Terhubung):
+      //    - Admin mengubah status penanganan, teknisi, dan catatan
+      //    - Pelanggan mengganti nama WiFi dan sandi
       allow update: if true;
 
       // D. DELETE (Hapus Permanen):
+      //    - Tombol hapus permanen di panel admin
       allow delete: if true;
 
       // Sub-koleksi untuk perangkat terhubung jika router melakukan sync terpisah
