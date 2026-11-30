@@ -1,5 +1,5 @@
 // Ashtatic Internet Solution - WiFi Manager & Connected Devices Script
-import { getWifiDevicesBySubscription, updateWifiCredentials, saveWifiDevices } from "./firebase-config.js";
+import { getWifiDevicesBySubscription, updateWifiCredentials, saveWifiDevices, calculateSubscriptionDuration } from "./firebase-config.js";
 import { showToast } from "./toast.js";
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -74,8 +74,13 @@ document.addEventListener("DOMContentLoaded", () => {
     // Header & Identitas
     const elName = document.getElementById("dispCustomerName");
     const elSub = document.getElementById("dispSubId");
+    const elDur = document.getElementById("dispDuration");
     if (elName) elName.innerText = data.fullName || "Pelanggan Wifi AirPro";
     if (elSub) elSub.innerText = subId;
+    if (elDur) {
+      const dur = calculateSubscriptionDuration(data.createdAt, data.ticketId);
+      elDur.innerText = dur.label;
+    }
 
     // WiFi Info Box
     const elSSID = document.getElementById("currWifiSSID");

@@ -1,5 +1,5 @@
 // Ashtatic Internet Solution - Tracking Status Script
-import { trackRegistration, saveWifiConfiguration } from "./firebase-config.js";
+import { trackRegistration, saveWifiConfiguration, calculateSubscriptionDuration } from "./firebase-config.js";
 import { showToast } from "./toast.js";
 import { ASHTATIC_LOGO_PNG } from "./ashtatic-logo-data.js";
 
@@ -72,6 +72,40 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  let trackingDurationTimer = null;
+
+  function updateTrackingDurationUI(data) {
+    if (!data) return;
+    const dur = calculateSubscriptionDuration(data.createdAt, data.ticketId);
+
+    const resDurElem = document.getElementById("resDuration");
+    const resDurDetail = document.getElementById("resDurationDetail");
+    if (resDurElem) {
+      resDurElem.innerText = dur.label;
+    }
+    if (resDurDetail) {
+      resDurDetail.innerText = `Aktif sejak ${dur.startReadable}`;
+    }
+
+    const contractDurElem = document.getElementById("contractDuration");
+    const contractDurDetail = document.getElementById("contractDurationDetail");
+    if (contractDurElem) {
+      contractDurElem.innerText = dur.label;
+    }
+    if (contractDurDetail) {
+      const remainingDays = Math.max(0, 730 - dur.days);
+      contractDurDetail.innerText = `${dur.days} hari berjalan • ${remainingDays} hari tersisa`;
+    }
+  }
+
+  function startTrackingDurationTimer(data) {
+    if (trackingDurationTimer) clearInterval(trackingDurationTimer);
+    updateTrackingDurationUI(data);
+    trackingDurationTimer = setInterval(() => {
+      updateTrackingDurationUI(data);
+    }, 15000);
+  }
+
   function renderTrackingDetails(data) {
     if (!resultContainer) return;
 
@@ -84,6 +118,9 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("resPrice").innerText = data.packagePrice ? `Rp ${data.packagePrice.toLocaleString('id-ID')} / Bulan` : "Rp 180.000 / Bulan";
     document.getElementById("resAddress").innerText = data.address || "-";
     document.getElementById("resDate").innerText = data.createdAtReadable || (data.createdAt ? new Date(data.createdAt).toLocaleString('id-ID') : "-");
+
+    // Live Durasi Berlangganan
+    startTrackingDurationTimer(data);
     
     // Teknisi & Catatan
     const techElem = document.getElementById("resTechnician");

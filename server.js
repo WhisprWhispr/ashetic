@@ -283,11 +283,14 @@ app.get("/api/wifi/devices/:query", async (req, res) => {
           ticketId: matched.ticketId,
           subscriptionId: matched.subscriptionId,
           fullName: matched.fullName,
+          phone: matched.phone || "",
           packageName: matched.packageName || "Paket AirPro",
           packageSpeed: matched.packageSpeed || "150 Mbps",
           wifiSSID: matched.wifiSSID || "Ashtatic-AirPro",
           wifiPassword: matched.wifiPassword || "ashtatic2026",
           status: matched.status,
+          createdAt: matched.createdAt || new Date().toISOString(),
+          createdAtReadable: matched.createdAtReadable || "",
           wifiDevices: matched.wifiDevices || []
         }
       });

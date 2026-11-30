@@ -783,3 +783,102 @@ export async function deleteReportPermanently(reportId, adminToken = "") {
 
   return { success: deletedFirestore || deletedServer };
 }
+
+/**
+ * KALKULASI DURASI BERLANGGANAN SECARA REAL TIME
+ * Format: "Baru X Hari" atau "X Bulan Y Hari" dengan jam/menit jika hari ini.
+ */
+export function calculateSubscriptionDuration(dateInput, ticketIdFallback = "") {
+  let startDate = null;
+
+  if (dateInput) {
+    if (typeof dateInput.toDate === "function") {
+      startDate = dateInput.toDate();
+    } else if (dateInput.seconds) {
+      startDate = new Date(dateInput.seconds * 1000);
+    } else if (typeof dateInput === "string" || typeof dateInput === "number") {
+      const parsed = new Date(dateInput);
+      if (!isNaN(parsed.getTime())) startDate = parsed;
+    } else if (dateInput instanceof Date && !isNaN(dateInput.getTime())) {
+      startDate = dateInput;
+    }
+  }
+
+  // Fallback dari Ticket ID (misal: ASH-2611-1024 -> Nov 2026) jika tanggal tidak valid
+  if (!startDate && ticketIdFallback) {
+    const m = String(ticketIdFallback).match(/ASH-(?:SUB-)?([0-9]{2})([0-9]{2})/i);
+    if (m) {
+      const yy = parseInt("20" + m[1], 10);
+      const mm = parseInt(m[2], 10) - 1;
+      startDate = new Date(yy, mm, 1);
+    }
+  }
+
+  if (!startDate) {
+    return {
+      label: "Baru Aktif",
+      badge: "Baru Aktif",
+      days: 0,
+      hours: 0,
+      minutes: 0,
+      seconds: 0,
+      startReadable: "-",
+      fullText: "Status Aktif (Baru Berlangganan)"
+    };
+  }
+
+  const now = new Date();
+  const diffMs = Math.max(0, now.getTime() - startDate.getTime());
+  const diffSeconds = Math.floor(diffMs / 1000);
+  const diffMinutes = Math.floor(diffSeconds / 60);
+  const diffHours = Math.floor(diffMinutes / 60);
+  const diffDays = Math.floor(diffHours / 24);
+
+  const startReadable = startDate.toLocaleDateString("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric"
+  });
+
+  let label = "";
+  let badge = "";
+
+  if (diffDays === 0) {
+    if (diffHours < 1) {
+      label = diffMinutes <= 1 ? "Baru Saja Aktif (< 1 Menit)" : `Baru ${diffMinutes} Menit`;
+      badge = `Baru ${diffMinutes} Menit`;
+    } else {
+      label = `Baru Hari Ini (${diffHours} Jam)`;
+      badge = `Baru ${diffHours} Jam`;
+    }
+  } else if (diffDays === 1) {
+    label = "Baru 1 Hari";
+    badge = "1 Hari";
+  } else if (diffDays < 30) {
+    label = `Baru ${diffDays} Hari`;
+    badge = `${diffDays} Hari`;
+  } else {
+    const months = Math.floor(diffDays / 30);
+    const remDays = diffDays % 30;
+    if (months < 12) {
+      label = remDays > 0 ? `${months} Bulan ${remDays} Hari` : `${months} Bulan`;
+      badge = `${diffDays} Hari`;
+    } else {
+      const years = Math.floor(diffDays / 365);
+      const remMonths = Math.floor((diffDays % 365) / 30);
+      label = remMonths > 0 ? `${years} Tahun ${remMonths} Bulan` : `${years} Tahun`;
+      badge = `${diffDays} Hari`;
+    }
+  }
+
+  return {
+    label,          // Contoh: "Baru 10 Hari", "Baru Hari Ini (2 Jam)"
+    badge,          // Contoh: "10 Hari", "Baru 2 Jam"
+    days: diffDays,
+    hours: diffHours,
+    minutes: diffMinutes,
+    seconds: diffSeconds,
+    startReadable,  // Contoh: "20 Nov 2026"
+    fullText: `${label} (Sejak ${startReadable})`
+  };
+}

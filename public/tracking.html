@@ -135,6 +135,14 @@
             <span class="text-slate-400">Tanggal Registrasi:</span>
             <div id="resDate" class="text-slate-200 font-mono">-</div>
           </div>
+          <div>
+            <span class="text-slate-400">Durasi Berlangganan:</span>
+            <div class="flex items-center gap-1.5 mt-0.5">
+              <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+              <span id="resDuration" class="text-emerald-400 font-extrabold font-mono text-sm sm:text-base">-</span>
+            </div>
+            <span id="resDurationDetail" class="text-[10px] text-slate-400 block font-mono">-</span>
+          </div>
           <div class="sm:col-span-2">
             <span class="text-slate-400">Alamat Pemasangan:</span>
             <div id="resAddress" class="text-slate-200 leading-relaxed bg-slate-950/60 p-3 rounded-xl border border-slate-800 mt-1">-</div>
@@ -275,11 +283,18 @@
         </p>
 
         <!-- Highlight Ketentuan Kontrak -->
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
           <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800">
             <span class="text-slate-400 block mb-0.5">Masa Kontrak:</span>
             <div class="font-bold text-white text-sm">24 Bulan (2 Tahun)</div>
             <span class="text-[10px] text-emerald-400">Garansi &amp; Servis Prioritas</span>
+          </div>
+          <div class="p-3 rounded-xl bg-emerald-950/60 border border-emerald-400/50">
+            <span class="text-slate-300 block mb-0.5 flex items-center gap-1.5">
+              <i class="fa-solid fa-clock-rotate-left text-emerald-400"></i> Durasi Berlangganan:
+            </span>
+            <div id="contractDuration" class="font-extrabold text-emerald-300 text-sm sm:text-base">-</div>
+            <span id="contractDurationDetail" class="text-[10px] text-emerald-400/80 block mt-0.5 font-mono">-</span>
           </div>
           <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800">
             <span class="text-slate-400 block mb-0.5">Biaya Tagihan:</span>

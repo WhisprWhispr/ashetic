@@ -1,5 +1,5 @@
 // Ashtatic Internet Solution - Lapor Gangguan Jaringan Script
-import { getWifiDevicesBySubscription, submitNetworkReport, getReportsBySubscription } from "./firebase-config.js";
+import { getWifiDevicesBySubscription, submitNetworkReport, getReportsBySubscription, calculateSubscriptionDuration } from "./firebase-config.js";
 import { showToast } from "./toast.js";
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -37,6 +37,28 @@ document.addEventListener("DOMContentLoaded", () => {
   const reportHistoryList = document.getElementById("reportHistoryList");
 
   let verifiedCustomer = null;
+  let durationTimer = null;
+
+  // Fungsi Durasi Berlangganan Real-Time
+  function updateCustomerDuration(createdAt, ticketId) {
+    const durElem = document.getElementById("detSubscriptionDuration");
+    const dateElem = document.getElementById("detSubscriptionStartDate");
+    if (!durElem) return;
+
+    const dur = calculateSubscriptionDuration(createdAt, ticketId);
+    durElem.innerText = dur.label;
+    if (dateElem) {
+      dateElem.innerText = `Aktif sejak ${dur.startReadable}`;
+    }
+  }
+
+  function startDurationLiveTimer(createdAt, ticketId) {
+    if (durationTimer) clearInterval(durationTimer);
+    updateCustomerDuration(createdAt, ticketId);
+    durationTimer = setInterval(() => {
+      updateCustomerDuration(createdAt, ticketId);
+    }, 15000);
+  }
 
   // Nomor WhatsApp Resmi CS Ashtatic
   const OFFICIAL_CS_PHONE = "62895393903656";
@@ -89,10 +111,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
         if (customerVerifiedBox) customerVerifiedBox.classList.remove("hidden");
 
+        // Render durasi berlangganan real-time
+        startDurationLiveTimer(verifiedCustomer.createdAt, verifiedCustomer.ticketId);
+
         // Muat riwayat laporan pelanggan ini
         loadCustomerReports(verifiedCustomer.subscriptionId || verifiedCustomer.ticketId);
 
       } else {
+        if (durationTimer) clearInterval(durationTimer);
         showToast("ID Langganan tidak ditemukan, tetapi Anda tetap dapat mengajukan laporan kendala.", "info", 4000);
         verifiedCustomer = {
           fullName: "Pelanggan Ashtatic",
@@ -118,6 +144,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnResetCustomer) {
     btnResetCustomer.addEventListener("click", () => {
       verifiedCustomer = null;
+      if (durationTimer) clearInterval(durationTimer);
       if (customerVerifiedBox) customerVerifiedBox.classList.add("hidden");
       if (inputCustomerId) {
         inputCustomerId.value = "";
