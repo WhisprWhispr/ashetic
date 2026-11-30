@@ -39,7 +39,7 @@ document.addEventListener("DOMContentLoaded", () => {
   let verifiedCustomer = null;
 
   // Nomor WhatsApp Resmi CS Ashtatic
-  const OFFICIAL_CS_PHONE = "6285709139884";
+  const OFFICIAL_CS_PHONE = "62895393903656";
 
   // Check URL params (e.g. /lapor?id=ASH-SUB-2611-2275)
   const urlParams = new URLSearchParams(window.location.search);
