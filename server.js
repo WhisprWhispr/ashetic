@@ -685,6 +685,10 @@ app.get(["/lapor", "/lapor-jaringan"], (req, res) => {
   res.sendFile(path.join(__dirname, "public", "lapor.html"));
 });
 
+app.get(["/poster", "/poster-lapor"], (req, res) => {
+  res.sendFile(path.join(__dirname, "public", "poster-lapor.html"));
+});
+
 // Catch-all route to index.html for SPA-friendly behavior
 app.get("*", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));

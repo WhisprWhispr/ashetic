@@ -4,4 +4,6 @@
 /wifi            /wifi.html        200
 /lapor-jaringan  /lapor.html       200
 /lapor           /lapor.html       200
+/poster          /poster-lapor.html 200
+/poster-lapor    /poster-lapor.html 200
 /beranda         /index.html       200

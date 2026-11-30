@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+  <title>Poster Panduan Lapor Gangguan Jaringan | Ashtatic Internet Solution</title>
+  <meta name="description" content="Poster panduan resmi pelaporan kendala jaringan & tiket support Wifi AirPro Ashtatic Internet Solution.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&family=Rajdhani:wght@600;700;800&display=swap" rel="stylesheet">
+
+  <!-- Font Awesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+
+  <!-- html2canvas for instant download -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+  <style>
+    body {
+      background-color: #02040A;
+      color: #F8FAFC;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+    }
+
+    /* Dimensi Pas Instagram Story: 1080px x 1920px (9:16) */
+    .poster-canvas {
+      width: 1080px;
+      height: 1920px;
+      min-width: 1080px;
+      min-height: 1920px;
+      max-width: 1080px;
+      max-height: 1920px;
+      position: relative;
+      background: radial-gradient(circle at 50% 0%, #0d214d 0%, #050c20 40%, #02050e 100%);
+      overflow: hidden;
+      box-sizing: border-box;
+    }
+
+    /* Cyber grid overlay */
+    .poster-grid {
+      position: absolute;
+      inset: 0;
+      background-size: 60px 60px;
+      background-image: 
+        linear-gradient(to right, rgba(0, 240, 255, 0.04) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(0, 240, 255, 0.04) 1px, transparent 1px);
+      pointer-events: none;
+    }
+
+    /* Light orb glow */
+    .orb-cyan {
+      position: absolute;
+      width: 600px;
+      height: 600px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(0, 240, 255, 0.18) 0%, transparent 70%);
+      filter: blur(60px);
+      pointer-events: none;
+    }
+    .orb-rose {
+      position: absolute;
+      width: 550px;
+      height: 550px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(244, 63, 94, 0.16) 0%, transparent 70%);
+      filter: blur(60px);
+      pointer-events: none;
+    }
+
+    .glass-box {
+      background: rgba(8, 17, 44, 0.78);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1.5px solid rgba(0, 240, 255, 0.22);
+    }
+
+    .glass-box-rose {
+      background: rgba(30, 10, 24, 0.75);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1.5px solid rgba(244, 63, 94, 0.35);
+    }
+
+    .text-glow-cyan {
+      text-shadow: 0 0 20px rgba(0, 240, 255, 0.6);
+    }
+
+    .text-glow-rose {
+      text-shadow: 0 0 20px rgba(244, 63, 94, 0.6);
+    }
+
+    .glow-border-cyan {
+      box-shadow: 0 0 35px rgba(0, 240, 255, 0.2);
+    }
+
+    /* Viewport preview scaling wrapper */
+    @media (max-width: 1200px) {
+      .preview-wrapper {
+        transform-origin: top center;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center py-6 px-3">
+
+  <!-- TOP TOOLBAR & DOWNLOAD BUTTON (Hidden when captured) -->
+  <header id="posterToolbar" class="w-full max-w-4xl mx-auto mb-6 p-4 rounded-2xl bg-slate-900/90 border border-cyan-500/30 flex flex-wrap items-center justify-between gap-3 shadow-2xl z-50">
+    <div class="flex items-center gap-2.5">
+      <a href="/" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition text-xs font-bold flex items-center gap-1.5">
+        <i class="fa-solid fa-arrow-left"></i> Beranda
+      </a>
+      <span class="text-xs font-bold text-white flex items-center gap-1.5">
+        <i class="fa-solid fa-image text-cyan-400"></i> Poster Story Instagram (1080 x 1920)
+      </span>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <button type="button" id="btnDownloadPoster" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 hover:from-cyan-300 hover:to-blue-400 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center gap-2 shadow-[0_0_20px_rgba(0,240,255,0.4)] transition">
+        <i class="fa-solid fa-download"></i> Unduh Poster (PNG HD)
+      </button>
+      <a href="/lapor" class="px-4 py-2.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition">
+        <i class="fa-solid fa-headset"></i> Buka Halaman Lapor
+      </a>
+    </div>
+  </header>
+
+  <!-- POSTER CONTAINER (Scaled for preview, exact 1080x1920 for export) -->
+  <div class="preview-wrapper flex justify-center w-full overflow-auto pb-10">
+    
+    <!-- 1080 x 1920 EXACT CANVAS -->
+    <div id="posterElement" class="poster-canvas flex flex-col justify-between p-14 relative shadow-[0_0_80px_rgba(0,240,255,0.25)] border-2 border-cyan-500/30 rounded-[36px]">
+      
+      <!-- Background Cyber Grid & Orbs -->
+      <div class="poster-grid"></div>
+      <div class="orb-cyan -top-40 -left-40"></div>
+      <div class="orb-rose top-1/3 -right-40"></div>
+      <div class="orb-cyan -bottom-40 right-1/4"></div>
+
+      <!-- ======================================================== -->
+      <!-- 1. HEADER SECTION (Brand & Title) -->
+      <!-- ======================================================== -->
+      <div class="relative z-10 space-y-7">
+        
+        <!-- Top Row: Official Logo + Official Badge -->
+        <div class="flex items-center justify-between pb-6 border-b border-cyan-500/30">
+          <!-- Official Ashtatic Logo SVG Inline -->
+          <div class="flex items-center gap-4">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 90" fill="none" class="h-20 w-auto drop-shadow-[0_0_25px_rgba(0,240,255,0.6)]">
+              <defs>
+                <linearGradient id="posterCyanGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#0072ff" />
+                  <stop offset="50%" stop-color="#00d2ff" />
+                  <stop offset="100%" stop-color="#00f0ff" />
+                </linearGradient>
+                <linearGradient id="posterTextGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#ffffff" />
+                  <stop offset="100%" stop-color="#e0f7ff" />
+                </linearGradient>
+                <filter id="posterLogoGlow" x="-20%" y="-20%" width="140%" height="140%">
+                  <feGaussianBlur stdDeviation="3" result="blur" />
+                  <feComposite in="SourceGraphic" in2="blur" operator="over" />
+                </filter>
+              </defs>
+              <g transform="translate(5, 5)">
+                <path d="M 16 68 L 38 18 C 39 15.5 43 15.5 44 18 L 66 68 C 67 70 65.5 72 63 72 L 53 72 C 51.5 72 50.2 71 49.5 69.5 L 41 48 L 32.5 69.5 C 31.8 71 30.5 72 29 72 L 19 72 C 16.5 72 15 70 16 68 Z" fill="url(#posterCyanGrad)" filter="url(#posterLogoGlow)"/>
+                <path d="M 12 64 L 37 16 C 38.5 13 43.5 13 45 16 L 49 25 L 26 69 Z" fill="#00f0ff" opacity="0.35"/>
+                <path d="M 48 22 A 9 9 0 0 1 57 31" fill="none" stroke="#00f0ff" stroke-width="3" stroke-linecap="round" filter="url(#posterLogoGlow)"/>
+                <path d="M 54 15 A 16 16 0 0 1 68 29" fill="none" stroke="#00f0ff" stroke-width="3" stroke-linecap="round" opacity="0.85"/>
+                <path d="M 60 8 A 24 24 0 0 1 79 27" fill="none" stroke="#00d2ff" stroke-width="3" stroke-linecap="round" opacity="0.7"/>
+                <circle cx="44.5" cy="25" r="2.2" fill="#ffffff" />
+              </g>
+              <g transform="translate(95, 0)">
+                <text x="0" y="50" font-family="'Plus Jakarta Sans', system-ui, sans-serif" font-size="42" font-weight="800" fill="url(#posterTextGrad)" letter-spacing="-0.5">
+                  Ashtatic
+                </text>
+                <text x="2" y="70" font-family="'Rajdhani', sans-serif" font-size="11.5" font-weight="700" fill="#00f0ff" letter-spacing="4.5">
+                  INTERNET SOLUTION
+                </text>
+              </g>
+            </svg>
+          </div>
+
+          <!-- Official Customer Care Pill -->
+          <div class="px-6 py-2.5 rounded-full bg-cyan-950/90 border border-cyan-400/60 text-cyan-300 font-mono text-sm font-extrabold uppercase tracking-widest flex items-center gap-2.5 shadow-[0_0_15px_rgba(0,240,255,0.3)]">
+            <span class="w-3 h-3 rounded-full bg-cyan-400 animate-pulse"></span>
+            PUSAT LAYANAN RESMI
+          </div>
+        </div>
+
+        <!-- Main Title Header -->
+        <div class="space-y-4 pt-2">
+          <div class="inline-flex items-center gap-2.5 px-5 py-2 rounded-xl bg-rose-950/80 border border-rose-500/50 text-rose-300 text-sm font-extrabold uppercase tracking-wider">
+            <i class="fa-solid fa-triangle-exclamation text-rose-400"></i> LAYANAN TIKET GANGGUAN &amp; KENDALA
+          </div>
+
+          <h1 class="text-6xl font-black text-white tracking-tight leading-[1.12]">
+            PANDUAN LAPOR<br>
+            <span class="text-transparent bg-clip-text bg-gradient-to-r from-rose-400 via-pink-400 to-cyan-400 text-glow-rose">
+              GANGGUAN JARINGAN
+            </span>
+          </h1>
+
+          <p class="text-xl text-slate-300 font-normal leading-relaxed max-w-3xl">
+            Koneksi internet lambat, lampu modem LOS merah, atau ingin ganti sandi WiFi? Ikuti langkah mudah berikut agar tiket kendala langsung ditangani oleh teknisi kami.
+          </p>
+        </div>
+
+      </div>
+
+      <!-- ======================================================== -->
+      <!-- 2. SECTION: 4 KENDALA YANG DAPAT DILAPORKAN -->
+      <!-- ======================================================== -->
+      <div class="relative z-10 space-y-4 my-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-mono font-bold uppercase tracking-widest text-cyan-400 flex items-center gap-2">
+            <i class="fa-solid fa-list-check"></i> PILIHAN KENDALA YANG DITANGANI
+          </span>
+          <span class="text-xs text-slate-400 font-semibold">Tersedia di Menu Laporan</span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4">
+          
+          <!-- Kendala 1 -->
+          <div class="p-5 rounded-2xl glass-box-rose flex items-center gap-4">
+            <div class="w-14 h-14 rounded-2xl bg-rose-500/20 border border-rose-500/50 flex items-center justify-center text-rose-400 text-2xl shrink-0">
+              <i class="fa-solid fa-power-off"></i>
+            </div>
+            <div>
+              <h4 class="font-bold text-white text-base">LOS Merah / Internet Mati</h4>
+              <p class="text-xs text-slate-400 mt-0.5 leading-snug">Lampu indikator merah, koneksi terputus total.</p>
+            </div>
+          </div>
+
+          <!-- Kendala 2 -->
+          <div class="p-5 rounded-2xl glass-box flex items-center gap-4">
+            <div class="w-14 h-14 rounded-2xl bg-amber-500/20 border border-amber-500/50 flex items-center justify-center text-amber-400 text-2xl shrink-0">
+              <i class="fa-solid fa-gauge-simple-high"></i>
+            </div>
+            <div>
+              <h4 class="font-bold text-white text-base">Koneksi Lemot / Ping Tinggi</h4>
+              <p class="text-xs text-slate-400 mt-0.5 leading-snug">Buffering video, game online terasa nge-lag.</p>
+            </div>
+          </div>
+
+          <!-- Kendala 3 -->
+          <div class="p-5 rounded-2xl glass-box flex items-center gap-4">
+            <div class="w-14 h-14 rounded-2xl bg-sky-500/20 border border-sky-500/50 flex items-center justify-center text-sky-400 text-2xl shrink-0">
+              <i class="fa-solid fa-wifi"></i>
+            </div>
+            <div>
+              <h4 class="font-bold text-white text-base">Sinyal WiFi Putus-Putus</h4>
+              <p class="text-xs text-slate-400 mt-0.5 leading-snug">Sering disconnect sendiri di HP atau laptop.</p>
+            </div>
+          </div>
+
+          <!-- Kendala 4 -->
+          <div class="p-5 rounded-2xl glass-box flex items-center gap-4">
+            <div class="w-14 h-14 rounded-2xl bg-purple-500/20 border border-purple-500/50 flex items-center justify-center text-purple-400 text-2xl shrink-0">
+              <i class="fa-solid fa-key"></i>
+            </div>
+            <div>
+              <h4 class="font-bold text-white text-base">Ganti Nama WiFi &amp; Sandi</h4>
+              <p class="text-xs text-slate-400 mt-0.5 leading-snug">Permintaan pembaruan SSID atau password.</p>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- ======================================================== -->
+      <!-- 3. SECTION: 4 LANGKAH MUDAH MEMBUAT TIKET -->
+      <!-- ======================================================== -->
+      <div class="relative z-10 space-y-4 my-2">
+        <span class="text-xs font-mono font-bold uppercase tracking-widest text-cyan-400 flex items-center gap-2">
+          <i class="fa-solid fa-circle-nodes"></i> ALUR PENGAJUAN LAPORAN GANGGUAN
+        </span>
+
+        <div class="space-y-4">
+          
+          <!-- Step 1 -->
+          <div class="p-5 rounded-2xl glass-box flex items-center gap-5 relative">
+            <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-cyan-400 to-blue-600 text-slate-950 font-black text-2xl flex items-center justify-center shrink-0 shadow-[0_0_20px_rgba(0,240,255,0.5)]">
+              01
+            </div>
+            <div class="space-y-1">
+              <h3 class="text-lg font-bold text-white flex items-center gap-2">
+                Buka Menu Lapor &amp; Masukkan ID Langganan
+              </h3>
+              <p class="text-sm text-slate-300 leading-relaxed">
+                Kunjungi <strong class="text-cyan-300 font-mono">ashtatic.netlify.app/lapor</strong> lalu ketik ID Langganan Anda (contoh: <span class="text-emerald-400 font-mono font-bold">ASH-SUB-2611-2275</span>).
+              </p>
+            </div>
+          </div>
+
+          <!-- Step 2 -->
+          <div class="p-5 rounded-2xl glass-box flex items-center gap-5 relative">
+            <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-cyan-400 to-blue-600 text-slate-950 font-black text-2xl flex items-center justify-center shrink-0 shadow-[0_0_20px_rgba(0,240,255,0.5)]">
+              02
+            </div>
+            <div class="space-y-1">
+              <h3 class="text-lg font-bold text-white flex items-center gap-2">
+                Pilih Kategori Kendala &amp; Rincian Masalah
+              </h3>
+              <p class="text-sm text-slate-300 leading-relaxed">
+                Pilih kendala yang dialami, atur tingkat urgensi, serta cantumkan nomor WhatsApp yang bisa dihubungi teknisi.
+              </p>
+            </div>
+          </div>
+
+          <!-- Step 3 -->
+          <div class="p-5 rounded-2xl glass-box flex items-center gap-5 relative">
+            <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-cyan-400 to-blue-600 text-slate-950 font-black text-2xl flex items-center justify-center shrink-0 shadow-[0_0_20px_rgba(0,240,255,0.5)]">
+              03
+            </div>
+            <div class="space-y-1">
+              <h3 class="text-lg font-bold text-white flex items-center gap-2">
+                Nomor Tiket Resmi Diterbitkan Instan
+              </h3>
+              <p class="text-sm text-slate-300 leading-relaxed">
+                Sistem otomatis menerbitkan Nomor Tiket Gangguan (contoh: <span class="text-rose-400 font-mono font-bold">ASH-LPR-2611-1042</span>) ke database real-time.
+              </p>
+            </div>
+          </div>
+
+          <!-- Step 4 -->
+          <div class="p-5 rounded-2xl glass-box flex items-center gap-5 relative">
+            <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-emerald-400 to-green-500 text-slate-950 font-black text-2xl flex items-center justify-center shrink-0 shadow-[0_0_20px_rgba(52,211,153,0.5)]">
+              04
+            </div>
+            <div class="space-y-1">
+              <h3 class="text-lg font-bold text-white flex items-center gap-2">
+                Teruskan ke WhatsApp &amp; Teknisi Meluncur
+              </h3>
+              <p class="text-sm text-slate-300 leading-relaxed">
+                Klik tombol <strong class="text-emerald-400">WhatsApp</strong> untuk konfirmasi instan. Tim teknisi segera melakukan perbaikan jaringan atau kunjungan ke lokasi.
+              </p>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- ======================================================== -->
+      <!-- 4. SECTION: JAMINAN SERVIS & RESPON CEPAT -->
+      <!-- ======================================================== -->
+      <div class="relative z-10 grid grid-cols-3 gap-4 my-2">
+        <div class="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 text-center space-y-1">
+          <div class="text-cyan-400 text-2xl font-bold"><i class="fa-solid fa-bolt"></i></div>
+          <div class="text-sm font-bold text-white">Respon Cepat</div>
+          <p class="text-[11px] text-slate-400">&lt; 15 Menit oleh CS</p>
+        </div>
+        <div class="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 text-center space-y-1">
+          <div class="text-emerald-400 text-2xl font-bold"><i class="fa-solid fa-truck-fast"></i></div>
+          <div class="text-sm font-bold text-white">Kunjungan Teknisi</div>
+          <p class="text-[11px] text-slate-400">Prioritas Same-Day</p>
+        </div>
+        <div class="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 text-center space-y-1">
+          <div class="text-amber-400 text-2xl font-bold"><i class="fa-solid fa-shield-check"></i></div>
+          <div class="text-sm font-bold text-white">Bebas Biaya Servis</div>
+          <p class="text-[11px] text-slate-400">Garansi Kontrak 2 Tahun</p>
+        </div>
+      </div>
+
+      <!-- ======================================================== -->
+      <!-- 5. FOOTER: KONTAK RESMI & SCAN / KUNJUNGI WEB -->
+      <!-- ======================================================== -->
+      <div class="relative z-10 pt-6 border-t-2 border-cyan-500/30 flex items-center justify-between gap-6">
+        
+        <!-- Left: WhatsApp & CS Box -->
+        <div class="space-y-2">
+          <span class="text-xs font-mono font-bold uppercase tracking-widest text-slate-400">KONTAK RESMI CS &amp; TEKNISI</span>
+          <div class="flex items-center gap-3">
+            <div class="w-14 h-14 rounded-2xl bg-emerald-500/20 border border-emerald-400/50 flex items-center justify-center text-emerald-400 text-3xl shadow-[0_0_20px_rgba(16,185,129,0.4)] shrink-0">
+              <i class="fa-brands fa-whatsapp"></i>
+            </div>
+            <div>
+              <div class="text-2xl font-black text-white font-mono tracking-wider">0857-0913-9884</div>
+              <div class="text-xs text-emerald-400 font-semibold flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+                Layanan Dukungan Siaga 24/7
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Website & Slogan -->
+        <div class="text-right space-y-1.5">
+          <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-xl bg-cyan-950/90 border border-cyan-400/50 text-cyan-300 font-mono text-sm font-bold">
+            <i class="fa-solid fa-globe"></i> ashtatic.netlify.app/lapor
+          </div>
+          <div class="text-xs font-bold text-slate-300">
+            Koneksi Cepat, Aktivitas Tanpa Batas!
+          </div>
+          <div class="text-[11px] text-slate-500 font-mono">
+            Solusi Wifi AirPro Modern Tanpa Kabel
+          </div>
+        </div>
+
+      </div>
+
+    </div>
+  </div>
+
+  <script>
+    // Auto clean mode for headless screenshot
+    if (window.location.search.includes("capture=true")) {
+      const tb = document.getElementById("posterToolbar");
+      if (tb) tb.style.display = "none";
+      document.body.style.padding = "0";
+      document.body.style.margin = "0";
+      document.body.style.backgroundColor = "#02040A";
+      const wrap = document.querySelector(".preview-wrapper");
+      if (wrap) {
+        wrap.style.padding = "0";
+        wrap.style.margin = "0";
+      }
+      const el = document.getElementById("posterElement");
+      if (el) {
+        el.style.borderRadius = "0";
+        el.style.border = "none";
+        el.style.boxShadow = "none";
+      }
+    }
+
+    // Fitur Download Gambar Poster HD (PNG)
+    document.getElementById("btnDownloadPoster").addEventListener("click", async () => {
+      const btn = document.getElementById("btnDownloadPoster");
+      const origText = btn.innerHTML;
+      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Merender Poster HD...`;
+      btn.disabled = true;
+
+      const poster = document.getElementById("posterElement");
+
+      try {
+        const canvas = await html2canvas(poster, {
+          scale: 1, // 1080x1920 pas
+          useCORS: true,
+          allowTaint: true,
+          backgroundColor: "#02040A",
+          width: 1080,
+          height: 1920
+        });
+
+        const link = document.createElement("a");
+        link.download = "Poster-Panduan-Lapor-Gangguan-Ashtatic.png";
+        link.href = canvas.toDataURL("image/png");
+        link.click();
+      } catch (err) {
+        console.error("Gagal download poster:", err);
+        alert("Gagal merender gambar poster. Silakan gunakan tangkapan layar (screenshot).");
+      } finally {
+        btn.innerHTML = origText;
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
