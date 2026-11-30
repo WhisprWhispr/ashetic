@@ -1,6 +1,7 @@
 // Ashtatic Internet Solution - Admin Dashboard Script
 import { 
   getAdminRegistrations, 
+  submitRegistration,
   updateRegistrationStatus, 
   deleteRegistrationPermanently, 
   saveWifiDevices,
@@ -760,8 +761,12 @@ function setupManualAdd() {
         pkgSpeed = "200 Mbps";
       }
 
+      const selectedStatus = document.getElementById("manStatus").value;
+      const subId = `ASH-SUB-${ticketId.replace(/[^0-9]/g, '')}`;
+
       const newEntry = {
         ticketId: ticketId,
+        subscriptionId: subId,
         fullName: document.getElementById("manName").value.trim(),
         phone: document.getElementById("manPhone").value.trim(),
         email: document.getElementById("manEmail").value.trim() || "-",
@@ -770,7 +775,8 @@ function setupManualAdd() {
         packageSpeed: pkgSpeed,
         packagePrice: pkgPrice,
         address: document.getElementById("manAddress").value.trim(),
-        status: document.getElementById("manStatus").value,
+        status: selectedStatus,
+        statusLabel: getStatusText(selectedStatus),
         technician: document.getElementById("manTechnician").value.trim(),
         adminNotes: document.getElementById("manNotes").value.trim(),
         createdAt: new Date().toISOString(),
@@ -779,24 +785,37 @@ function setupManualAdd() {
         })
       };
 
+      const submitBtn = form.querySelector("button[type='submit']");
+      const origText = submitBtn ? submitBtn.innerHTML : "";
+      if (submitBtn) {
+        submitBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Menyimpan ke Database...`;
+        submitBtn.disabled = true;
+      }
+
       try {
-        const token = sessionStorage.getItem(ADMIN_PASS_KEY) || DEFAULT_PIN;
-        await fetch("/api/register", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(newEntry)
-        });
+        // Simpan langsung ke Firebase Firestore & Server Node.js
+        const res = await submitRegistration(newEntry);
 
-        adminRegistrations.unshift(newEntry);
-        renderMetrics(adminRegistrations);
-        renderTable();
+        if (res.success || res.firestore || res.server) {
+          adminRegistrations.unshift(newEntry);
+          renderMetrics(adminRegistrations);
+          renderTable();
 
-        form.reset();
-        modal.classList.add("hidden");
-        modal.classList.remove("flex");
-        showToast(`Registrasi manual ${ticketId} berhasil ditambahkan!`, "success");
+          form.reset();
+          modal.classList.add("hidden");
+          modal.classList.remove("flex");
+          showToast(`Registrasi manual ${ticketId} berhasil disimpan ke database!`, "success", 4000);
+        } else {
+          showToast("Gagal menyimpan ke database. Periksa koneksi internet Anda.", "error");
+        }
       } catch (err) {
-        showToast("Gagal menambahkan registrasi.", "error");
+        console.error("Gagal simpan registrasi manual:", err);
+        showToast("Terjadi kendala saat menambahkan registrasi manual.", "error");
+      } finally {
+        if (submitBtn) {
+          submitBtn.innerHTML = origText;
+          submitBtn.disabled = false;
+        }
       }
     });
   }

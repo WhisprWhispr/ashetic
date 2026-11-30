@@ -35,7 +35,7 @@ service cloud.firestore {
     // ==========================================================================
     match /registrations/{ticketId} {
 
-      // A. CREATE (Pendaftaran Baru dari Pengunjung):
+      // A. CREATE (Pendaftaran Baru Pengunjung & Input Manual Admin):
       allow create: if request.resource.data.keys().hasAll([
                         'ticketId', 'fullName', 'phone', 'email', 'packageId', 
                         'address', 'status', 'createdAt'
@@ -43,8 +43,7 @@ service cloud.firestore {
                       && request.resource.data.fullName is string 
                       && request.resource.data.fullName.size() >= 3
                       && request.resource.data.phone is string 
-                      && request.resource.data.phone.size() >= 9
-                      && request.resource.data.status in ['menunggu_verifikasi', 'pending'];
+                      && request.resource.data.phone.size() >= 9;
 
       // B. READ (Lacak Status, Cek Pengguna WiFi, & Pencarian Admin):
       allow read: if true;

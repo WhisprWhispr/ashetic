@@ -96,6 +96,7 @@ app.post("/api/register", async (req, res) => {
   try {
     const {
       ticketId,
+      subscriptionId,
       fullName,
       phone,
       email,
@@ -108,7 +109,11 @@ app.post("/api/register", async (req, res) => {
       coordinates,
       propertyType,
       preferredSchedule,
-      notes
+      notes,
+      status,
+      statusLabel,
+      technician,
+      adminNotes
     } = req.body;
 
     if (!fullName || !phone || !address) {
@@ -122,6 +127,7 @@ app.post("/api/register", async (req, res) => {
 
     const newRecord = {
       ticketId: newTicketId,
+      subscriptionId: subscriptionId || `ASH-SUB-${newTicketId.replace(/[^0-9]/g, '')}`,
       fullName,
       phone,
       email: email || "-",
@@ -135,10 +141,10 @@ app.post("/api/register", async (req, res) => {
       propertyType: propertyType || "Rumah Pribadi",
       preferredSchedule: preferredSchedule || "Secepatnya",
       notes: notes || "",
-      status: "menunggu_verifikasi",
-      statusLabel: "Menunggu Verifikasi Data",
-      technician: "",
-      adminNotes: "",
+      status: status || "menunggu_verifikasi",
+      statusLabel: statusLabel || (status === "selesai" ? "Selesai & Internet Aktif" : status === "terverifikasi" ? "Data Terverifikasi & Disetujui" : "Menunggu Verifikasi Data"),
+      technician: technician || "",
+      adminNotes: adminNotes || "",
       createdAt: new Date().toISOString(),
       createdAtReadable: new Date().toLocaleDateString('id-ID', {
         weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit'
