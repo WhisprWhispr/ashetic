@@ -13,6 +13,7 @@ import {
   query, 
   where, 
   orderBy, 
+  onSnapshot,
   serverTimestamp 
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
@@ -881,4 +882,614 @@ export function calculateSubscriptionDuration(dateInput, ticketIdFallback = "") 
     startReadable,  // Contoh: "20 Nov 2026"
     fullText: `${label} (Sejak ${startReadable})`
   };
+}
+
+// ============================================================================
+// FITUR AKUN PELANGGAN, TAGIHAN BULANAN, DENDA TGL 15 & TRANSAKSI QRIS BORDERPAY
+// ============================================================================
+
+export const LATE_FEE_AMOUNT = 5000;
+export const DUE_DAY_OF_MONTH = 15;
+export const QRIS_ACTIVE_START_MONTH = "2027-03";
+export const QRIS_ACTIVE_START_DATE = new Date(2027, 2, 1, 0, 0, 0, 0); // 1 Maret 2027
+
+/**
+ * Cek apakah fitur pembayaran QRIS sudah dibuka (Mulai aktif Maret 2027)
+ */
+export function getQrisActivationStatus(now = new Date()) {
+  const isActive = now.getTime() >= QRIS_ACTIVE_START_DATE.getTime();
+  const daysUntilActive = isActive
+    ? 0
+    : Math.max(1, Math.ceil((QRIS_ACTIVE_START_DATE.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
+
+  return {
+    isActive,
+    activeMonth: QRIS_ACTIVE_START_MONTH,
+    activeMonthLabel: "Maret 2027",
+    activeDateReadable: "1 Maret 2027",
+    daysUntilActive
+  };
+}
+
+/**
+ * Normalisasi nomor telepon Indonesia agar 08xx, 628xx, +628xx bisa cocok
+ */
+export function normalizePhone(phone) {
+  let digits = String(phone || "").replace(/[^0-9]/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("62")) {
+    digits = "0" + digits.slice(2);
+  } else if (digits.startsWith("8")) {
+    digits = "0" + digits;
+  }
+  return digits;
+}
+
+/**
+ * Login Pelanggan menggunakan Nomor Telepon yang terdaftar di Firebase / Server
+ */
+export async function loginCustomerByPhone(phoneInput) {
+  const normTarget = normalizePhone(phoneInput);
+  if (!normTarget || normTarget.length < 9) {
+    return {
+      success: false,
+      message: "Masukkan nomor telepon/WhatsApp yang valid (minimal 9 digit)."
+    };
+  }
+
+  let matchedAccounts = [];
+
+  // 1. Cek langsung ke Firebase Firestore (Prioritas Utama)
+  if (isFirestoreAvailable && db) {
+    try {
+      const regCol = collection(db, "registrations");
+      const allSnap = await getDocs(regCol);
+      allSnap.forEach(d => {
+        const item = d.data();
+        if (normalizePhone(item.phone) === normTarget) {
+          if (!item.subscriptionId && item.ticketId) {
+            item.subscriptionId = `ASH-SUB-${item.ticketId.replace(/[^0-9]/g, "")}`;
+          }
+          matchedAccounts.push(item);
+        }
+      });
+    } catch (fsErr) {
+      console.warn("⚠️ Firestore login query warning:", fsErr.message);
+    }
+  }
+
+  // 2. Fallback / gabung dari Server Node.js API jika ada
+  try {
+    const res = await fetch(`/api/account/login/${encodeURIComponent(phoneInput.trim())}`);
+    if (res.ok) {
+      const serverData = await res.json();
+      if (serverData.success && Array.isArray(serverData.accounts)) {
+        const existingTickets = new Set(matchedAccounts.map(a => a.ticketId));
+        for (const acc of serverData.accounts) {
+          if (!existingTickets.has(acc.ticketId)) {
+            matchedAccounts.push(acc);
+          }
+        }
+      }
+    }
+  } catch (apiErr) {
+    console.warn("⚠️ Server login fallback warning:", apiErr.message);
+  }
+
+  if (matchedAccounts.length === 0) {
+    return {
+      success: false,
+      message: "Nomor telepon tidak ditemukan. Pastikan nomor sama dengan yang didaftarkan saat pemasangan WiFi."
+    };
+  }
+
+  // Urutkan agar akun berstatus aktif/selesai & terbaru berada di urutan teratas
+  matchedAccounts.sort((a, b) => {
+    const score = s => (s === "selesai" || s === "aktif" ? 2 : s === "menunggu_verifikasi" ? 0 : 1);
+    const diff = score(b.status) - score(a.status);
+    if (diff !== 0) return diff;
+    return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+  });
+
+  return {
+    success: true,
+    accounts: matchedAccounts
+  };
+}
+
+/**
+ * Simpan Transaksi Pembayaran Baru (QRIS Pending atau Lunas) ke Firestore & Server
+ */
+export async function savePaymentTransaction(txData) {
+  const result = {
+    success: false,
+    firestore: false,
+    server: false,
+    referenceId: txData.referenceId
+  };
+
+  // 1. Simpan ke Firestore koleksi `payments`
+  if (isFirestoreAvailable && db) {
+    try {
+      const docRef = doc(db, "payments", txData.referenceId);
+      await setDoc(docRef, {
+        ...txData,
+        updatedAtFirestore: serverTimestamp()
+      }, { merge: true });
+      result.firestore = true;
+    } catch (fsErr) {
+      console.warn("⚠️ Gagal simpan pembayaran ke Firestore:", fsErr.message);
+    }
+  }
+
+  // 2. Simpan ke Server API (data/payments.json)
+  try {
+    const res = await fetch("/api/payments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(txData)
+    });
+    const sData = await res.json();
+    if (sData.success) result.server = true;
+  } catch (srvErr) {
+    console.warn("⚠️ Gagal simpan pembayaran ke server:", srvErr.message);
+  }
+
+  result.success = result.firestore || result.server;
+  return result;
+}
+
+/**
+ * Perbarui Status Transaksi Pembayaran (misal Pending -> paid / expired)
+ */
+export async function updatePaymentTransaction(referenceId, updateData) {
+  let updatedFirestore = false;
+  let updatedServer = false;
+  const payload = {
+    ...updateData,
+    updatedAt: new Date().toISOString()
+  };
+
+  if (isFirestoreAvailable && db) {
+    try {
+      const docRef = doc(db, "payments", referenceId);
+      await setDoc(docRef, payload, { merge: true });
+      updatedFirestore = true;
+    } catch (fsErr) {
+      console.warn("⚠️ Gagal update pembayaran di Firestore:", fsErr.message);
+    }
+  }
+
+  try {
+    const res = await fetch(`/api/payments/${encodeURIComponent(referenceId)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const sData = await res.json();
+    if (sData.success) updatedServer = true;
+  } catch (srvErr) {
+    console.warn("⚠️ Gagal update pembayaran di server:", srvErr.message);
+  }
+
+  // Jika berjalan di hosting cloud tanpa Node server lokal, panggil fungsi notifikasi email saat lunas
+  if (!updatedServer && String(updateData?.status || "").toLowerCase() === "paid") {
+    try {
+      await fetch("/api/payment/notify-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ referenceId, ...payload })
+      });
+    } catch (mailErr) {
+      console.warn("⚠️ Email notify fallback warning:", mailErr.message);
+    }
+  }
+
+  return { success: updatedFirestore || updatedServer };
+}
+
+/**
+ * Ambil Semua Riwayat Transaksi untuk Pelanggan (by phone, subscriptionId, ticketId)
+ */
+export async function getPaymentHistory(customer) {
+  if (!customer) return [];
+
+  const targetPhone = normalizePhone(customer.phone);
+  const targetSubId = (customer.subscriptionId || "").toUpperCase();
+  const targetTicketId = (customer.ticketId || "").toUpperCase();
+  const txMap = new Map();
+
+  // 1. Dari Firestore
+  if (isFirestoreAvailable && db) {
+    try {
+      const snap = await getDocs(collection(db, "payments"));
+      snap.forEach(d => {
+        const p = d.data();
+        const pSub = (p.subscriptionId || "").toUpperCase();
+        const pTicket = (p.ticketId || "").toUpperCase();
+        const pPhone = normalizePhone(p.phone);
+
+        if (
+          (targetSubId && pSub === targetSubId) ||
+          (targetTicketId && pTicket === targetTicketId) ||
+          (targetPhone && pPhone === targetPhone)
+        ) {
+          txMap.set(p.referenceId, p);
+        }
+      });
+    } catch (fsErr) {
+      console.warn("⚠️ Firestore payment history error:", fsErr.message);
+    }
+  }
+
+  // 2. Gabung dari Server API
+  const queryKey = targetTicketId || targetSubId || targetPhone;
+  if (queryKey) {
+    try {
+      const res = await fetch(`/api/payments/${encodeURIComponent(queryKey)}`);
+      if (res.ok) {
+        const sData = await res.json();
+        if (sData.success && Array.isArray(sData.data)) {
+          for (const item of sData.data) {
+            if (!txMap.has(item.referenceId)) {
+              txMap.set(item.referenceId, item);
+            } else {
+              // Prioritaskan status paid jika salah satu sudah paid
+              const existing = txMap.get(item.referenceId);
+              if (item.status === "paid" && existing.status !== "paid") {
+                txMap.set(item.referenceId, item);
+              }
+            }
+          }
+        }
+      }
+    } catch (srvErr) {
+      console.warn("⚠️ Server payment history error:", srvErr.message);
+    }
+  }
+
+  const results = Array.from(txMap.values());
+  results.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+  return results;
+}
+
+/**
+ * Ambil Semua Transaksi Pembayaran untuk Panel Admin
+ */
+export async function getAdminPayments(adminToken = "") {
+  const txMap = new Map();
+
+  if (isFirestoreAvailable && db) {
+    try {
+      const snap = await getDocs(collection(db, "payments"));
+      snap.forEach(d => {
+        const p = d.data();
+        txMap.set(p.referenceId || d.id, p);
+      });
+    } catch (fsErr) {
+      console.warn("⚠️ Firestore admin payments error:", fsErr.message);
+    }
+  }
+
+  try {
+    const res = await fetch("/api/admin/payments", {
+      headers: { "Authorization": `Bearer ${adminToken}` }
+    });
+    if (res.ok) {
+      const sData = await res.json();
+      if (sData.success && Array.isArray(sData.data)) {
+        for (const p of sData.data) {
+          if (!txMap.has(p.referenceId)) {
+            txMap.set(p.referenceId, p);
+          } else if (p.status === "paid" && txMap.get(p.referenceId).status !== "paid") {
+            txMap.set(p.referenceId, p);
+          }
+        }
+      }
+    }
+  } catch (srvErr) {
+    console.warn("⚠️ Server admin payments error:", srvErr.message);
+  }
+
+  const list = Array.from(txMap.values());
+  list.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+  return list;
+}
+
+/**
+ * Generate Daftar Tagihan Bulanan Pelanggan Otomatis
+ * - Setiap bulan tagihan muncul otomatis
+ * - Jatuh tempo setiap tanggal 15 bulan berjalan
+ * - Jika melewati tanggal 15 dan belum dibayar, otomatis kena denda Rp 5.000
+ */
+export function generateMonthlyBills(customer, transactions = [], now = new Date()) {
+  if (!customer) return [];
+
+  const MONTH_NAMES = [
+    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+    "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+  ];
+
+  const baseAmount = Number(customer.packagePrice) || 180000;
+
+  // Tentukan tanggal mulai berlangganan
+  let startDate = null;
+  if (customer.createdAt) {
+    if (typeof customer.createdAt.toDate === "function") {
+      startDate = customer.createdAt.toDate();
+    } else if (customer.createdAt.seconds) {
+      startDate = new Date(customer.createdAt.seconds * 1000);
+    } else {
+      const d = new Date(customer.createdAt);
+      if (!isNaN(d.getTime())) startDate = d;
+    }
+  }
+  if (!startDate && customer.ticketId) {
+    const m = String(customer.ticketId).match(/ASH-(?:SUB-)?([0-9]{2})([0-9]{2})/i);
+    if (m) {
+      startDate = new Date(parseInt("20" + m[1], 10), parseInt(m[2], 10) - 1, 1);
+    }
+  }
+  if (!startDate) {
+    startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+  }
+
+  // Mulai periode tagihan: jika daftar setelah tgl 15 pada bulan daftar, periode penuh mulai bulan berikutnya
+  // Namun bulan berjalan saat ini SELALU ditampilkan agar pelanggan dapat langsung membayar tagihan aktif.
+  let startYear = startDate.getFullYear();
+  let startMonth = startDate.getMonth();
+  if (startDate.getDate() > DUE_DAY_OF_MONTH) {
+    startMonth += 1;
+    if (startMonth > 11) {
+      startMonth = 0;
+      startYear += 1;
+    }
+  }
+
+  // Pembayaran QRIS & penagihan bulanan dimulai pada Maret 2027 (2027-03)
+  const qrisStatus = getQrisActivationStatus(now);
+  if (!qrisStatus.isActive) {
+    return [
+      {
+        billingMonth: QRIS_ACTIVE_START_MONTH,
+        monthLabel: "Maret 2027",
+        dueDateReadable: "15 Maret 2027",
+        dueDateISO: new Date(2027, 2, DUE_DAY_OF_MONTH, 23, 59, 59, 999).toISOString(),
+        baseAmount,
+        lateFee: 0,
+        totalAmount: baseAmount,
+        isLate: false,
+        isLockedBeforeLaunch: true,
+        daysUntilActive: qrisStatus.daysUntilActive,
+        daysOverdue: 0,
+        daysRemaining: qrisStatus.daysUntilActive,
+        status: "locked",
+        statusLabel: "Dibuka Mulai Maret 2027",
+        pendingTransaction: null
+      }
+    ];
+  }
+
+  // Mulai minimal dari Maret 2027 (tidak menagih mundur sebelum fitur QRIS aktif)
+  if (startYear < 2027 || (startYear === 2027 && startMonth < 2)) {
+    startYear = 2027;
+    startMonth = 2; // Maret (0-indexed)
+  }
+
+  const currYear = now.getFullYear();
+  const currMonth = now.getMonth();
+
+  // Jika startDate berada di masa depan/setelah bulan berjalan, set ke bulan berjalan
+  if (startYear > currYear || (startYear === currYear && startMonth > currMonth)) {
+    startYear = currYear;
+    startMonth = currMonth;
+  }
+
+  // Kumpulkan daftar bulan YYYY-MM dari start s/d currMonth (maksimal 24 bulan terakhir)
+  const months = [];
+  let y = startYear;
+  let m = startMonth;
+  let guard = 0;
+  while ((y < currYear || (y === currYear && m <= currMonth)) && guard < 24) {
+    months.push({ year: y, monthIdx: m });
+    m += 1;
+    if (m > 11) {
+      m = 0;
+      y += 1;
+    }
+    guard += 1;
+  }
+
+  // Map transaksi by billingMonth
+  const paidByMonth = new Map();
+  const pendingByMonth = new Map();
+  for (const tx of transactions) {
+    if (!tx.billingMonth) continue;
+    const st = String(tx.status || "").toLowerCase();
+    if (st === "paid" || st === "lunas" || st === "settlement" || st === "completed") {
+      if (!paidByMonth.has(tx.billingMonth)) paidByMonth.set(tx.billingMonth, tx);
+    } else if (st === "pending") {
+      // Cek belum kadaluarsa
+      const notExpired = !tx.expiredAtISO || new Date(tx.expiredAtISO).getTime() > now.getTime();
+      if (notExpired && !pendingByMonth.has(tx.billingMonth)) {
+        pendingByMonth.set(tx.billingMonth, tx);
+      }
+    }
+  }
+
+  const bills = months.map(({ year, monthIdx }) => {
+    const monthStr = String(monthIdx + 1).padStart(2, "0");
+    const ymKey = `${year}-${monthStr}`;
+    const monthLabel = `${MONTH_NAMES[monthIdx]} ${year}`;
+    const dueDate = new Date(year, monthIdx, DUE_DAY_OF_MONTH, 23, 59, 59, 999);
+    const dueDateReadable = `${DUE_DAY_OF_MONTH} ${MONTH_NAMES[monthIdx]} ${year}`;
+
+    const paidTx = paidByMonth.get(ymKey);
+    const pendingTx = pendingByMonth.get(ymKey);
+
+    if (paidTx) {
+      const paidLateFee = Number(paidTx.lateFee || 0);
+      const paidTotal = Number(paidTx.amount || baseAmount + paidLateFee);
+      return {
+        billingMonth: ymKey,
+        monthLabel,
+        dueDateReadable,
+        dueDateISO: dueDate.toISOString(),
+        baseAmount,
+        lateFee: paidLateFee,
+        totalAmount: paidTotal,
+        isLate: paidLateFee > 0,
+        status: "paid",
+        statusLabel: "LUNAS",
+        transaction: paidTx
+      };
+    }
+
+    // Lewat tanggal 15 -> otomatis denda Rp 5.000
+    const isLate = now.getTime() > dueDate.getTime();
+    const lateFee = isLate ? LATE_FEE_AMOUNT : 0;
+    const totalAmount = baseAmount + lateFee;
+
+    // Hitung selisih hari keterlambatan atau sisa hari sebelum jatuh tempo
+    let daysOverdue = 0;
+    let daysRemaining = 0;
+    if (isLate) {
+      daysOverdue = Math.max(1, Math.ceil((now.getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24)));
+    } else {
+      daysRemaining = Math.max(0, Math.ceil((dueDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
+    }
+
+    return {
+      billingMonth: ymKey,
+      monthLabel,
+      dueDateReadable,
+      dueDateISO: dueDate.toISOString(),
+      baseAmount,
+      lateFee,
+      totalAmount,
+      isLate,
+      daysOverdue,
+      daysRemaining,
+      status: pendingTx ? "pending" : isLate ? "overdue" : "unpaid",
+      statusLabel: isLate ? "Terlambat (Melewati Tgl 15)" : "Belum Dibayar",
+      pendingTransaction: pendingTx || null
+    };
+  });
+
+  // Urutkan: Belum Lunas / Terlambat di atas (terbaru/paling mendesak dulu), lalu Lunas di bawah
+  bills.sort((a, b) => {
+    const aPaid = a.status === "paid" ? 1 : 0;
+    const bPaid = b.status === "paid" ? 1 : 0;
+    if (aPaid !== bPaid) return aPaid - bPaid;
+    return b.billingMonth.localeCompare(a.billingMonth);
+  });
+
+  return bills;
+}
+
+/**
+ * REAL-TIME LISTENER DATA PELANGGAN & PERANGKAT WIFI (onSnapshot)
+ */
+export function subscribeCustomerRecord(ticketId, onUpdate) {
+  if (!isFirestoreAvailable || !db || !ticketId) return () => {};
+  try {
+    const docRef = doc(db, "registrations", ticketId);
+    return onSnapshot(
+      docRef,
+      (snap) => {
+        if (snap.exists() && typeof onUpdate === "function") {
+          onUpdate(snap.data());
+        }
+      },
+      (err) => {
+        console.warn("⚠️ Realtime subscription listener note:", err.message);
+      }
+    );
+  } catch (err) {
+    console.warn("⚠️ Cannot start realtime listener:", err.message);
+    return () => {};
+  }
+}
+
+/**
+ * PEMINDAIAN REAL-TIME PERANGKAT WIFI DARI SERVER JARINGAN LOKAL (ARP NYATA)
+ */
+export async function fetchLiveNetworkDevices(forceRefresh = false) {
+  try {
+    const res = await fetch(`/api/wifi/live-scan?refresh=${forceRefresh ? "1" : "0"}`);
+    if (!res.ok) return { supported: false, devices: [] };
+    const contentType = res.headers.get("content-type") || "";
+    if (!contentType.includes("application/json")) return { supported: false, devices: [] };
+    const data = await res.json();
+    if (data && data.success && Array.isArray(data.devices)) {
+      return {
+        supported: true,
+        devices: data.devices,
+        gateway: data.gateway || null,
+        hostIp: data.hostIp || "",
+        clientIp: data.clientIp || "",
+        subnet: data.subnet || "",
+        scannedAt: data.scannedAt || new Date().toISOString()
+      };
+    }
+  } catch {
+    // Hosting statis atau offline -> tidak ada scanner lokal
+  }
+  return { supported: false, devices: [], gateway: null };
+}
+
+// Daftar MAC mock lama yang dulu sempat tersimpan otomatis (abaikan selalu)
+const LEGACY_MOCK_MACS = new Set([
+  "48:2C:6A:11:24:9F",
+  "D4:9E:3B:55:A1:02",
+  "8C:55:4A:99:32:1E",
+  "BC:D1:1F:44:88:67"
+]);
+
+export function filterOutMockDevices(list = []) {
+  return (Array.isArray(list) ? list : []).filter(d => {
+    const mac = String(d?.mac || "").trim().toUpperCase();
+    const id = String(d?.id || "").trim();
+    if (LEGACY_MOCK_MACS.has(mac)) return false;
+    if (/^dev-[1-4]$/.test(id) && String(d?.ip || "").startsWith("192.168.1.")) return false;
+    return true;
+  });
+}
+
+/**
+ * GABUNGKAN PERANGKAT LIVE JARINGAN DENGAN STATUS BLOKIR TERSIMPAN
+ * Saat mode Live Scanner aktif, HANYA perangkat yang benar-benar aktif saat ini yang dihitung.
+ */
+export function mergeLiveWithSavedDevices(liveDevices = [], savedDevices = [], liveMode = false) {
+  const cleanSaved = filterOutMockDevices(savedDevices);
+  const savedByMac = new Map();
+  const savedByIp = new Map();
+
+  for (const s of cleanSaved) {
+    const macKey = String(s.mac || "").trim().toUpperCase();
+    const ipKey = String(s.ip || "").trim();
+    if (macKey) savedByMac.set(macKey, s);
+    if (ipKey) savedByIp.set(ipKey, s);
+  }
+
+  if (liveMode) {
+    return (Array.isArray(liveDevices) ? liveDevices : [])
+      .filter(live => !live.isGateway)
+      .map(live => {
+        const macKey = String(live.mac || "").trim().toUpperCase();
+        const ipKey = String(live.ip || "").trim();
+        const saved = (macKey && savedByMac.get(macKey)) || (ipKey && savedByIp.get(ipKey));
+        const isBlocked = saved && (saved.status === "Diblokir" || saved.status === "blocked" || saved.blocked === true);
+
+        return {
+          ...live,
+          id: saved?.id || live.id,
+          name: saved?.customName || (saved?.name && !saved.name.startsWith("Perangkat ") ? saved.name : live.name),
+          status: isBlocked ? "Diblokir" : "Aktif",
+          blocked: Boolean(isBlocked)
+        };
+      });
+  }
+
+  return cleanSaved.filter(d => !d.isGateway);
 }

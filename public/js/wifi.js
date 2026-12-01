@@ -1,5 +1,13 @@
-// Ashtatic Internet Solution - WiFi Manager & Connected Devices Script
-import { getWifiDevicesBySubscription, updateWifiCredentials, saveWifiDevices, calculateSubscriptionDuration } from "./firebase-config.js";
+// Ashtatic Internet Solution - WiFi Manager & Real-Time Connected Devices Script
+import {
+  getWifiDevicesBySubscription,
+  updateWifiCredentials,
+  saveWifiDevices,
+  calculateSubscriptionDuration,
+  subscribeCustomerRecord,
+  fetchLiveNetworkDevices,
+  mergeLiveWithSavedDevices
+} from "./firebase-config.js";
 import { showToast } from "./toast.js";
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -11,6 +19,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // State
   let currentRecord = null;
+  let liveDevicesCache = [];
+  let isLiveScanSupported = false;
+  let unsubscribeRealtime = null;
+  let liveScanInterval = null;
   let isPasswordHidden = true;
   let isEditPasswordHidden = true;
 
@@ -50,6 +62,7 @@ document.addEventListener("DOMContentLoaded", () => {
         currentRecord = res.registration;
         showToast("Data WiFi & Router berhasil terhubung!", "success");
         renderWifiDetails(currentRecord);
+        startRealtimeMonitoring(currentRecord.ticketId);
       } else {
         showToast(res.message || "ID Langganan tidak ditemukan.", "error");
         if (notFound) {
@@ -100,15 +113,73 @@ document.addEventListener("DOMContentLoaded", () => {
     if (inputSSID) inputSSID.value = activeSSID;
     if (inputPass) inputPass.value = activePass;
 
-    // Render Daftar Perangkat
-    renderConnectedDevices(data.wifiDevices || []);
+    // Gabungkan data perangkat tersimpan dengan hasil scan jaringan real-time (hanya perangkat live jika scanner aktif)
+    const combinedDevices = mergeLiveWithSavedDevices(liveDevicesCache, data.wifiDevices || [], isLiveScanSupported);
+    renderConnectedDevices(combinedDevices);
 
     // Tampilkan Hasil
     resultContainer.classList.remove("hidden");
     resultContainer.scrollIntoView({ behavior: "smooth" });
   }
 
-  // Render List Perangkat Terhubung
+  function stopRealtimeMonitoring() {
+    if (typeof unsubscribeRealtime === "function") {
+      unsubscribeRealtime();
+      unsubscribeRealtime = null;
+    }
+    if (liveScanInterval) {
+      clearInterval(liveScanInterval);
+      liveScanInterval = null;
+    }
+  }
+
+  function startRealtimeMonitoring(ticketId) {
+    stopRealtimeMonitoring();
+
+    // 1. Listener Real-Time Database (langsung update jika ada perubahan perangkat/blokir/SSID)
+    unsubscribeRealtime = subscribeCustomerRecord(ticketId, (updatedData) => {
+      if (!currentRecord) return;
+      currentRecord = { ...currentRecord, ...updatedData };
+      const combined = mergeLiveWithSavedDevices(liveDevicesCache, currentRecord.wifiDevices || [], isLiveScanSupported);
+      renderConnectedDevices(combined);
+    });
+
+    // 2. Pemindaian Real-Time Jaringan Lokal WiFi (setiap 5 detik)
+    runLiveNetworkScan(true);
+    liveScanInterval = setInterval(() => {
+      runLiveNetworkScan(false);
+    }, 5000);
+  }
+
+  async function runLiveNetworkScan(forceRefresh = false) {
+    if (!currentRecord) return;
+    const scanRes = await fetchLiveNetworkDevices(forceRefresh);
+    const liveBadge = document.getElementById("liveScanBadge");
+    const liveSub = document.getElementById("liveScanSubtitle");
+
+    if (scanRes.supported) {
+      isLiveScanSupported = true;
+      liveDevicesCache = scanRes.devices || [];
+
+      if (liveBadge) liveBadge.classList.remove("hidden");
+      if (liveSub) {
+        const timeStr = scanRes.scannedAt
+          ? new Date(scanRes.scannedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+          : "";
+        const routerText = scanRes.gateway ? ` • Router: ${scanRes.gateway.ip}` : "";
+        liveSub.innerText = `Live Scan Real-Time (${scanRes.subnet || "LAN"}${routerText}) • Update ${timeStr}`;
+      }
+
+      const combined = mergeLiveWithSavedDevices(liveDevicesCache, currentRecord.wifiDevices || [], true);
+      renderConnectedDevices(combined);
+    } else if (isLiveScanSupported === false && liveBadge) {
+      liveBadge.classList.add("hidden");
+    }
+  }
+
+  let displayedDevices = [];
+
+  // Render List Perangkat Terhubung (HANYA DATA NYATA, TANPA TIPUAN/MOCK)
   function renderConnectedDevices(devices) {
     const listContainer = document.getElementById("devicesListContainer");
     const emptyState = document.getElementById("devicesEmptyState");
@@ -116,34 +187,35 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (!listContainer) return;
 
-    // Jika belum ada riwayat perangkat yang diinput admin, siapkan mock perangkat terhubung realistis
-    if (!Array.isArray(devices) || devices.length === 0) {
-      const firstName = (currentRecord && currentRecord.fullName ? currentRecord.fullName.trim().split(" ")[0] : "User");
-      const defaultDevices = [
-        { id: "dev-1", name: `Smartphone (${firstName})`, type: "smartphone", ip: "192.168.1.101", mac: "48:2C:6A:11:24:9F", frequency: "5.8 GHz AirPro Turbo", bandwidth: "24.5 Mbps", status: "Aktif" },
-        { id: "dev-2", name: "Smart TV Ruang Utama", type: "tv", ip: "192.168.1.105", mac: "D4:9E:3B:55:A1:02", frequency: "5.8 GHz AirPro Turbo", bandwidth: "18.2 Mbps", status: "Aktif" },
-        { id: "dev-3", name: "Laptop Kerja / PC", type: "laptop", ip: "192.168.1.108", mac: "8C:55:4A:99:32:1E", frequency: "5.8 GHz AirPro Turbo", bandwidth: "35.8 Mbps", status: "Aktif" },
-        { id: "dev-4", name: "Android TV Box / Tab", type: "tablet", ip: "192.168.1.112", mac: "BC:D1:1F:44:88:67", frequency: "2.4 GHz Standard", bandwidth: "8.4 Mbps", status: "Aktif" }
-      ];
-      if (currentRecord) {
-        currentRecord.wifiDevices = defaultDevices;
-        saveWifiDevices(currentRecord.ticketId, defaultDevices);
-      }
-      devices = defaultDevices;
-    }
-
-    const count = Array.isArray(devices) ? devices.length : 0;
+    displayedDevices = Array.isArray(devices) ? devices : [];
+    const count = displayedDevices.length;
     if (badgeCount) badgeCount.innerText = `${count} Perangkat Terhubung`;
+
+    if (count === 0) {
+      listContainer.innerHTML = "";
+      if (emptyState) emptyState.classList.remove("hidden");
+      return;
+    }
 
     if (emptyState) emptyState.classList.add("hidden");
 
     let html = "";
-    devices.forEach((dev, idx) => {
-      const isBlocked = (dev.status === "Diblokir");
+    displayedDevices.forEach((dev, idx) => {
+      const isBlocked = (dev.status === "Diblokir" || dev.blocked === true);
       const iconClass = getDeviceIcon(dev.type || "smartphone");
       const statusBadge = isBlocked
         ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-red-950/80 text-red-300 border border-red-500/50"><i class="fa-solid fa-ban text-[9px]"></i> Diblokir</span>`
-        : `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-950/80 text-emerald-300 border border-emerald-500/50"><i class="fa-solid fa-circle text-[7px] text-emerald-400 animate-pulse"></i> Aktif Terhubung</span>`;
+        : `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-950/80 text-emerald-300 border border-emerald-500/50"><i class="fa-solid fa-circle text-[7px] text-emerald-400 animate-pulse"></i> ${dev.isOfflineSaved ? "Tersimpan (Offline)" : "Aktif Terhubung"}</span>`;
+
+      const tagBadges = [
+        dev.isCurrentDevice ? `<span class="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-400/50 text-[10px] font-bold">Perangkat Anda Ini</span>` : "",
+        dev.isGateway ? `<span class="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-400/50 text-[10px] font-bold">Router Utama</span>` : "",
+        dev.isLiveDetected ? `<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 text-[10px] font-mono">Live ARP</span>` : ""
+      ].filter(Boolean).join(" ");
+
+      const lastSeenStr = dev.lastSeen
+        ? new Date(dev.lastSeen).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+        : "";
 
       html += `
         <div class="p-3.5 sm:p-4 rounded-xl sm:rounded-2xl bg-slate-950/80 border ${isBlocked ? 'border-red-500/40 bg-red-950/10' : 'border-slate-800'} flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition hover:border-cyan-500/40">
@@ -153,25 +225,26 @@ document.addEventListener("DOMContentLoaded", () => {
             </div>
             <div class="space-y-1">
               <div class="flex items-center gap-2 flex-wrap">
-                <h4 class="font-bold text-white text-xs sm:text-sm">${escapeHtml(dev.name || 'Perangkat Tanpa Nama')}</h4>
+                <h4 class="font-bold text-white text-xs sm:text-sm">${escapeHtml(dev.name || 'Perangkat Terdeteksi')}</h4>
                 ${statusBadge}
+                ${tagBadges}
               </div>
               <div class="text-[11px] sm:text-xs text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono">
-                <span>IP: <strong class="text-slate-200">${dev.ip || '192.168.1.100'}</strong></span>
+                <span>IP: <strong class="text-slate-200">${escapeHtml(dev.ip || '-')}</strong></span>
                 <span class="text-slate-600">•</span>
-                <span>MAC: <strong class="text-slate-200">${dev.mac || '-'}</strong></span>
-                <span class="text-slate-600">•</span>
-                <span class="text-cyan-400 font-semibold">${dev.frequency || '5.8 GHz'}</span>
-                ${dev.bandwidth ? `<span class="text-slate-600">•</span><span class="text-emerald-400 font-semibold"><i class="fa-solid fa-gauge-high mr-1"></i>${dev.bandwidth}</span>` : ''}
+                <span>MAC: <strong class="text-slate-200">${escapeHtml(dev.mac || '-')}</strong></span>
+                ${dev.frequency ? `<span class="text-slate-600">•</span><span class="text-cyan-400 font-semibold">${escapeHtml(dev.frequency)}</span>` : ''}
+                ${lastSeenStr ? `<span class="text-slate-600">•</span><span class="text-emerald-400 font-semibold"><i class="fa-regular fa-clock mr-1"></i>${lastSeenStr}</span>` : ''}
               </div>
             </div>
           </div>
 
           <div class="flex items-center gap-2 self-end sm:self-auto shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-800/80 w-full sm:w-auto justify-end">
+            ${dev.isGateway ? `<span class="text-[11px] text-slate-500 font-mono px-2">Gateway</span>` : `
             <button type="button" class="btn-toggle-block w-full sm:w-auto px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${isBlocked ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-900/60' : 'bg-red-950/70 text-red-300 border border-red-500/40 hover:bg-red-900/60'}" data-index="${idx}" data-id="${dev.id || idx}">
               <i class="${isBlocked ? 'fa-solid fa-check' : 'fa-solid fa-ban'}"></i>
               <span>${isBlocked ? 'Buka Blokir' : 'Blokir / Putuskan'}</span>
-            </button>
+            </button>`}
           </div>
         </div>
       `;
@@ -190,27 +263,39 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!currentRecord) return;
     const btn = e.currentTarget;
     const idx = parseInt(btn.getAttribute("data-index"), 10);
-    const devices = currentRecord.wifiDevices || [];
+    const dev = displayedDevices[idx];
 
-    if (!devices[idx]) return;
+    if (!dev) return;
 
-    const dev = devices[idx];
-    const willBlock = (dev.status !== "Diblokir");
+    const willBlock = (dev.status !== "Diblokir" && dev.blocked !== true);
     const confirmMsg = willBlock
-      ? `Apakah Anda yakin ingin memblokir perangkat "${dev.name}" dari jaringan WiFi Anda? Perangkat ini tidak akan bisa mengakses internet.`
-      : `Buka blokir untuk perangkat "${dev.name}" agar dapat terhubung kembali?`;
+      ? `Apakah Anda yakin ingin memblokir perangkat "${dev.name}" (${dev.mac}) dari jaringan WiFi Anda?`
+      : `Buka blokir untuk perangkat "${dev.name}" agar dapat mengakses internet kembali?`;
 
     if (!confirm(confirmMsg)) return;
 
     dev.status = willBlock ? "Diblokir" : "Aktif";
+    dev.blocked = willBlock;
     showToast(`Memperbarui status perangkat "${dev.name}"...`, "info", 1500);
 
     try {
-      // Simpan perubahan ke Firestore & Server
-      const saveRes = await saveWifiDevices(currentRecord.ticketId, devices);
+      const updatedList = displayedDevices.map(d => ({
+        id: d.id,
+        name: d.name,
+        type: d.type,
+        ip: d.ip,
+        mac: d.mac,
+        frequency: d.frequency,
+        status: d.status,
+        blocked: Boolean(d.status === "Diblokir"),
+        lastSeen: d.lastSeen || new Date().toISOString()
+      }));
+
+      const saveRes = await saveWifiDevices(currentRecord.ticketId, updatedList);
       if (saveRes.success) {
+        currentRecord.wifiDevices = updatedList;
         showToast(`Perangkat "${dev.name}" berhasil ${willBlock ? 'diblokir' : 'diaktifkan kembali'}!`, "success");
-        renderConnectedDevices(devices);
+        renderConnectedDevices(mergeLiveWithSavedDevices(liveDevicesCache, updatedList, isLiveScanSupported));
       } else {
         showToast("Gagal memperbarui status perangkat di server.", "error");
       }
@@ -274,14 +359,18 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Tombol Refresh Perangkat
+  // Tombol Refresh / Scan Live Perangkat
   const btnRefresh = document.getElementById("btnRefreshDevices");
   if (btnRefresh) {
-    btnRefresh.addEventListener("click", () => {
+    btnRefresh.addEventListener("click", async () => {
       if (!currentRecord) return;
-      const subId = currentRecord.subscriptionId || currentRecord.ticketId;
-      showToast("Menyinkronkan data router terbaru...", "info", 1500);
-      executeWifiSearch(subId);
+      const orig = btnRefresh.innerHTML;
+      btnRefresh.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Scanning...`;
+      btnRefresh.disabled = true;
+      await runLiveNetworkScan(true);
+      btnRefresh.innerHTML = orig;
+      btnRefresh.disabled = false;
+      showToast("Pemindaian perangkat real-time selesai!", "success");
     });
   }
 
@@ -337,6 +426,7 @@ document.addEventListener("DOMContentLoaded", () => {
       case "desktop": case "pc": return "fa-solid fa-desktop";
       case "iot": case "cctv": return "fa-solid fa-microchip";
       case "console": return "fa-solid fa-gamepad";
+      case "router": return "fa-solid fa-wifi";
       default: return "fa-solid fa-mobile-screen";
     }
   }

@@ -7,7 +7,9 @@ import {
   saveWifiDevices,
   getAdminNetworkReports,
   updateReportStatus,
-  deleteReportPermanently
+  deleteReportPermanently,
+  getAdminPayments,
+  updatePaymentTransaction
 } from "./firebase-config.js";
 import { showToast, showCustomConfirm } from "./toast.js";
 
@@ -36,6 +38,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupManualAdd();
   setupAdminWifiModalEvents();
   setupAdminReportsEvents();
+  setupAdminPaymentsEvents();
 });
 
 // Autentikasi Admin Sederhana & Aman
@@ -90,6 +93,7 @@ function setupAdminAuth() {
     if (adminMain) adminMain.classList.remove("hidden");
     loadRegistrations();
     loadAdminReports();
+    loadAdminPayments();
   }
 }
 
@@ -1450,4 +1454,158 @@ function showEditReportModal(item) {
 
   editModal.classList.remove("hidden");
   editModal.classList.add("flex");
+}
+
+// ========================================================
+// ADMIN: MONITORING TRANSAKSI TAGIHAN BULANAN & QRIS
+// ========================================================
+let adminPaymentsList = [];
+let adminPaySearchQuery = "";
+
+async function loadAdminPayments() {
+  const token = sessionStorage.getItem(ADMIN_PASS_KEY) || DEFAULT_PIN;
+  try {
+    adminPaymentsList = await getAdminPayments(token);
+    updateAdminPaymentsBadge();
+    renderAdminPaymentsTable();
+  } catch (err) {
+    console.warn("Gagal memuat transaksi admin:", err);
+  }
+}
+
+function updateAdminPaymentsBadge() {
+  const badge = document.getElementById("adminPaymentBadgeCount");
+  if (!badge) return;
+  const paidCount = adminPaymentsList.filter(p => String(p.status || "").toLowerCase() === "paid").length;
+  if (paidCount > 0) {
+    badge.innerText = paidCount;
+    badge.classList.remove("hidden");
+  } else {
+    badge.classList.add("hidden");
+  }
+}
+
+function setupAdminPaymentsEvents() {
+  const btnOpen = document.getElementById("btnOpenPaymentsModal");
+  const btnClose = document.getElementById("btnCloseAdminPaymentsModal");
+  const modal = document.getElementById("adminPaymentsModal");
+  const btnRefresh = document.getElementById("btnRefreshAdminPayments");
+  const searchInput = document.getElementById("adminPaySearch");
+
+  if (btnOpen && modal) {
+    btnOpen.addEventListener("click", () => {
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+      loadAdminPayments();
+    });
+  }
+
+  if (btnClose && modal) {
+    btnClose.addEventListener("click", () => {
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    });
+  }
+
+  if (btnRefresh) {
+    btnRefresh.addEventListener("click", () => loadAdminPayments());
+  }
+
+  if (searchInput) {
+    searchInput.addEventListener("input", (e) => {
+      adminPaySearchQuery = (e.target.value || "").trim().toLowerCase();
+      renderAdminPaymentsTable();
+    });
+  }
+}
+
+function renderAdminPaymentsTable() {
+  const tbody = document.getElementById("adminPaymentsTableBody");
+  const emptyState = document.getElementById("adminPaymentsEmpty");
+  const totalPaidEl = document.getElementById("adminPayTotalPaid");
+  const pendingCountEl = document.getElementById("adminPayCountPending");
+  if (!tbody) return;
+
+  const paidSum = adminPaymentsList
+    .filter(p => String(p.status || "").toLowerCase() === "paid")
+    .reduce((acc, p) => acc + Number(p.amount || 0), 0);
+  const pendingCnt = adminPaymentsList.filter(p => String(p.status || "").toLowerCase() === "pending").length;
+
+  if (totalPaidEl) totalPaidEl.innerText = `Rp ${paidSum.toLocaleString("id-ID")}`;
+  if (pendingCountEl) pendingCountEl.innerText = pendingCnt;
+
+  const filtered = adminPaymentsList.filter(p => {
+    if (!adminPaySearchQuery) return true;
+    const text = `${p.referenceId || ""} ${p.fullName || ""} ${p.phone || ""} ${p.subscriptionId || ""} ${p.monthLabel || ""}`.toLowerCase();
+    return text.includes(adminPaySearchQuery);
+  });
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = "";
+    if (emptyState) emptyState.classList.remove("hidden");
+    return;
+  }
+  if (emptyState) emptyState.classList.add("hidden");
+
+  tbody.innerHTML = filtered.map(p => {
+    const st = String(p.status || "pending").toLowerCase();
+    let badge = `<span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold uppercase">Menunggu</span>`;
+    if (st === "paid") {
+      badge = `<span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-black uppercase">LUNAS</span>`;
+    } else if (st === "expired") {
+      badge = `<span class="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold uppercase">Kadaluarsa</span>`;
+    }
+
+    const denda = Number(p.lateFee || 0);
+    const dateStr = (p.paidAt || p.createdAt)
+      ? new Date(p.paidAt || p.createdAt).toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })
+      : "-";
+
+    const markPaidBtn = st !== "paid"
+      ? `<button type="button" data-mark-paid="${p.referenceId}" class="px-2.5 py-1 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold transition">Tandai Lunas</button>`
+      : `<span class="text-[10px] text-emerald-400 font-mono"><i class="fa-solid fa-check-double"></i> Terverifikasi</span>`;
+
+    return `
+      <tr class="hover:bg-slate-900/50 transition">
+        <td class="px-3.5 py-3 font-mono">
+          <div class="font-bold text-cyan-300">${p.referenceId}</div>
+          <div class="text-[10px] text-slate-500">${dateStr}</div>
+        </td>
+        <td class="px-3.5 py-3">
+          <div class="font-bold text-white">${p.fullName || "-"}</div>
+          <div class="text-[10px] text-slate-400 font-mono">${p.phone || "-"} • ${p.subscriptionId || "-"}</div>
+        </td>
+        <td class="px-3.5 py-3 font-semibold text-slate-200">${p.monthLabel || p.billingMonth || "-"}</td>
+        <td class="px-3.5 py-3 font-mono">
+          <div class="font-bold text-white">Rp ${Number(p.amount || 0).toLocaleString("id-ID")}</div>
+          <div class="text-[10px] ${denda > 0 ? "text-rose-400 font-bold" : "text-slate-500"}">
+            ${denda > 0 ? `Termasuk denda Rp ${denda.toLocaleString("id-ID")}` : "Tanpa denda"}
+          </div>
+        </td>
+        <td class="px-3.5 py-3">${badge}</td>
+        <td class="px-3.5 py-3 text-right">${markPaidBtn}</td>
+      </tr>
+    `;
+  }).join("");
+
+  tbody.querySelectorAll("button[data-mark-paid]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const refId = btn.getAttribute("data-mark-paid");
+      const txObj = adminPaymentsList.find(x => x.referenceId === refId) || {};
+      showCustomConfirm(`Tandai transaksi "${refId}" sebagai LUNAS secara manual?`, async () => {
+        const res = await updatePaymentTransaction(refId, {
+          ...txObj,
+          status: "paid",
+          paidAt: new Date().toISOString(),
+          paymentMethod: "Konfirmasi Admin"
+        });
+        if (res.success) {
+          showToast(`Transaksi ${refId} ditandai LUNAS!`, "success");
+          await loadAdminPayments();
+        } else {
+          showToast("Gagal memperbarui transaksi.", "error");
+        }
+      });
+    });
+  });
 }

@@ -5,7 +5,7 @@ rules_version = '2';
  * FIRESTORE SECURITY RULES - ASHTATIC INTERNET SOLUTION
  * Project ID    : ashetic-93d32
  * Storage Bucket: ashetic-93d32.firebasestorage.app
- * Terakhir Diperbarui : 30 November 2026 (Fix: Tambah Registrasi Manual Admin)
+ * Terakhir Diperbarui : 1 Desember 2026 (Tambah Koleksi Akun, Tagihan & Pembayaran QRIS)
  * ==============================================================================
  * Aturan keamanan Cloud Firestore untuk:
  * 1. Pendaftaran Pasang Baru (Formulir Publik di Web Utama)
@@ -16,7 +16,8 @@ rules_version = '2';
  * 6. Input & Pengelolaan Daftar Pengguna WiFi Pelanggan oleh Admin
  * 7. Lapor Gangguan Jaringan (Kendala Internet, Lemot, Putus, Ganti Sandi)
  * 8. Pengelolaan Status Laporan & Penugasan Teknisi oleh Admin
- * 9. Hapus Data Permanen dari Database oleh Admin
+ * 9. Login Akun via Nomor Telepon, Tagihan Bulanan, Pembayaran QRIS BorderPay & Riwayat Transaksi (payments)
+ * 10. Hapus Data Permanen dari Database oleh Admin
  *
  * CARA MEMASANG RULES INI DI FIREBASE CONSOLE:
  * 1. Buka https://console.firebase.google.com/
@@ -84,6 +85,28 @@ service cloud.firestore {
       allow update: if true;
 
       // Admin menghapus laporan
+      allow delete: if true;
+    }
+
+    // ==========================================================================
+    // 2b. KOLEKSI: payments (Tagihan Bulanan & Riwayat Transaksi QRIS BorderPay)
+    // ==========================================================================
+    match /payments/{referenceId} {
+      // Pelanggan membuat transaksi pembayaran tagihan WiFi bulanan (QRIS BorderPay)
+      allow create: if request.resource.data.keys().hasAll([
+                        'referenceId', 'ticketId', 'subscriptionId', 'phone',
+                        'billingMonth', 'amount', 'status', 'createdAt'
+                      ])
+                      && request.resource.data.amount is number
+                      && request.resource.data.amount >= 1000;
+
+      // Pelanggan yang login dengan No. HP melihat riwayat transaksi & Admin memantau tagihan
+      allow read: if true;
+
+      // Pembaruan status otomatis dari Pending -> Lunas (paid) / Expired / Admin konfirmasi
+      allow update: if true;
+
+      // Admin dapat menghapus catatan transaksi jika diperlukan
       allow delete: if true;
     }
 

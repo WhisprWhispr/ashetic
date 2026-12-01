@@ -1,8 +1,30 @@
 # Netlify Configuration for Ashtatic Internet Solution
 [build]
   publish = "public"
+  functions = "netlify/functions"
+
+# BorderPay Payment Proxy Redirects
+[[redirects]]
+  from = "/api/payment/*"
+  to = "/.netlify/functions/payment/:splat"
+  status = 200
 
 # Pretty URL Redirects
+[[redirects]]
+  from = "/akun"
+  to = "/akun.html"
+  status = 200
+
+[[redirects]]
+  from = "/akun-saya"
+  to = "/akun.html"
+  status = 200
+
+[[redirects]]
+  from = "/bayar"
+  to = "/akun.html"
+  status = 200
+
 [[redirects]]
   from = "/tracking"
   to = "/tracking.html"
@@ -11,6 +33,31 @@
 [[redirects]]
   from = "/admin"
   to = "/admin.html"
+  status = 200
+
+[[redirects]]
+  from = "/wifi-manager"
+  to = "/wifi.html"
+  status = 200
+
+[[redirects]]
+  from = "/wifi"
+  to = "/wifi.html"
+  status = 200
+
+[[redirects]]
+  from = "/lapor-jaringan"
+  to = "/lapor.html"
+  status = 200
+
+[[redirects]]
+  from = "/lapor"
+  to = "/lapor.html"
+  status = 200
+
+[[redirects]]
+  from = "/poster"
+  to = "/poster-lapor.html"
   status = 200
 
 [[redirects]]

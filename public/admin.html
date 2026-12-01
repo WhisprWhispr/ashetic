@@ -74,6 +74,11 @@
 
         <!-- Admin Actions -->
         <div class="flex items-center gap-2">
+          <button id="btnOpenPaymentsModal" class="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition relative" title="Riwayat Transaksi & Pembayaran QRIS Bulanan">
+            <i class="fa-solid fa-qrcode text-emerald-400 text-xs"></i>
+            <span class="hidden sm:inline">Tagihan &amp; QRIS</span>
+            <span id="adminPaymentBadgeCount" class="hidden px-1.5 py-0.5 rounded-full bg-emerald-400 text-black font-black text-[10px] leading-none">0</span>
+          </button>
           <button id="btnOpenReportsModal" class="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-rose-950/80 border border-rose-500/40 text-rose-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition relative" title="Daftar Tiket Laporan Gangguan Pelanggan">
             <i class="fa-solid fa-triangle-exclamation text-rose-400 text-xs"></i> 
             <span class="hidden sm:inline">Laporan Gangguan</span>
@@ -639,7 +644,7 @@
 
       <!-- Footer Action -->
       <div class="flex items-center justify-between pt-2 border-t border-slate-800 text-xs">
-        <span class="text-slate-400">Status laporan otomatis tersinkron ke pelanggan dan database Firestore.</span>
+        <span class="text-slate-400">Status laporan otomatis tersinkron ke pelanggan dan sistem server.</span>
         <button type="button" id="btnRefreshAdminReports" class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 hover:text-white flex items-center gap-1.5 transition">
           <i class="fa-solid fa-rotate"></i> Muat Ulang
         </button>
@@ -690,6 +695,66 @@
       </form>
     </div>
   </div>
+    </div>
+  </div>
+
+  <!-- ======================================================== -->
+  <!-- MODAL TRANSAKSI & TAGIHAN QRIS (ADMIN) -->
+  <!-- ======================================================== -->
+  <div id="adminPaymentsModal" class="hidden fixed inset-0 z-50 items-center justify-center p-3 sm:p-4 modal-backdrop overflow-y-auto">
+    <div class="w-full max-w-5xl bg-[#070f24] border-2 border-emerald-500/50 rounded-3xl p-5 sm:p-7 space-y-5 my-auto shadow-[0_0_50px_rgba(16,185,129,0.25)] max-h-[90vh] flex flex-col">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3.5">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-400 text-lg">
+            <i class="fa-solid fa-qrcode"></i>
+          </div>
+          <div>
+            <h3 class="text-base sm:text-lg font-black text-white">Transaksi Tagihan Bulanan (QRIS)</h3>
+            <p class="text-[11px] text-slate-400">Pantau pembayaran bulanan pelanggan, denda telat tgl 15 (+Rp 5.000), &amp; status lunas.</p>
+          </div>
+        </div>
+        <button id="btnCloseAdminPaymentsModal" class="text-slate-400 hover:text-white text-xl p-1">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <!-- Summary & Filter -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <span class="px-3 py-1.5 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 font-bold">
+            Total Lunas: <span id="adminPayTotalPaid" class="font-mono text-white ml-1">Rp 0</span>
+          </span>
+          <span class="px-3 py-1.5 rounded-xl bg-amber-950/60 border border-amber-500/40 text-amber-300 font-bold">
+            Menunggu: <span id="adminPayCountPending" class="font-mono text-white ml-1">0</span>
+          </span>
+        </div>
+        <div class="flex items-center gap-2">
+          <input type="text" id="adminPaySearch" placeholder="Cari Nama / No. HP / Ref ID..." class="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-400">
+          <button type="button" id="btnRefreshAdminPayments" class="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white text-xs font-bold flex items-center gap-1.5">
+            <i class="fa-solid fa-rotate"></i> Segarkan
+          </button>
+        </div>
+      </div>
+
+      <!-- Table -->
+      <div class="overflow-y-auto flex-grow rounded-2xl border border-slate-800 bg-slate-950/60">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-900/90 text-slate-400 uppercase font-mono text-[10px] sticky top-0">
+            <tr>
+              <th class="px-3.5 py-3">Ref ID &amp; Tanggal</th>
+              <th class="px-3.5 py-3">Pelanggan</th>
+              <th class="px-3.5 py-3">Periode</th>
+              <th class="px-3.5 py-3">Rincian</th>
+              <th class="px-3.5 py-3">Status</th>
+              <th class="px-3.5 py-3 text-right">Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="adminPaymentsTableBody" class="divide-y divide-slate-800/80"></tbody>
+        </table>
+        <div id="adminPaymentsEmpty" class="hidden py-8 text-center text-slate-500 text-xs">
+          Belum ada data transaksi pembayaran bulanan.
+        </div>
+      </div>
     </div>
   </div>
 

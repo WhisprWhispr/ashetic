@@ -1,0 +1,1585 @@
+// Ashtatic Internet Solution - Akun Pelanggan, Tagihan Bulanan, Lapor Gangguan & Kelola WiFi
+import {
+  loginCustomerByPhone,
+  getPaymentHistory,
+  savePaymentTransaction,
+  updatePaymentTransaction,
+  generateMonthlyBills,
+  getQrisActivationStatus,
+  calculateSubscriptionDuration,
+  submitNetworkReport,
+  getReportsBySubscription,
+  saveWifiConfiguration,
+  saveWifiDevices,
+  subscribeCustomerRecord,
+  fetchLiveNetworkDevices,
+  mergeLiveWithSavedDevices,
+  LATE_FEE_AMOUNT
+} from "./firebase-config.js";
+import { showToast } from "./toast.js";
+
+const OFFICIAL_CS_PHONE = "62895393903656";
+
+const SESSION_PHONE_KEY = "ashtatic_account_phone";
+const SESSION_TICKET_KEY = "ashtatic_account_ticket";
+const SESSION_ACCOUNTS_CACHE_KEY = "ashtatic_account_cache";
+const ONE_HOUR_MS = 60 * 60 * 1000;
+
+document.addEventListener("DOMContentLoaded", () => {
+  // Sections
+  const loginSection = document.getElementById("accountLoginSection");
+  const dashboardSection = document.getElementById("accountDashboardSection");
+
+  // Login Elements
+  const loginForm = document.getElementById("accountLoginForm");
+  const loginPhoneInput = document.getElementById("loginPhoneInput");
+  const btnLoginAccount = document.getElementById("btnLoginAccount");
+  const loginErrorBox = document.getElementById("loginErrorBox");
+  const loginErrorText = document.getElementById("loginErrorText");
+
+  // Account Controls
+  const multiAccountSelect = document.getElementById("multiAccountSelect");
+  const btnRefreshAccount = document.getElementById("btnRefreshAccount");
+  const btnLogoutAccount = document.getElementById("btnLogoutAccount");
+
+  // Tabs & Panels
+  const tabBtns = document.querySelectorAll(".acc-tab-btn");
+  const panelMonthlyBills = document.getElementById("panelMonthlyBills");
+  const panelTransactionHistory = document.getElementById("panelTransactionHistory");
+  const panelReportNetwork = document.getElementById("panelReportNetwork");
+  const panelWifiManager = document.getElementById("panelWifiManager");
+  const panelAccountProfile = document.getElementById("panelAccountProfile");
+  const btnQuickTabWifi = document.getElementById("btnQuickTabWifi");
+  const btnQuickTabLapor = document.getElementById("btnQuickTabLapor");
+
+  // QRIS Modal Elements
+  const qrisModal = document.getElementById("qrisPaymentModal");
+  const btnCloseQrisModal = document.getElementById("btnCloseQrisModal");
+  const qrisActiveView = document.getElementById("qrisActiveView");
+  const qrisExpiredView = document.getElementById("qrisExpiredView");
+  const qrisSuccessView = document.getElementById("qrisSuccessView");
+  const btnCheckQrisStatus = document.getElementById("btnCheckQrisStatus");
+  const btnDoneSuccessModal = document.getElementById("btnDoneSuccessModal");
+  const btnViewReceiptFromSuccess = document.getElementById("btnViewReceiptFromSuccess");
+  const btnCreateNewQrisFromExpired = document.getElementById("btnCreateNewQrisFromExpired");
+  const btnCloseExpiredModal = document.getElementById("btnCloseExpiredModal");
+
+  // Receipt Modal Elements
+  const receiptModal = document.getElementById("receiptModal");
+  const btnCloseReceiptModal = document.getElementById("btnCloseReceiptModal");
+
+  // App State
+  let allAccounts = [];
+  let activeAccount = null;
+  let allTransactions = [];
+  let monthlyBills = [];
+  let accLiveWifiDevices = [];
+  let accLiveModeSupported = false;
+  let accUnsubscribeWifi = null;
+  let accWifiScanInterval = null;
+  let currentTxFilter = "all";
+  let activePollInterval = null;
+  let activeCountdownInterval = null;
+  let currentActiveTx = null;
+  let currentBillForModal = null;
+
+  // Helpers
+  const formatRp = (num) => `Rp ${Number(num || 0).toLocaleString("id-ID")}`;
+  const cleanMethodLabel = (method) => {
+    const clean = String(method || "QRIS").replace(/\s*BorderPay/gi, "").trim();
+    return clean || "QRIS";
+  };
+  const isTxExpired = (tx) => {
+    if (!tx) return true;
+    const st = String(tx.status || "").toLowerCase();
+    if (st === "expired" || st === "failed" || st === "cancelled") return true;
+    if (st === "paid") return false;
+    if (tx.expiredAtISO) {
+      return Date.now() >= new Date(tx.expiredAtISO).getTime();
+    }
+    if (tx.createdAt) {
+      return Date.now() >= (new Date(tx.createdAt).getTime() + ONE_HOUR_MS);
+    }
+    return false;
+  };
+
+  // ==========================================================
+  // 1. AUTO LOGIN PERMANEN SELAMA BELUM LOGOUT
+  // ==========================================================
+  const urlParams = new URLSearchParams(window.location.search);
+  const paramPhone = urlParams.get("phone") || urlParams.get("hp");
+  const savedPhone = paramPhone || localStorage.getItem(SESSION_PHONE_KEY);
+
+  if (savedPhone) {
+    if (loginPhoneInput) loginPhoneInput.value = savedPhone;
+
+    // Cek cache akun terlebih dahulu agar langsung masuk tanpa tunggu/tampil form login
+    let restoredFromCache = false;
+    if (!paramPhone) {
+      try {
+        const cachedRaw = localStorage.getItem(SESSION_ACCOUNTS_CACHE_KEY);
+        if (cachedRaw) {
+          const cachedAccounts = JSON.parse(cachedRaw);
+          if (Array.isArray(cachedAccounts) && cachedAccounts.length > 0) {
+            allAccounts = cachedAccounts;
+            const savedTicket = localStorage.getItem(SESSION_TICKET_KEY);
+            activeAccount = allAccounts.find(a => a.ticketId === savedTicket) || allAccounts[0];
+            setupMultiAccountSelector();
+            showDashboard();
+            restoredFromCache = true;
+          }
+        }
+      } catch (e) {
+        console.warn("Cache session warning:", e);
+      }
+    }
+
+    if (restoredFromCache) {
+      // Refresh tagihan & sinkronisasi data terbaru di background
+      refreshBillingAndHistory();
+      syncSessionInBackground(savedPhone);
+    } else {
+      performLogin(savedPhone, true);
+    }
+  }
+
+  async function syncSessionInBackground(phone) {
+    try {
+      const res = await loginCustomerByPhone(phone);
+      if (res.success && Array.isArray(res.accounts) && res.accounts.length > 0) {
+        allAccounts = res.accounts;
+        const savedTicket = localStorage.getItem(SESSION_TICKET_KEY);
+        activeAccount = allAccounts.find(a => a.ticketId === savedTicket) || allAccounts[0];
+        localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts));
+        localStorage.setItem(SESSION_TICKET_KEY, activeAccount.ticketId);
+        setupMultiAccountSelector();
+        renderAccountProfile();
+        await refreshBillingAndHistory();
+      }
+    } catch (err) {
+      // Biarkan sesi lokal tetap login meski jaringan sempat lambat
+      console.warn("Background session sync skipped:", err);
+    }
+  }
+
+  // ==========================================================
+  // 2. LOGIN FORM SUBMIT
+  // ==========================================================
+  if (loginForm) {
+    loginForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const phone = loginPhoneInput.value.trim();
+      await performLogin(phone, false);
+    });
+  }
+
+  async function performLogin(phone, isAuto = false) {
+    if (!phone) return;
+    if (loginErrorBox) loginErrorBox.classList.add("hidden");
+
+    const origBtnHtml = btnLoginAccount ? btnLoginAccount.innerHTML : "";
+    if (btnLoginAccount) {
+      btnLoginAccount.disabled = true;
+      btnLoginAccount.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> <span>Memeriksa Akun...</span>`;
+    }
+
+    try {
+      const res = await loginCustomerByPhone(phone);
+      if (!res.success || !res.accounts || res.accounts.length === 0) {
+        if (isAuto) {
+          // Hanya tampilkan form login jika benar-benar tidak ada akun & tidak ada cache
+          if (loginSection) loginSection.classList.remove("hidden");
+          if (dashboardSection) dashboardSection.classList.add("hidden");
+          return;
+        }
+        if (loginErrorBox && loginErrorText) {
+          loginErrorText.innerText = res.message || "Nomor telepon tidak terdaftar di sistem.";
+          loginErrorBox.classList.remove("hidden");
+        }
+        showToast("Nomor telepon tidak ditemukan di data pelanggan.", "error");
+        return;
+      }
+
+      allAccounts = res.accounts;
+      const savedTicket = localStorage.getItem(SESSION_TICKET_KEY);
+      activeAccount = allAccounts.find(a => a.ticketId === savedTicket) || allAccounts[0];
+
+      localStorage.setItem(SESSION_PHONE_KEY, phone);
+      localStorage.setItem(SESSION_TICKET_KEY, activeAccount.ticketId);
+      localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts));
+
+      setupMultiAccountSelector();
+      showDashboard();
+      await refreshBillingAndHistory();
+
+      if (!isAuto) {
+        showToast(`Selamat datang, ${activeAccount.fullName}!`, "success");
+      }
+    } catch (err) {
+      console.error("Login akun error:", err);
+      if (isAuto) {
+        if (loginSection) loginSection.classList.remove("hidden");
+      } else {
+        showToast("Gagal terhubung ke server. Coba beberapa saat lagi.", "error");
+      }
+    } finally {
+      if (btnLoginAccount) {
+        btnLoginAccount.disabled = false;
+        btnLoginAccount.innerHTML = origBtnHtml;
+      }
+    }
+  }
+
+  function setupMultiAccountSelector() {
+    if (!multiAccountSelect) return;
+    if (allAccounts.length > 1) {
+      multiAccountSelect.innerHTML = allAccounts
+        .map(acc => {
+          const subId = acc.subscriptionId || acc.ticketId;
+          return `<option value="${acc.ticketId}" ${acc.ticketId === activeAccount.ticketId ? "selected" : ""}>${subId} (${acc.packageSpeed || "WiFi"})</option>`;
+        })
+        .join("");
+      multiAccountSelect.classList.remove("hidden");
+    } else {
+      multiAccountSelect.classList.add("hidden");
+    }
+  }
+
+  if (multiAccountSelect) {
+    multiAccountSelect.addEventListener("change", async (e) => {
+      const selectedTicket = e.target.value;
+      const found = allAccounts.find(a => a.ticketId === selectedTicket);
+      if (found) {
+        activeAccount = found;
+        localStorage.setItem(SESSION_TICKET_KEY, activeAccount.ticketId);
+        renderAccountProfile();
+        startAccWifiRealtimeMonitoring(activeAccount.ticketId);
+        await refreshBillingAndHistory();
+      }
+    });
+  }
+
+  function showDashboard() {
+    if (loginSection) loginSection.classList.add("hidden");
+    if (dashboardSection) dashboardSection.classList.remove("hidden");
+    renderAccountProfile();
+    if (activeAccount && activeAccount.ticketId) {
+      startAccWifiRealtimeMonitoring(activeAccount.ticketId);
+    }
+  }
+
+  function renderAccountProfile() {
+    if (!activeAccount) return;
+    const subId = activeAccount.subscriptionId || `ASH-SUB-${(activeAccount.ticketId || "").replace(/[^0-9]/g, "")}`;
+    activeAccount.subscriptionId = subId;
+
+    const dur = calculateSubscriptionDuration(activeAccount.createdAt, activeAccount.ticketId);
+    const price = Number(activeAccount.packagePrice) || 180000;
+
+    document.getElementById("accFullName").innerText = activeAccount.fullName || "Pelanggan Ashtatic";
+    document.getElementById("accPhone").innerText = activeAccount.phone || "-";
+    document.getElementById("accSubId").innerText = subId;
+    document.getElementById("accDurationBadge").innerText = `Aktif ${dur.label}`;
+    document.getElementById("accPackageInfo").innerText = `${activeAccount.packageName || "Paket Wifi AirPro"} (${activeAccount.packageSpeed || "150 Mbps"})`;
+    document.getElementById("accPackagePrice").innerText = `${formatRp(price)} / bulan`;
+    document.getElementById("accAddress").innerText = activeAccount.address || "-";
+
+    const statusBadge = document.getElementById("accStatusBadge");
+    if (statusBadge) {
+      const st = (activeAccount.status || "").toLowerCase();
+      if (st === "selesai" || st === "aktif") {
+        statusBadge.innerText = "LAYANAN AKTIF";
+        statusBadge.className = "px-2.5 py-0.5 rounded text-[10px] font-black uppercase bg-emerald-400 text-black font-mono";
+      } else {
+        statusBadge.innerText = activeAccount.statusLabel || activeAccount.status || "TERDAFTAR";
+        statusBadge.className = "px-2.5 py-0.5 rounded text-[10px] font-black uppercase bg-cyan-400 text-black font-mono";
+      }
+    }
+
+    renderAccountWifiSection();
+    renderFullProfileSection();
+  }
+
+  // Logout eksplisit (baru hapus sesi jika pelanggan menekan tombol Keluar)
+  if (btnLogoutAccount) {
+    btnLogoutAccount.addEventListener("click", () => {
+      stopPaymentTimers();
+      stopAccWifiRealtimeMonitoring();
+      localStorage.removeItem(SESSION_PHONE_KEY);
+      localStorage.removeItem(SESSION_TICKET_KEY);
+      localStorage.removeItem(SESSION_ACCOUNTS_CACHE_KEY);
+      allAccounts = [];
+      activeAccount = null;
+      allTransactions = [];
+      monthlyBills = [];
+      if (dashboardSection) dashboardSection.classList.add("hidden");
+      if (loginSection) loginSection.classList.remove("hidden");
+      if (loginPhoneInput) {
+        loginPhoneInput.value = "";
+        loginPhoneInput.focus();
+      }
+      showToast("Anda telah keluar dari akun.", "info");
+    });
+  }
+
+  // Refresh Data
+  if (btnRefreshAccount) {
+    btnRefreshAccount.addEventListener("click", async () => {
+      const orig = btnRefreshAccount.innerHTML;
+      btnRefreshAccount.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> <span>Memuat...</span>`;
+      btnRefreshAccount.disabled = true;
+      await refreshBillingAndHistory();
+      btnRefreshAccount.innerHTML = orig;
+      btnRefreshAccount.disabled = false;
+      showToast("Tagihan & riwayat transaksi diperbarui.", "success");
+    });
+  }
+
+  // ==========================================================
+  // 3. LOAD TAGIHAN BULANAN, RIWAYAT TRANSAKSI & LAPORAN AKUN
+  // ==========================================================
+  async function refreshBillingAndHistory() {
+    if (!activeAccount) return;
+
+    allTransactions = await getPaymentHistory(activeAccount);
+    monthlyBills = generateMonthlyBills(activeAccount, allTransactions, new Date());
+
+    renderKpiSummary();
+    renderMonthlyBills();
+    renderTransactionHistory();
+    await loadAccountReports();
+  }
+
+  function renderKpiSummary() {
+    const qrisStatus = getQrisActivationStatus(new Date());
+    const payableBills = monthlyBills.filter(b => b.status !== "paid" && !b.isLockedBeforeLaunch);
+    const paidBills = monthlyBills.filter(b => b.status === "paid");
+
+    const unpaidTotal = payableBills.reduce((acc, b) => acc + b.totalAmount, 0);
+    const lateFeeTotal = payableBills.reduce((acc, b) => acc + b.lateFee, 0);
+    const paidTxList = allTransactions.filter(t => String(t.status || "").toLowerCase() === "paid");
+    const paidTotal = paidTxList.reduce((acc, t) => acc + Number(t.amount || 0), 0);
+
+    document.getElementById("kpiUnpaidTotal").innerText = formatRp(unpaidTotal);
+    document.getElementById("kpiUnpaidCount").innerText = !qrisStatus.isActive
+      ? `Pembayaran QRIS dibuka ${qrisStatus.activeMonthLabel}`
+      : `${payableBills.length} bulan belum dibayar`;
+    document.getElementById("kpiLateFeeTotal").innerText = formatRp(lateFeeTotal);
+    document.getElementById("kpiPaidTotal").innerText = formatRp(paidTotal);
+    document.getElementById("kpiPaidCount").innerText = `${paidTxList.length} transaksi berhasil (${paidBills.length} bulan lunas)`;
+
+    document.getElementById("tabBillsBadge").innerText = payableBills.length;
+    document.getElementById("tabHistoryBadge").innerText = allTransactions.length;
+
+    const noticeBox = document.getElementById("billingNoticeBox");
+    const noticeIcon = document.getElementById("billingNoticeIcon");
+    const noticeTitle = document.getElementById("billingNoticeTitle");
+    const noticeBody = document.getElementById("billingNoticeBody");
+
+    if (noticeBox && noticeTitle && noticeBody) {
+      if (!qrisStatus.isActive) {
+        noticeBox.className = "p-3.5 sm:p-4 rounded-2xl bg-cyan-950/35 border border-cyan-500/40 flex items-start gap-3 text-xs text-cyan-100";
+        if (noticeIcon) noticeIcon.className = "fa-solid fa-lock text-cyan-300";
+        noticeTitle.className = "font-bold text-cyan-300";
+        noticeTitle.innerText = `Pembayaran QRIS Mulai Aktif Maret 2027 (${qrisStatus.daysUntilActive} Hari Lagi)`;
+        noticeBody.innerHTML = `Fitur pembayaran tagihan WiFi menggunakan QRIS akan otomatis terbuka mulai <strong>${qrisStatus.activeDateReadable}</strong>. Saat fitur aktif, jatuh tempo berada di setiap <strong>tanggal 15</strong> dengan denda <strong class="text-rose-400 font-mono">Rp 5.000</strong> bila terlambat.`;
+      } else {
+        noticeBox.className = "p-3.5 sm:p-4 rounded-2xl bg-amber-950/30 border border-amber-500/40 flex items-start gap-3 text-xs text-amber-200";
+        if (noticeIcon) noticeIcon.className = "fa-solid fa-circle-info";
+        noticeTitle.className = "font-bold text-amber-300";
+        noticeTitle.innerText = "Ketentuan Tagihan Bulanan & Denda Keterlambatan";
+        noticeBody.innerHTML = `Tagihan WiFi muncul otomatis setiap bulan dengan batas jatuh tempo setiap <strong>tanggal 15</strong>. Jika pembayaran dilakukan melewati tanggal 15 bulan tagihan, sistem otomatis menambahkan biaya denda keterlambatan sebesar <strong class="text-rose-400 font-mono">Rp 5.000</strong>.`;
+      }
+    }
+  }
+
+  function renderMonthlyBills() {
+    const container = document.getElementById("monthlyBillsList");
+    if (!container) return;
+
+    if (!monthlyBills.length) {
+      container.innerHTML = `
+        <div class="col-span-full p-8 rounded-2xl glass-card border border-slate-800 text-center text-xs text-slate-400">
+          Belum ada tagihan bulanan untuk akun ini.
+        </div>
+      `;
+      return;
+    }
+
+    container.innerHTML = monthlyBills.map(bill => {
+      const isPaid = bill.status === "paid";
+      const isLocked = bill.status === "locked" || bill.isLockedBeforeLaunch;
+      const isLate = bill.isLate;
+      const pendingValid = bill.status === "pending" && bill.pendingTransaction && !isTxExpired(bill.pendingTransaction);
+
+      let cardBorder = "border-cyan-500/40";
+      let statusBadge = `<span class="px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 font-bold text-[10px] uppercase">Menunggu Bayar</span>`;
+
+      if (isLocked) {
+        cardBorder = "border-slate-700/80 bg-slate-900/40";
+        statusBadge = `<span class="px-2.5 py-1 rounded-full bg-slate-800 border border-cyan-500/40 text-cyan-300 font-bold text-[10px] uppercase"><i class="fa-solid fa-lock mr-1"></i>Dibuka Maret 2027</span>`;
+      } else if (isPaid) {
+        cardBorder = "border-emerald-500/40 bg-emerald-950/15";
+        statusBadge = `<span class="px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-black text-[10px] uppercase"><i class="fa-solid fa-check mr-1"></i>LUNAS</span>`;
+      } else if (isLate) {
+        cardBorder = "border-rose-500/60 bg-rose-950/15";
+        statusBadge = `<span class="px-2.5 py-1 rounded-full bg-rose-500/25 border border-rose-400/60 text-rose-300 font-black text-[10px] uppercase animate-pulse"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Terlambat (&gt; Tgl 15)</span>`;
+      } else if (pendingValid) {
+        cardBorder = "border-amber-400/60";
+        statusBadge = `<span class="px-2.5 py-1 rounded-full bg-cyan-500/20 border border-cyan-400/50 text-cyan-300 font-bold text-[10px] uppercase">QRIS Menunggu Bayar</span>`;
+      }
+
+      const dueNotice = isLocked
+        ? `<span class="text-cyan-300"><i class="fa-regular fa-clock mr-1"></i>Pembayaran QRIS baru dibuka mulai <strong>1 Maret 2027</strong> (${bill.daysUntilActive} hari lagi)</span>`
+        : isPaid
+          ? `<span class="text-emerald-400"><i class="fa-solid fa-circle-check mr-1"></i>Dibayar Lunas</span>`
+          : isLate
+            ? `<span class="text-rose-400 font-semibold"><i class="fa-solid fa-clock mr-1"></i>Lewat jatuh tempo ${bill.daysOverdue} hari (+Denda ${formatRp(LATE_FEE_AMOUNT)})</span>`
+            : `<span class="text-cyan-300"><i class="fa-regular fa-calendar mr-1"></i>Jatuh tempo ${bill.dueDateReadable}</span>`;
+
+      let actionBtnHtml = "";
+      if (isLocked) {
+        actionBtnHtml = `
+          <button type="button" disabled
+            class="w-full py-3 rounded-xl bg-slate-900/90 border border-slate-700 text-slate-400 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-not-allowed opacity-80">
+            <i class="fa-solid fa-lock text-amber-400"></i> QRIS Aktif Mulai Maret 2027
+          </button>
+        `;
+      } else if (isPaid) {
+        actionBtnHtml = `
+          <button type="button" data-action="receipt" data-ref="${bill.transaction.referenceId}"
+            class="w-full py-3 rounded-xl bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition">
+            <i class="fa-solid fa-receipt"></i> Lihat Struk Pembayaran
+          </button>
+        `;
+      } else if (pendingValid) {
+        actionBtnHtml = `
+          <div class="flex gap-2">
+            <button type="button" data-action="resume" data-ref="${bill.pendingTransaction.referenceId}"
+              class="flex-1 py-3 rounded-xl btn-neon-cyan text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition">
+              <i class="fa-solid fa-qrcode"></i> Scan QRIS Aktif
+            </button>
+            <button type="button" data-action="pay" data-month="${bill.billingMonth}"
+              class="px-3.5 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-bold transition" title="Buat Kode QRIS Baru">
+              <i class="fa-solid fa-rotate"></i>
+            </button>
+          </div>
+        `;
+      } else {
+        actionBtnHtml = `
+          <button type="button" data-action="pay" data-month="${bill.billingMonth}"
+            class="w-full py-3 rounded-xl ${isLate ? "bg-gradient-to-r from-rose-500 to-amber-500 text-slate-950 hover:from-rose-400 hover:to-amber-400 shadow-[0_0_20px_rgba(244,63,94,0.35)]" : "btn-neon-cyan"} text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition">
+            <i class="fa-solid fa-qrcode"></i> Bayar Tagihan via QRIS
+          </button>
+        `;
+      }
+
+      return `
+        <div class="p-4 sm:p-5 rounded-2xl glass-card border ${cardBorder} flex flex-col justify-between space-y-4">
+          <div class="space-y-3">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-400">Periode Tagihan</span>
+                <h3 class="text-base sm:text-lg font-black text-white">${bill.monthLabel}</h3>
+              </div>
+              ${statusBadge}
+            </div>
+
+            <div class="text-[11px]">${dueNotice}</div>
+
+            <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800/90 space-y-1.5 text-xs">
+              <div class="flex justify-between text-slate-400">
+                <span>Tagihan Paket (${activeAccount.packageSpeed || "WiFi AirPro"})</span>
+                <span class="font-mono text-slate-200">${formatRp(bill.baseAmount)}</span>
+              </div>
+              <div class="flex justify-between ${bill.lateFee > 0 ? "text-rose-400 font-bold" : "text-slate-400"}">
+                <span>Denda Keterlambatan (Tgl 15)</span>
+                <span class="font-mono">${bill.lateFee > 0 ? "+ " + formatRp(bill.lateFee) : "Rp 0"}</span>
+              </div>
+              <div class="pt-1.5 border-t border-slate-800 flex justify-between items-center">
+                <span class="font-bold text-slate-200">Total Tagihan</span>
+                <span class="text-base font-black font-mono ${isPaid ? "text-emerald-400" : isLate ? "text-rose-400" : "text-cyan-400"}">${formatRp(bill.totalAmount)}</span>
+              </div>
+            </div>
+          </div>
+
+          ${actionBtnHtml}
+        </div>
+      `;
+    }).join("");
+
+    // Bind Bill Buttons
+    container.querySelectorAll("button[data-action]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const action = btn.getAttribute("data-action");
+        if (action === "pay") {
+          const monthKey = btn.getAttribute("data-month");
+          const bill = monthlyBills.find(b => b.billingMonth === monthKey);
+          if (bill) startQrisPayment(bill);
+        } else if (action === "resume") {
+          const refId = btn.getAttribute("data-ref");
+          const tx = allTransactions.find(t => t.referenceId === refId);
+          if (tx) openExistingQrisModal(tx);
+        } else if (action === "receipt") {
+          const refId = btn.getAttribute("data-ref");
+          const tx = allTransactions.find(t => t.referenceId === refId);
+          if (tx) openReceiptModal(tx);
+        }
+      });
+    });
+  }
+
+  // ==========================================================
+  // 4. NAVIGASI TABS & RIWAYAT TRANSAKSI
+  // ==========================================================
+  function switchAccountTab(tabName) {
+    const panels = {
+      bills: panelMonthlyBills,
+      history: panelTransactionHistory,
+      lapor: panelReportNetwork,
+      wifi: panelWifiManager,
+      profile: panelAccountProfile
+    };
+
+    Object.entries(panels).forEach(([key, panel]) => {
+      if (!panel) return;
+      if (key === tabName) panel.classList.remove("hidden");
+      else panel.classList.add("hidden");
+    });
+
+    tabBtns.forEach(btn => {
+      const t = btn.getAttribute("data-tab");
+      if (t === tabName) {
+        if (t === "lapor") {
+          btn.className = "acc-tab-btn px-3.5 sm:px-4 py-2.5 rounded-xl bg-rose-500 text-white font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-[0_0_15px_rgba(244,63,94,0.4)] transition shrink-0";
+        } else {
+          btn.className = "acc-tab-btn px-3.5 sm:px-4 py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-[0_0_15px_rgba(0,240,255,0.4)] transition shrink-0";
+        }
+      } else {
+        const textTone = t === "lapor" ? "text-rose-300" : t === "wifi" ? "text-cyan-300" : "text-slate-300";
+        btn.className = `acc-tab-btn px-3.5 sm:px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 ${textTone} hover:text-white font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 transition shrink-0`;
+      }
+    });
+  }
+
+  tabBtns.forEach(btn => {
+    btn.addEventListener("click", () => {
+      const targetTab = btn.getAttribute("data-tab");
+      if (targetTab) switchAccountTab(targetTab);
+    });
+  });
+
+  if (btnQuickTabWifi) {
+    btnQuickTabWifi.addEventListener("click", () => {
+      switchAccountTab("wifi");
+      panelWifiManager?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+  if (btnQuickTabLapor) {
+    btnQuickTabLapor.addEventListener("click", () => {
+      switchAccountTab("lapor");
+      panelReportNetwork?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
+  const paramTab = urlParams.get("tab");
+  if (paramTab && ["bills", "history", "lapor", "wifi", "profile"].includes(paramTab)) {
+    switchAccountTab(paramTab);
+  }
+
+  document.querySelectorAll(".tx-filter-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      currentTxFilter = btn.getAttribute("data-filter") || "all";
+      document.querySelectorAll(".tx-filter-btn").forEach(b => {
+        b.className = "tx-filter-btn px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-400 hover:text-white";
+      });
+      btn.className = "tx-filter-btn px-3 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400 text-cyan-300";
+      renderTransactionHistory();
+    });
+  });
+
+  function renderTransactionHistory() {
+    const container = document.getElementById("txHistoryList");
+    if (!container) return;
+
+    const filtered = allTransactions.filter(tx => {
+      let st = String(tx.status || "pending").toLowerCase();
+      if (st === "pending" && isTxExpired(tx)) {
+        st = "expired";
+      }
+      if (currentTxFilter === "all") return true;
+      return st === currentTxFilter;
+    });
+
+    if (!filtered.length) {
+      container.innerHTML = `
+        <div class="p-8 rounded-2xl glass-card border border-slate-800 text-center space-y-2">
+          <i class="fa-solid fa-receipt text-2xl text-slate-600"></i>
+          <p class="text-xs text-slate-400">Belum ada riwayat transaksi untuk kategori ini.</p>
+        </div>
+      `;
+      return;
+    }
+
+    container.innerHTML = filtered.map(tx => {
+      let st = String(tx.status || "pending").toLowerCase();
+      if (st === "pending" && isTxExpired(tx)) {
+        st = "expired";
+      }
+
+      let badgeHtml = `<span class="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 text-[10px] font-bold uppercase">Menunggu</span>`;
+      if (st === "paid") {
+        badgeHtml = `<span class="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black uppercase">LUNAS</span>`;
+      } else if (st === "expired") {
+        badgeHtml = `<span class="px-2.5 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/50 text-rose-300 text-[10px] font-bold uppercase">Kadaluarsa (&gt; 1 Jam)</span>`;
+      }
+
+      const dateStr = (tx.paidAt || tx.createdAt)
+        ? new Date(tx.paidAt || tx.createdAt).toLocaleString("id-ID", {
+            day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit"
+          })
+        : "-";
+
+      const lateFeeInfo = Number(tx.lateFee || 0) > 0
+        ? `<span class="text-rose-400 font-semibold">(Termasuk Denda ${formatRp(tx.lateFee)})</span>`
+        : "";
+
+      const billForMonth = monthlyBills.find(b => b.billingMonth === tx.billingMonth);
+      const monthStillUnpaid = billForMonth && billForMonth.status !== "paid";
+
+      let actionBtn = "";
+      if (st === "paid") {
+        actionBtn = `
+          <button type="button" data-tx-action="receipt" data-ref="${tx.referenceId}"
+            class="px-3 py-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold flex items-center gap-1.5 transition shrink-0">
+            <i class="fa-solid fa-receipt"></i> Struk
+          </button>
+        `;
+      } else if (st === "pending") {
+        actionBtn = `
+          <button type="button" data-tx-action="resume" data-ref="${tx.referenceId}"
+            class="px-3 py-1.5 rounded-lg btn-neon-cyan text-[11px] font-black flex items-center gap-1.5 transition shrink-0">
+            <i class="fa-solid fa-qrcode"></i> Bayar QRIS
+          </button>
+        `;
+      } else if (st === "expired" && monthStillUnpaid) {
+        actionBtn = `
+          <button type="button" data-tx-action="recreate" data-month="${tx.billingMonth}"
+            class="px-3 py-1.5 rounded-lg btn-neon-cyan text-[11px] font-black flex items-center gap-1.5 transition shrink-0">
+            <i class="fa-solid fa-rotate"></i> Buat QRIS Baru
+          </button>
+        `;
+      }
+
+      return `
+        <div class="p-4 rounded-2xl glass-card border border-slate-800 hover:border-cyan-500/40 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="space-y-1">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-mono font-bold text-cyan-300 text-xs">${tx.referenceId}</span>
+              ${badgeHtml}
+              <span class="text-[11px] text-slate-400">• ${tx.monthLabel || tx.billingMonth}</span>
+            </div>
+            <div class="text-xs text-slate-300">
+              Paket ${tx.packageName || "WiFi AirPro"} • Metode: <strong class="text-white">${cleanMethodLabel(tx.paymentMethod)}</strong> ${lateFeeInfo}
+            </div>
+            <div class="text-[11px] text-slate-500 font-mono">
+              ${st === "paid" ? "Lunas pada:" : st === "expired" ? "Kadaluarsa (dibuat:" : "Dibuat:"} ${dateStr}${st === "expired" ? ")" : ""}
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 border-slate-800 pt-2.5 sm:pt-0">
+            <div class="text-left sm:text-right">
+              <span class="text-[10px] text-slate-400 block">Total</span>
+              <span class="font-mono font-black text-sm sm:text-base ${st === "paid" ? "text-emerald-400" : st === "expired" ? "text-slate-400 line-through" : "text-white"}">${formatRp(tx.amount)}</span>
+            </div>
+            ${actionBtn}
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    container.querySelectorAll("button[data-tx-action]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const act = btn.getAttribute("data-tx-action");
+        if (act === "recreate") {
+          const monthKey = btn.getAttribute("data-month");
+          const bill = monthlyBills.find(b => b.billingMonth === monthKey);
+          if (bill) startQrisPayment(bill);
+          return;
+        }
+        const refId = btn.getAttribute("data-ref");
+        const tx = allTransactions.find(t => t.referenceId === refId);
+        if (!tx) return;
+        if (act === "receipt") openReceiptModal(tx);
+        if (act === "resume") openExistingQrisModal(tx);
+      });
+    });
+  }
+
+  // ==========================================================
+  // 5. INTEGRASI PEMBAYARAN QRIS (BATAS WAKTU 1 JAM)
+  // ==========================================================
+  async function startQrisPayment(bill) {
+    if (!activeAccount || !bill) return;
+
+    const qrisStatus = getQrisActivationStatus(new Date());
+    if (!qrisStatus.isActive || bill.isLockedBeforeLaunch) {
+      showToast("Pembayaran QRIS belum dibuka. Fitur ini mulai aktif pada bulan Maret 2027.", "info", 4500);
+      return;
+    }
+
+    currentBillForModal = bill;
+    const randomCode = Math.random().toString(36).substring(2, 7).toUpperCase();
+    const ymClean = bill.billingMonth.replace("-", "");
+    const referenceId = `ASH-PAY-${ymClean}-${randomCode}`;
+
+    openQrisModalShell({
+      referenceId,
+      monthLabel: bill.monthLabel,
+      baseAmount: bill.baseAmount,
+      lateFee: bill.lateFee,
+      totalAmount: bill.totalAmount,
+      isLoading: true
+    });
+
+    try {
+      const res = await fetch("/api/payment/qris", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amount: bill.totalAmount,
+          reference_id: referenceId,
+          customer_name: activeAccount.fullName || "Pelanggan Ashtatic"
+        })
+      });
+
+      const result = await res.json();
+
+      if (!res.ok || !result.success) {
+        throw new Error(result.details || result.error || "Gagal menghubungi layanan pembayaran QRIS.");
+      }
+
+      const qrisData = result.data;
+      const nowMs = Date.now();
+      // Paksa batas berlaku tepat 1 jam (60 menit)
+      const expiryMs = nowMs + ONE_HOUR_MS;
+      const expiredAtISO = new Date(expiryMs).toISOString();
+
+      const txRecord = {
+        referenceId: qrisData.referenceId || referenceId,
+        ticketId: activeAccount.ticketId,
+        subscriptionId: activeAccount.subscriptionId,
+        fullName: activeAccount.fullName || "Pelanggan Ashtatic",
+        phone: activeAccount.phone || "",
+        packageName: activeAccount.packageName || "Paket Wifi AirPro",
+        packageSpeed: activeAccount.packageSpeed || "150 Mbps",
+        billingMonth: bill.billingMonth,
+        monthLabel: bill.monthLabel,
+        baseAmount: bill.baseAmount,
+        lateFee: bill.lateFee,
+        amount: bill.totalAmount,
+        paymentMethod: "QRIS",
+        status: "pending",
+        qrString: qrisData.qrString || "",
+        qrImageUrl: qrisData.qrImageUrl || "",
+        payUrl: qrisData.payUrl || "",
+        expiredAt: qrisData.expiredAt || "",
+        expiredAtISO,
+        createdAt: new Date(nowMs).toISOString()
+      };
+
+      await savePaymentTransaction(txRecord);
+      currentActiveTx = txRecord;
+
+      renderQrisCode(txRecord);
+      startQrisPollingAndCountdown(txRecord);
+      await refreshBillingAndHistory();
+    } catch (err) {
+      console.error("QRIS creation error:", err);
+      const wrap = document.getElementById("qrisCodeWrapper");
+      if (wrap) {
+        wrap.innerHTML = `
+          <div class="p-4 text-center space-y-2 text-rose-600">
+            <i class="fa-solid fa-circle-exclamation text-3xl"></i>
+            <div class="font-bold text-xs">Gagal Membuat Kode QRIS</div>
+            <p class="text-[11px] text-slate-600">${err.message}</p>
+          </div>
+        `;
+      }
+      showToast(`Gagal membuat QRIS: ${err.message}`, "error", 5000);
+    }
+  }
+
+  async function openExistingQrisModal(tx) {
+    currentActiveTx = tx;
+    currentBillForModal = monthlyBills.find(b => b.billingMonth === tx.billingMonth) || {
+      billingMonth: tx.billingMonth,
+      monthLabel: tx.monthLabel || tx.billingMonth,
+      baseAmount: tx.baseAmount || tx.amount,
+      lateFee: tx.lateFee || 0,
+      totalAmount: tx.amount
+    };
+
+    openQrisModalShell({
+      referenceId: tx.referenceId,
+      monthLabel: tx.monthLabel || tx.billingMonth,
+      baseAmount: tx.baseAmount || tx.amount,
+      lateFee: tx.lateFee || 0,
+      totalAmount: tx.amount,
+      isLoading: false
+    });
+
+    // Jika sudah lewat 1 jam -> tolak pembayaran QRIS lama dan tampilkan opsi Buat QRIS Baru
+    if (isTxExpired(tx)) {
+      await handleQrisExpired(tx);
+      return;
+    }
+
+    renderQrisCode(tx);
+    startQrisPollingAndCountdown(tx);
+  }
+
+  function openQrisModalShell({ referenceId, monthLabel, baseAmount, lateFee, totalAmount, isLoading }) {
+    stopPaymentTimers();
+
+    document.getElementById("qrisPeriodLabel").innerText = monthLabel;
+    document.getElementById("qrisBaseAmount").innerText = formatRp(baseAmount);
+    document.getElementById("qrisTotalAmount").innerText = formatRp(totalAmount);
+    document.getElementById("qrisRefId").innerText = referenceId;
+
+    const lateFeeRow = document.getElementById("qrisLateFeeRow");
+    const lateFeeAmountEl = document.getElementById("qrisLateFeeAmount");
+    if (Number(lateFee) > 0) {
+      lateFeeRow.classList.remove("hidden");
+      lateFeeAmountEl.innerText = `+ ${formatRp(lateFee)}`;
+    } else {
+      lateFeeRow.classList.add("hidden");
+    }
+
+    const openUrlBtn = document.getElementById("btnOpenPaymentUrl");
+    if (openUrlBtn) openUrlBtn.classList.add("hidden");
+
+    if (isLoading) {
+      document.getElementById("qrisCodeWrapper").innerHTML = `
+        <div class="text-slate-500 text-xs flex flex-col items-center gap-2 py-8">
+          <i class="fa-solid fa-spinner fa-spin text-2xl text-cyan-600"></i>
+          <span>Membuat tagihan QRIS...</span>
+        </div>
+      `;
+    }
+
+    qrisActiveView.classList.remove("hidden");
+    if (qrisExpiredView) qrisExpiredView.classList.add("hidden");
+    qrisSuccessView.classList.add("hidden");
+    qrisModal.classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+  }
+
+  function renderQrisCode(tx) {
+    const wrap = document.getElementById("qrisCodeWrapper");
+    if (!wrap) return;
+    wrap.innerHTML = "";
+
+    if (tx.qrString && typeof window.QRCode !== "undefined") {
+      try {
+        const qrDiv = document.createElement("div");
+        qrDiv.className = "flex items-center justify-center";
+        wrap.appendChild(qrDiv);
+        new window.QRCode(qrDiv, {
+          text: tx.qrString,
+          width: 215,
+          height: 215,
+          colorDark: "#000000",
+          colorLight: "#ffffff",
+          correctLevel: window.QRCode.CorrectLevel.M
+        });
+      } catch (e) {
+        if (tx.qrImageUrl) {
+          wrap.innerHTML = `<img src="${tx.qrImageUrl}" alt="QRIS Ashtatic" class="w-56 h-56 object-contain rounded-lg">`;
+        }
+      }
+    } else if (tx.qrImageUrl) {
+      wrap.innerHTML = `<img src="${tx.qrImageUrl}" alt="QRIS Ashtatic" class="w-56 h-56 object-contain rounded-lg">`;
+    } else {
+      wrap.innerHTML = `<p class="text-xs text-rose-500">Kode QRIS tidak tersedia. Gunakan Link Bayar di bawah.</p>`;
+    }
+
+    const openUrlBtn = document.getElementById("btnOpenPaymentUrl");
+    if (openUrlBtn && tx.payUrl) {
+      openUrlBtn.href = tx.payUrl;
+      openUrlBtn.classList.remove("hidden");
+    }
+  }
+
+  function startQrisPollingAndCountdown(tx) {
+    stopPaymentTimers();
+
+    const countdownEl = document.getElementById("qrisCountdown");
+    const expiryMs = tx.expiredAtISO
+      ? new Date(tx.expiredAtISO).getTime()
+      : ((tx.createdAt ? new Date(tx.createdAt).getTime() : Date.now()) + ONE_HOUR_MS);
+
+    const updateTimer = async () => {
+      const rem = Math.max(0, expiryMs - Date.now());
+      const mins = Math.floor(rem / 60000);
+      const secs = Math.floor((rem % 60000) / 1000);
+      if (countdownEl) {
+        countdownEl.innerText = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+      }
+      if (rem <= 0) {
+        await handleQrisExpired(tx);
+      }
+    };
+    updateTimer();
+    activeCountdownInterval = setInterval(updateTimer, 1000);
+
+    // Polling setiap 5 detik selama belum lewat 1 jam
+    activePollInterval = setInterval(async () => {
+      if (Date.now() >= expiryMs) {
+        await handleQrisExpired(tx);
+        return;
+      }
+      await checkQrisStatus(tx.referenceId, true);
+    }, 5000);
+  }
+
+  async function handleQrisExpired(tx) {
+    stopPaymentTimers();
+
+    if (tx && tx.status !== "expired" && tx.status !== "paid") {
+      tx.status = "expired";
+      await updatePaymentTransaction(tx.referenceId, { status: "expired" });
+      await refreshBillingAndHistory();
+    }
+
+    const wrap = document.getElementById("qrisCodeWrapper");
+    if (wrap) wrap.innerHTML = "";
+
+    const expPeriodText = document.getElementById("expPeriodText");
+    if (expPeriodText) {
+      expPeriodText.innerText = (tx && (tx.monthLabel || tx.billingMonth)) || "-";
+    }
+
+    qrisActiveView.classList.add("hidden");
+    qrisSuccessView.classList.add("hidden");
+    if (qrisExpiredView) qrisExpiredView.classList.remove("hidden");
+  }
+
+  async function checkQrisStatus(referenceId, isAutoPoll = false) {
+    if (!referenceId) return;
+
+    // Blokir pembayaran jika transaksi QRIS sudah lewat 1 jam
+    if (currentActiveTx && currentActiveTx.referenceId === referenceId && isTxExpired(currentActiveTx)) {
+      await handleQrisExpired(currentActiveTx);
+      if (!isAutoPoll) {
+        showToast("Kode QRIS sudah melewati 1 jam. Silakan buat pembayaran QRIS baru.", "warning");
+      }
+      return;
+    }
+
+    if (!isAutoPoll && btnCheckQrisStatus) {
+      btnCheckQrisStatus.disabled = true;
+      btnCheckQrisStatus.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> <span>Memeriksa...</span>`;
+    }
+
+    try {
+      const res = await fetch(`/api/payment/status/${encodeURIComponent(referenceId)}`);
+      const result = await res.json();
+
+      if (result.success && result.data) {
+        const st = String(result.data.status || "").toUpperCase();
+        const isPaid = result.data.isPaid || ["PAID", "SUCCESS", "SETTLEMENT", "COMPLETED"].includes(st);
+
+        if (isPaid) {
+          stopPaymentTimers();
+          const paidAt = result.data.paid_at || new Date().toISOString();
+          await updatePaymentTransaction(referenceId, {
+            ...(currentActiveTx || {}),
+            status: "paid",
+            paidAt
+          });
+
+          if (currentActiveTx) {
+            currentActiveTx.status = "paid";
+            currentActiveTx.paidAt = paidAt;
+          }
+
+          showQrisPaidSuccess(currentActiveTx || {
+            referenceId,
+            monthLabel: "-",
+            amount: result.data.amount || 0
+          });
+          await refreshBillingAndHistory();
+          showToast("Pembayaran QRIS berhasil dikonfirmasi LUNAS!", "success", 5000);
+          return;
+        }
+
+        if (st === "EXPIRED" || st === "FAILED" || st === "CANCELLED") {
+          await handleQrisExpired(currentActiveTx || { referenceId });
+          if (!isAutoPoll) showToast("Transaksi QRIS telah kadaluarsa. Silakan buat kode QRIS baru.", "warning");
+          return;
+        }
+
+        if (!isAutoPoll) {
+          showToast("Pembayaran masih menunggu konfirmasi. Pastikan transfer QRIS sudah selesai.", "info");
+        }
+      }
+    } catch (err) {
+      if (!isAutoPoll) {
+        showToast("Gagal mengecek status pembayaran. Coba lagi sebentar.", "warning");
+      }
+    } finally {
+      if (!isAutoPoll && btnCheckQrisStatus) {
+        btnCheckQrisStatus.disabled = false;
+        btnCheckQrisStatus.innerHTML = `<i class="fa-solid fa-arrows-rotate"></i> <span>Cek Status Bayar</span>`;
+      }
+    }
+  }
+
+  function showQrisPaidSuccess(tx) {
+    document.getElementById("succPeriodText").innerText = tx.monthLabel || tx.billingMonth || "-";
+    document.getElementById("succRefText").innerText = tx.referenceId;
+    document.getElementById("succAmountText").innerText = formatRp(tx.amount);
+    qrisActiveView.classList.add("hidden");
+    if (qrisExpiredView) qrisExpiredView.classList.add("hidden");
+    qrisSuccessView.classList.remove("hidden");
+  }
+
+  function stopPaymentTimers() {
+    if (activePollInterval) {
+      clearInterval(activePollInterval);
+      activePollInterval = null;
+    }
+    if (activeCountdownInterval) {
+      clearInterval(activeCountdownInterval);
+      activeCountdownInterval = null;
+    }
+  }
+
+  function closeQrisModal() {
+    stopPaymentTimers();
+    qrisModal.classList.add("hidden");
+    document.body.style.overflow = "auto";
+  }
+
+  if (btnCheckQrisStatus) {
+    btnCheckQrisStatus.addEventListener("click", () => {
+      if (currentActiveTx) checkQrisStatus(currentActiveTx.referenceId, false);
+    });
+  }
+  if (btnCreateNewQrisFromExpired) {
+    btnCreateNewQrisFromExpired.addEventListener("click", async () => {
+      await refreshBillingAndHistory();
+      const targetMonth = currentBillForModal?.billingMonth || currentActiveTx?.billingMonth;
+      const latestBill = monthlyBills.find(b => b.billingMonth === targetMonth) || currentBillForModal;
+      if (latestBill && latestBill.status !== "paid") {
+        await startQrisPayment(latestBill);
+      } else {
+        closeQrisModal();
+        showToast("Tagihan untuk periode ini sudah berstatus LUNAS.", "success");
+      }
+    });
+  }
+  if (btnCloseExpiredModal) btnCloseExpiredModal.addEventListener("click", closeQrisModal);
+  if (btnCloseQrisModal) btnCloseQrisModal.addEventListener("click", closeQrisModal);
+  if (btnDoneSuccessModal) btnDoneSuccessModal.addEventListener("click", closeQrisModal);
+  if (btnViewReceiptFromSuccess) {
+    btnViewReceiptFromSuccess.addEventListener("click", () => {
+      closeQrisModal();
+      if (currentActiveTx) openReceiptModal(currentActiveTx);
+    });
+  }
+
+  // ==========================================================
+  // 6. MODAL STRUK / BUKTI PEMBAYARAN
+  // ==========================================================
+  function openReceiptModal(tx) {
+    if (!receiptModal || !tx) return;
+
+    const paidDate = (tx.paidAt || tx.createdAt)
+      ? new Date(tx.paidAt || tx.createdAt).toLocaleString("id-ID", {
+          weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit"
+        })
+      : "-";
+
+    document.getElementById("rcpTotalAmount").innerText = formatRp(tx.amount);
+    document.getElementById("rcpPaidDate").innerText = paidDate;
+    document.getElementById("rcpRefId").innerText = tx.referenceId || "-";
+    document.getElementById("rcpSubId").innerText = tx.subscriptionId || "-";
+    document.getElementById("rcpCustomerName").innerText = tx.fullName || (activeAccount?.fullName || "-");
+    document.getElementById("rcpPhone").innerText = tx.phone || (activeAccount?.phone || "-");
+    document.getElementById("rcpPackage").innerText = `${tx.packageName || "Wifi AirPro"} (${tx.packageSpeed || "150 Mbps"})`;
+    document.getElementById("rcpPeriod").innerText = tx.monthLabel || tx.billingMonth || "-";
+    document.getElementById("rcpBaseAmount").innerText = formatRp(tx.baseAmount || tx.amount);
+    document.getElementById("rcpLateFee").innerText = formatRp(tx.lateFee || 0);
+
+    receiptModal.classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+  }
+
+  if (btnCloseReceiptModal) {
+    btnCloseReceiptModal.addEventListener("click", () => {
+      receiptModal.classList.add("hidden");
+      document.body.style.overflow = "auto";
+    });
+  }
+
+  // ==========================================================
+  // 7. FITUR AKUN: LAPOR GANGGUAN JARINGAN LANGSUNG
+  // ==========================================================
+  let selectedReportCat = "";
+  let selectedReportLabel = "";
+  const accCatBtns = document.querySelectorAll(".acc-cat-btn");
+  const accReportWifiBox = document.getElementById("accReportWifiBox");
+  const accReportForm = document.getElementById("accReportForm");
+  const accRepPhone = document.getElementById("accRepPhone");
+  const btnRefreshAccReports = document.getElementById("btnRefreshAccReports");
+
+  accCatBtns.forEach(btn => {
+    btn.addEventListener("click", () => {
+      selectedReportCat = btn.getAttribute("data-cat") || "";
+      selectedReportLabel = btn.getAttribute("data-label") || "";
+
+      accCatBtns.forEach(b => {
+        b.classList.remove("border-rose-400", "bg-rose-950/40", "ring-1", "ring-rose-400/50");
+        b.classList.add("border-slate-800", "bg-slate-950/80");
+      });
+      btn.classList.remove("border-slate-800", "bg-slate-950/80");
+      btn.classList.add("border-rose-400", "bg-rose-950/40", "ring-1", "ring-rose-400/50");
+
+      if (accReportWifiBox) {
+        if (selectedReportCat === "ganti_wifi") {
+          accReportWifiBox.classList.remove("hidden");
+        } else {
+          accReportWifiBox.classList.add("hidden");
+        }
+      }
+    });
+  });
+
+  if (accReportForm) {
+    accReportForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!activeAccount) return;
+
+      if (!selectedReportCat) {
+        showToast("Silakan pilih salah satu kategori kendala terlebih dahulu.", "warning");
+        return;
+      }
+
+      const desc = (document.getElementById("accRepDesc")?.value || "").trim();
+      if (!desc) {
+        showToast("Mohon tuliskan detail kendala yang Anda alami.", "warning");
+        return;
+      }
+
+      const contactPhone = (accRepPhone?.value || activeAccount.phone || "").trim();
+      const urgency = document.getElementById("accRepUrgency")?.value || "sedang";
+      const customSSID = document.getElementById("accRepNewSSID")?.value?.trim() || "";
+      const customPassword = document.getElementById("accRepNewPass")?.value || "";
+
+      const submitBtn = document.getElementById("btnAccSubmitReport");
+      const origHtml = submitBtn ? submitBtn.innerHTML : "";
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> <span>Mengirim Laporan...</span>`;
+      }
+
+      try {
+        const res = await submitNetworkReport({
+          subscriptionId: activeAccount.subscriptionId,
+          ticketId: activeAccount.ticketId,
+          customerName: activeAccount.fullName || "Pelanggan Ashtatic",
+          phone: contactPhone,
+          category: selectedReportCat,
+          categoryLabel: selectedReportLabel,
+          urgency,
+          description: desc,
+          customSSID,
+          customPassword
+        });
+
+        if (res.success) {
+          showToast(`Laporan ${res.reportId} berhasil dikirim ke tim teknisi!`, "success", 4500);
+
+          const createdBox = document.getElementById("accReportCreatedBox");
+          const createdIdEl = document.getElementById("accRepCreatedId");
+          const waBtn = document.getElementById("btnAccReportWaForward");
+
+          if (createdIdEl) createdIdEl.innerText = res.reportId;
+          if (waBtn) {
+            const waText =
+              `Halo CS & Teknisi Ashtatic,\n` +
+              `Saya melaporkan kendala jaringan dari Portal Akun:\n\n` +
+              `*No. Tiket Laporan:* ${res.reportId}\n` +
+              `*ID Langganan:* ${activeAccount.subscriptionId}\n` +
+              `*Nama:* ${activeAccount.fullName}\n` +
+              `*No. WA:* ${contactPhone}\n` +
+              `*Kategori:* ${selectedReportLabel}\n` +
+              `*Urgensi:* ${urgency.toUpperCase()}\n` +
+              (customSSID ? `*Req SSID Baru:* ${customSSID}\n` : "") +
+              `*Keluhan:* ${desc}\n\n` +
+              `Mohon bantuannya untuk segera ditindaklanjuti. Terima kasih!`;
+            waBtn.href = `https://wa.me/${OFFICIAL_CS_PHONE}?text=${encodeURIComponent(waText)}`;
+          }
+          if (createdBox) createdBox.classList.remove("hidden");
+
+          accReportForm.reset();
+          if (accRepPhone) accRepPhone.value = activeAccount.phone || "";
+          accCatBtns.forEach(b => {
+            b.classList.remove("border-rose-400", "bg-rose-950/40", "ring-1", "ring-rose-400/50");
+            b.classList.add("border-slate-800", "bg-slate-950/80");
+          });
+          selectedReportCat = "";
+          selectedReportLabel = "";
+          if (accReportWifiBox) accReportWifiBox.classList.add("hidden");
+
+          await loadAccountReports();
+        } else {
+          showToast("Gagal mengirim laporan gangguan. Silakan coba lagi.", "error");
+        }
+      } catch (err) {
+        console.error("Submit account report error:", err);
+        showToast("Terjadi kendala saat mengirim laporan.", "error");
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = origHtml;
+        }
+      }
+    });
+  }
+
+  async function loadAccountReports() {
+    if (!activeAccount) return;
+    if (accRepPhone && !accRepPhone.value) {
+      accRepPhone.value = activeAccount.phone || "";
+    }
+
+    const listContainer = document.getElementById("accReportsHistoryList");
+    const badgeEl = document.getElementById("tabLaporBadge");
+    if (!listContainer) return;
+
+    try {
+      const queryKey = activeAccount.subscriptionId || activeAccount.ticketId || activeAccount.phone;
+      const res = await getReportsBySubscription(queryKey);
+      const reports = (res && Array.isArray(res.data)) ? res.data : [];
+
+      if (badgeEl) badgeEl.innerText = reports.length;
+
+      if (reports.length === 0) {
+        listContainer.innerHTML = `
+          <div class="p-6 rounded-xl bg-slate-950/60 border border-slate-800 text-center text-xs text-slate-400 space-y-1.5">
+            <i class="fa-solid fa-check-double text-emerald-400 text-lg"></i>
+            <p>Belum ada riwayat laporan gangguan untuk akun ini.</p>
+          </div>
+        `;
+        return;
+      }
+
+      listContainer.innerHTML = reports.map(rep => {
+        const st = (rep.status || "menunggu").toLowerCase();
+        let stBadge = `<span class="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 text-[10px] font-bold uppercase">Menunggu</span>`;
+        if (st === "proses") {
+          stBadge = `<span class="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/50 text-cyan-300 text-[10px] font-bold uppercase">Ditangani Teknisi</span>`;
+        } else if (st === "selesai") {
+          stBadge = `<span class="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black uppercase">Selesai</span>`;
+        }
+
+        const dt = rep.createdAt
+          ? new Date(rep.createdAt).toLocaleString("id-ID", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
+          : "-";
+
+        const techInfo = rep.technician
+          ? `<div class="text-[11px] text-cyan-300 font-semibold mt-1"><i class="fa-solid fa-user-gear mr-1"></i>Teknisi: ${rep.technician}</div>`
+          : "";
+        const notesInfo = rep.adminNotes
+          ? `<div class="text-[11px] text-emerald-300 bg-emerald-950/40 p-2 rounded-lg border border-emerald-500/30 mt-1.5"><i class="fa-solid fa-comment-dots mr-1"></i>${rep.adminNotes}</div>`
+          : "";
+
+        return `
+          <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-1.5 text-xs">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-mono font-bold text-rose-300 text-[11px]">${rep.reportId}</span>
+              ${stBadge}
+            </div>
+            <div class="font-bold text-white">${rep.categoryLabel || rep.category}</div>
+            <p class="text-[11px] text-slate-300 leading-relaxed">${rep.description || "-"}</p>
+            <div class="text-[10px] text-slate-500 font-mono">${dt}</div>
+            ${techInfo}
+            ${notesInfo}
+          </div>
+        `;
+      }).join("");
+    } catch (err) {
+      console.warn("Load account reports warning:", err);
+    }
+  }
+
+  if (btnRefreshAccReports) {
+    btnRefreshAccReports.addEventListener("click", async () => {
+      const orig = btnRefreshAccReports.innerHTML;
+      btnRefreshAccReports.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i>`;
+      await loadAccountReports();
+      btnRefreshAccReports.innerHTML = orig;
+      showToast("Riwayat laporan diperbarui.", "success");
+    });
+  }
+
+  // ==========================================================
+  // 8. FITUR AKUN: KELOLA WIFI REAL-TIME (SSID, SANDI & PERANGKAT)
+  // ==========================================================
+  let accWifiPassVisible = false;
+  let accDisplayedDevices = [];
+
+  function stopAccWifiRealtimeMonitoring() {
+    if (typeof accUnsubscribeWifi === "function") {
+      accUnsubscribeWifi();
+      accUnsubscribeWifi = null;
+    }
+    if (accWifiScanInterval) {
+      clearInterval(accWifiScanInterval);
+      accWifiScanInterval = null;
+    }
+  }
+
+  function startAccWifiRealtimeMonitoring(ticketId) {
+    stopAccWifiRealtimeMonitoring();
+    if (!ticketId) return;
+
+    accUnsubscribeWifi = subscribeCustomerRecord(ticketId, (updated) => {
+      if (!activeAccount) return;
+      activeAccount = { ...activeAccount, ...updated };
+      renderAccountWifiSection();
+    });
+
+    runAccWifiLiveScan(true);
+    accWifiScanInterval = setInterval(() => {
+      runAccWifiLiveScan(false);
+    }, 5000);
+  }
+
+  async function runAccWifiLiveScan(forceRefresh = false) {
+    if (!activeAccount) return;
+    const scanRes = await fetchLiveNetworkDevices(forceRefresh);
+    const liveBadge = document.getElementById("accWifiLiveBadge");
+    const liveSub = document.getElementById("accWifiLiveSub");
+
+    if (scanRes.supported) {
+      accLiveModeSupported = true;
+      accLiveWifiDevices = scanRes.devices || [];
+      if (liveBadge) liveBadge.classList.remove("hidden");
+      if (liveSub) {
+        const tStr = scanRes.scannedAt
+          ? new Date(scanRes.scannedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+          : "";
+        const routerText = scanRes.gateway ? ` • Router: ${scanRes.gateway.ip}` : "";
+        liveSub.innerText = `Live ARP Real-Time (${scanRes.subnet || "LAN"}${routerText}) • Update ${tStr}`;
+      }
+      renderAccountWifiSection();
+    } else {
+      accLiveModeSupported = false;
+      if (liveBadge) liveBadge.classList.add("hidden");
+    }
+  }
+
+  const btnAccScanWifiDevices = document.getElementById("btnAccScanWifiDevices");
+  if (btnAccScanWifiDevices) {
+    btnAccScanWifiDevices.addEventListener("click", async () => {
+      const orig = btnAccScanWifiDevices.innerHTML;
+      btnAccScanWifiDevices.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i>`;
+      btnAccScanWifiDevices.disabled = true;
+      await runAccWifiLiveScan(true);
+      btnAccScanWifiDevices.innerHTML = orig;
+      btnAccScanWifiDevices.disabled = false;
+      showToast("Pemindaian perangkat WiFi real-time selesai.", "success");
+    });
+  }
+
+  function renderAccountWifiSection() {
+    if (!activeAccount) return;
+
+    const ssid = activeAccount.wifiSSID || "Ashtatic-AirPro";
+    const pass = activeAccount.wifiPassword || "ashtatic2026";
+    const savedDevices = Array.isArray(activeAccount.wifiDevices) ? activeAccount.wifiDevices : [];
+    const devices = mergeLiveWithSavedDevices(accLiveWifiDevices, savedDevices, accLiveModeSupported);
+    accDisplayedDevices = devices;
+
+    const elSSID = document.getElementById("accCurrWifiSSID");
+    const elPass = document.getElementById("accCurrWifiPass");
+    const inputSSID = document.getElementById("accEditWifiSSID");
+    const inputPass = document.getElementById("accEditWifiPass");
+    const badgeDev = document.getElementById("tabWifiDeviceBadge");
+    const countText = document.getElementById("accWifiDeviceCountText");
+    const devListEl = document.getElementById("accWifiDevicesList");
+
+    if (elSSID) elSSID.innerText = ssid;
+    if (elPass) elPass.innerText = accWifiPassVisible ? pass : "••••••••";
+    if (inputSSID) inputSSID.value = ssid;
+    if (inputPass) inputPass.value = pass;
+    if (badgeDev) badgeDev.innerText = devices.length;
+    if (countText) countText.innerText = `${devices.length} Perangkat`;
+
+    if (devListEl) {
+      if (devices.length === 0) {
+        devListEl.innerHTML = `
+          <div class="p-6 rounded-xl bg-slate-950/60 border border-slate-800 text-center text-xs text-slate-400 space-y-1.5">
+            <i class="fa-solid fa-laptop text-slate-600 text-xl"></i>
+            <p>Belum ada perangkat nyata yang terdeteksi di jaringan atau tersinkronisasi dari router.</p>
+          </div>
+        `;
+      } else {
+        devListEl.innerHTML = devices.map((dev, idx) => {
+          const isBlocked = dev.blocked === true || dev.status === "blocked" || dev.status === "Diblokir";
+          const stBadge = isBlocked
+            ? `<span class="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold">Diblokir</span>`
+            : `<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">${dev.isOfflineSaved ? "Tersimpan" : "Aktif"}</span>`;
+          const extraTag = dev.isCurrentDevice
+            ? `<span class="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 text-[9px] font-bold">Perangkat Anda</span>`
+            : dev.isGateway
+              ? `<span class="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-400/40 text-[9px] font-bold">Router</span>`
+              : "";
+          const actionBtn = dev.isGateway
+            ? ""
+            : `<button type="button" data-acc-block-idx="${idx}" class="px-2 py-1 rounded-lg ${isBlocked ? "bg-emerald-950/80 text-emerald-300 border border-emerald-500/40" : "bg-rose-950/70 text-rose-300 border border-rose-500/40"} text-[10px] font-bold transition">${isBlocked ? "Buka Blokir" : "Blokir"}</button>`;
+          return `
+            <div class="p-3 rounded-xl bg-slate-950/80 border ${isBlocked ? "border-rose-500/40" : "border-slate-800"} flex items-center justify-between gap-2.5 text-xs">
+              <div class="min-w-0">
+                <div class="font-bold text-white flex items-center gap-1.5 flex-wrap">
+                  <i class="fa-solid ${dev.isGateway ? "fa-wifi" : "fa-mobile-screen"} text-cyan-400"></i>
+                  <span class="truncate">${dev.name || dev.deviceName || "Perangkat Terdeteksi"}</span>
+                  ${extraTag}
+                </div>
+                <div class="text-[10px] text-slate-400 font-mono truncate">${dev.ip || "-"} • ${dev.mac || "-"} ${dev.frequency ? `• ${dev.frequency}` : ""}</div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                ${stBadge}
+                ${actionBtn}
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        devListEl.querySelectorAll("button[data-acc-block-idx]").forEach(btn => {
+          btn.addEventListener("click", async () => {
+            const idx = parseInt(btn.getAttribute("data-acc-block-idx"), 10);
+            const targetDev = accDisplayedDevices[idx];
+            if (!targetDev || !activeAccount) return;
+
+            const willBlock = !(targetDev.blocked === true || targetDev.status === "Diblokir");
+            targetDev.status = willBlock ? "Diblokir" : "Aktif";
+            targetDev.blocked = willBlock;
+
+            const updatedList = accDisplayedDevices.map(d => ({
+              id: d.id,
+              name: d.name,
+              type: d.type,
+              ip: d.ip,
+              mac: d.mac,
+              frequency: d.frequency,
+              status: d.status,
+              blocked: Boolean(d.status === "Diblokir"),
+              lastSeen: d.lastSeen || new Date().toISOString()
+            }));
+
+            const saveRes = await saveWifiDevices(activeAccount.ticketId, updatedList);
+            if (saveRes.success) {
+              activeAccount.wifiDevices = updatedList;
+              localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts));
+              renderAccountWifiSection();
+              showToast(`Perangkat "${targetDev.name}" ${willBlock ? "diblokir" : "diaktifkan kembali"}!`, "success");
+            } else {
+              showToast("Gagal memperbarui status perangkat.", "error");
+            }
+          });
+        });
+      }
+    }
+  }
+
+  const btnAccToggleWifiPass = document.getElementById("btnAccToggleWifiPass");
+  if (btnAccToggleWifiPass) {
+    btnAccToggleWifiPass.addEventListener("click", () => {
+      accWifiPassVisible = !accWifiPassVisible;
+      const elPass = document.getElementById("accCurrWifiPass");
+      if (elPass && activeAccount) {
+        elPass.innerText = accWifiPassVisible ? (activeAccount.wifiPassword || "ashtatic2026") : "••••••••";
+      }
+      btnAccToggleWifiPass.innerHTML = accWifiPassVisible
+        ? `<i class="fa-regular fa-eye-slash"></i>`
+        : `<i class="fa-regular fa-eye"></i>`;
+    });
+  }
+
+  const accWifiUpdateForm = document.getElementById("accWifiUpdateForm");
+  if (accWifiUpdateForm) {
+    accWifiUpdateForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!activeAccount) return;
+
+      const newSSID = (document.getElementById("accEditWifiSSID")?.value || "").trim();
+      const newPass = document.getElementById("accEditWifiPass")?.value || "";
+
+      if (newSSID.length < 3 || newPass.length < 8) {
+        showToast("Nama WiFi minimal 3 karakter dan Sandi minimal 8 karakter.", "warning");
+        return;
+      }
+
+      const btn = document.getElementById("btnAccSaveWifi");
+      const orig = btn ? btn.innerHTML : "";
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> <span>Menyimpan...</span>`;
+      }
+
+      try {
+        const res = await saveWifiConfiguration(activeAccount.ticketId, newSSID, newPass);
+        if (res.success) {
+          activeAccount.wifiSSID = newSSID;
+          activeAccount.wifiPassword = newPass;
+          localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts));
+          renderAccountWifiSection();
+          showToast("Nama WiFi & Kata Sandi berhasil diperbarui!", "success");
+        } else {
+          showToast("Gagal memperbarui pengaturan WiFi.", "error");
+        }
+      } catch (err) {
+        console.error("Save WiFi from account error:", err);
+        showToast("Terjadi kendala saat menyimpan pengaturan WiFi.", "error");
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = orig;
+        }
+      }
+    });
+  }
+
+  // ==========================================================
+  // 9. FITUR AKUN: PROFIL LENGKAP & DETAIL KONTRAK 2 TAHUN
+  // ==========================================================
+  function renderFullProfileSection() {
+    if (!activeAccount) return;
+
+    const subId = activeAccount.subscriptionId || `ASH-SUB-${(activeAccount.ticketId || "").replace(/[^0-9]/g, "")}`;
+    const dur = calculateSubscriptionDuration(activeAccount.createdAt, activeAccount.ticketId);
+    const remainingDays = Math.max(0, 730 - dur.days);
+
+    const setEl = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.innerText = val;
+    };
+
+    setEl("profTicketId", activeAccount.ticketId || "-");
+    setEl("profSubId", subId);
+    setEl("profEmail", activeAccount.email || "-");
+    setEl("profStartDate", dur.startReadable || activeAccount.createdAtReadable || "-");
+    setEl("profDurationLive", dur.label);
+    setEl("profContractRem", `${dur.days} hari berjalan • ${remainingDays} hari tersisa`);
+
+    const btnTrack = document.getElementById("btnProfileOpenTracking");
+    if (btnTrack && activeAccount.ticketId) {
+      btnTrack.href = `/tracking?q=${encodeURIComponent(activeAccount.ticketId)}`;
+    }
+  }
+});

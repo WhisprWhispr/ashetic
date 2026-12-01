@@ -59,6 +59,10 @@
       
       <!-- Responsive Nav Action Buttons -->
       <div class="flex items-center gap-1.5 sm:gap-2.5 text-xs font-semibold">
+        <a href="/akun" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-950/50 border border-emerald-500/40 text-emerald-300 hover:text-white hover:bg-emerald-900/60 transition flex items-center gap-1.5 shrink-0" title="Akun & Bayar Tagihan Bulanan">
+          <i class="fa-solid fa-user-circle text-emerald-400"></i>
+          <span class="hidden xs:inline">Akun</span><span class="hidden sm:inline"> &amp; Bayar</span>
+        </a>
         <a href="/lapor" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-rose-950/50 border border-rose-500/40 text-rose-300 hover:text-white hover:bg-rose-900/60 transition flex items-center gap-1.5 shrink-0" title="Lapor Gangguan Jaringan">
           <i class="fa-solid fa-triangle-exclamation text-rose-400"></i>
           <span class="hidden xs:inline">Lapor</span><span class="hidden sm:inline"> Gangguan</span>
@@ -221,10 +225,13 @@
               <i class="fa-solid fa-laptop-mobile"></i>
             </div>
             <div>
-              <h3 class="text-base sm:text-lg font-black text-white flex items-center gap-2">
-                Daftar Pengguna / Perangkat Terhubung
+              <h3 class="text-base sm:text-lg font-black text-white flex items-center gap-2 flex-wrap">
+                <span>Daftar Pengguna / Perangkat Terhubung</span>
+                <span id="liveScanBadge" class="hidden inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 text-[10px] font-mono font-bold uppercase">
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span> REAL-TIME LIVE
+                </span>
               </h3>
-              <p class="text-xs text-slate-400">Pantau siapa saja yang saat ini sedang mengakses koneksi internet WiFi Anda.</p>
+              <p id="liveScanSubtitle" class="text-xs text-slate-400">Memantau perangkat nyata yang aktif di jaringan WiFi Anda secara real-time.</p>
             </div>
           </div>
 
@@ -232,8 +239,8 @@
             <span id="badgeDeviceCount" class="px-3 py-1 rounded-full text-xs font-bold bg-cyan-950 text-cyan-300 border border-cyan-400 shrink-0">
               0 Perangkat
             </span>
-            <button type="button" id="btnRefreshDevices" class="px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-cyan-400 text-xs font-semibold flex items-center gap-1.5 transition shrink-0" title="Muat ulang perangkat">
-              <i class="fa-solid fa-rotate-right"></i> Refresh
+            <button type="button" id="btnRefreshDevices" class="px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-cyan-400 text-xs font-semibold flex items-center gap-1.5 transition shrink-0" title="Scan ulang jaringan WiFi real-time">
+              <i class="fa-solid fa-rotate-right"></i> Scan Live
             </button>
           </div>
         </div>
@@ -243,14 +250,14 @@
           <!-- Injected via JavaScript -->
         </div>
 
-        <!-- EMPTY STATE (JIKA BELUM ADA PERANGKAT) -->
+        <!-- EMPTY STATE (JIKA BELUM ADA PERANGKAT NYATA) -->
         <div id="devicesEmptyState" class="hidden p-6 sm:p-8 text-center rounded-2xl bg-slate-950/60 border border-dashed border-slate-800 space-y-3">
           <div class="w-12 h-12 rounded-full bg-slate-900 border border-slate-700 flex items-center justify-center mx-auto text-xl text-slate-500">
             <i class="fa-solid fa-network-wired"></i>
           </div>
-          <h4 class="font-bold text-white text-sm">Belum Ada Riwayat Perangkat Terdaftar</h4>
+          <h4 class="font-bold text-white text-sm">Belum Ada Perangkat Nyata Terdeteksi</h4>
           <p class="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
-            Daftar perangkat akan terdeteksi otomatis saat terhubung ke router Wifi AirPro, atau dapat diinputkan oleh tim teknisi/admin sistem Ashtatic.
+            Hanya perangkat yang benar-benar terdeteksi aktif dari jaringan lokal WiFi atau sinkronisasi router yang akan ditampilkan di sini secara real-time. Klik <strong>Scan Live</strong> jika Anda terhubung ke server WiFi lokal.
           </p>
         </div>
       </div>

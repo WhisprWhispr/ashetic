@@ -1,0 +1,180 @@
+// Netlify Function: Pembayaran QRIS, Status Proxy & Notifikasi Email Resend untuk Ashtatic Internet Solution
+import { sendPaymentSuccessEmail } from "../../lib/resend-mailer.js";
+
+const BORDERPAY_BASE_URL = "https://borderpay.id/api/v1";
+const QRIS_OPEN_TIMESTAMP = new Date("2027-03-01T00:00:00+07:00").getTime();
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, x-borderpay-token",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Content-Type": "application/json"
+};
+
+export default async (req) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+
+  const BORDERPAY_API_KEY = process.env.BORDERPAY_API_KEY || "";
+  const url = new URL(req.url);
+  const path = url.pathname;
+
+  try {
+    // 1. POST /api/payment/qris
+    if (req.method === "POST" && path.endsWith("/qris")) {
+      if (Date.now() < QRIS_OPEN_TIMESTAMP) {
+        return new Response(
+          JSON.stringify({
+            success: false,
+            code: "QRIS_NOT_OPEN_YET",
+            error: "Pembayaran QRIS belum dibuka. Fitur pembayaran QRIS mulai aktif pada bulan Maret 2027."
+          }),
+          { status: 403, headers: corsHeaders }
+        );
+      }
+      if (!BORDERPAY_API_KEY) {
+        return new Response(
+          JSON.stringify({ success: false, error: "Konfigurasi layanan QRIS server belum diatur." }),
+          { status: 500, headers: corsHeaders }
+        );
+      }
+
+      const body = await req.json();
+      const numericAmount = parseInt(body.amount, 10);
+      if (isNaN(numericAmount) || numericAmount < 1000) {
+        return new Response(
+          JSON.stringify({ success: false, error: "Minimum pembayaran QRIS adalah Rp 1.000." }),
+          { status: 422, headers: corsHeaders }
+        );
+      }
+
+      const refId = body.reference_id || `ASH-PAY-${Date.now()}`;
+      const bpRes = await fetch(`${BORDERPAY_BASE_URL}/payments`, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${BORDERPAY_API_KEY}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          amount: numericAmount,
+          method: "qris",
+          reference_id: refId
+        })
+      });
+
+      const data = await bpRes.json();
+      if (!bpRes.ok) {
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: `Gagal membuat QRIS (HTTP ${bpRes.status})`,
+            details: data.message || data.error || JSON.stringify(data),
+            raw: data
+          }),
+          { status: bpRes.status, headers: corsHeaders }
+        );
+      }
+
+      const qrString = data.qr_string || data.qr_code || data.qris_string || "";
+      const expiryDate = new Date(Date.now() + 60 * 60 * 1000);
+      const formattedTotal = new Intl.NumberFormat("id-ID", {
+        style: "currency",
+        currency: "IDR",
+        minimumFractionDigits: 0
+      }).format(numericAmount);
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            qrString,
+            qrImageUrl: qrString ? `https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(qrString)}` : "",
+            transactionId: data.reference_id || refId,
+            referenceId: data.reference_id || refId,
+            amount: numericAmount,
+            totalFormatted: formattedTotal,
+            expiredAt: expiryDate.toLocaleString("id-ID", {
+              weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit"
+            }) + " WIB",
+            expiredAtISO: expiryDate.toISOString(),
+            payUrl: data.pay_url || "",
+            raw: data
+          }
+        }),
+        { status: 200, headers: corsHeaders }
+      );
+    }
+
+    // 2. GET /api/payment/status/:transactionId
+    if (req.method === "GET" && path.includes("/status/")) {
+      if (!BORDERPAY_API_KEY) {
+        return new Response(
+          JSON.stringify({ success: false, error: "Konfigurasi layanan QRIS server belum diatur." }),
+          { status: 500, headers: corsHeaders }
+        );
+      }
+
+      const transactionId = decodeURIComponent(path.split("/status/")[1] || "").trim();
+      const bpRes = await fetch(`${BORDERPAY_BASE_URL}/payments/${encodeURIComponent(transactionId)}`, {
+        headers: { "Authorization": `Bearer ${BORDERPAY_API_KEY}` }
+      });
+
+      const data = await bpRes.json();
+      if (!bpRes.ok) {
+        return new Response(
+          JSON.stringify({ success: false, error: data.message || `HTTP ${bpRes.status}` }),
+          { status: bpRes.status, headers: corsHeaders }
+        );
+      }
+
+      const statusUpper = String(data.status || "").toUpperCase();
+      const isPaid = ["PAID", "SUCCESS", "SETTLEMENT", "COMPLETED"].includes(statusUpper);
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            status: statusUpper,
+            isPaid,
+            reference_id: data.reference_id || transactionId,
+            amount: data.amount,
+            paid_at: data.paid_at,
+            method: data.method || "qris",
+            raw: data
+          }
+        }),
+        { status: 200, headers: corsHeaders }
+      );
+    }
+
+    // 3. POST /api/payment/notify-email (Kirim Email Pembayaran Lunas via Resend)
+    if (req.method === "POST" && path.endsWith("/notify-email")) {
+      const payment = await req.json();
+      if (!payment || !payment.referenceId) {
+        return new Response(
+          JSON.stringify({ success: false, error: "referenceId wajib diisi." }),
+          { status: 400, headers: corsHeaders }
+        );
+      }
+
+      const emailRes = await sendPaymentSuccessEmail(payment, {
+        apiKey: process.env.RESEND_API_KEY || "",
+        fromEmail: process.env.RESEND_FROM_EMAIL || "Ashtatic Internet Solution <onboarding@resend.dev>",
+        toEmail: process.env.ADMIN_NOTIFY_EMAIL || "ridhosandhika18022022@gmail.com"
+      });
+
+      return new Response(JSON.stringify(emailRes), {
+        status: emailRes.success ? 200 : 500,
+        headers: corsHeaders
+      });
+    }
+
+    return new Response(JSON.stringify({ error: "Not Found" }), { status: 404, headers: corsHeaders });
+  } catch (err) {
+    return new Response(
+      JSON.stringify({ success: false, error: "Layanan pembayaran QRIS error", details: err.message }),
+      { status: 500, headers: corsHeaders }
+    );
+  }
+};

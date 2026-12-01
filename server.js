@@ -2,8 +2,16 @@ import express from "express";
 import cors from "cors";
 import path from "path";
 import fs from "fs/promises";
+import os from "os";
+import dgram from "dgram";
+import dns from "dns/promises";
+import { exec } from "child_process";
+import { promisify } from "util";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
+import { sendPaymentSuccessEmail } from "./lib/resend-mailer.js";
+
+const execAsync = promisify(exec);
 
 dotenv.config();
 
@@ -13,8 +21,13 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT || 3000;
 const ADMIN_PIN = process.env.ADMIN_PIN || "ashtatic2026";
+const BORDERPAY_API_KEY = process.env.BORDERPAY_API_KEY || "";
+const BORDERPAY_WEBHOOK_TOKEN = process.env.BORDERPAY_WEBHOOK_TOKEN || "";
+const BORDERPAY_BASE_URL = "https://borderpay.id/api/v1";
+const QRIS_OPEN_TIMESTAMP = new Date("2027-03-01T00:00:00+07:00").getTime();
 const DATA_FILE = path.join(__dirname, "data", "registrations.json");
 const REPORTS_FILE = path.join(__dirname, "data", "reports.json");
+const PAYMENTS_FILE = path.join(__dirname, "data", "payments.json");
 
 // Middlewares
 app.use(cors());
@@ -74,6 +87,44 @@ async function saveReports(data) {
     console.error("Error saving reports:", err);
     return false;
   }
+}
+
+// Helper: Membaca data transaksi & pembayaran dari file JSON
+async function readPayments() {
+  try {
+    const raw = await fs.readFile(PAYMENTS_FILE, "utf-8");
+    return JSON.parse(raw);
+  } catch (err) {
+    if (err.code === "ENOENT") {
+      await fs.writeFile(PAYMENTS_FILE, JSON.stringify([], null, 2));
+      return [];
+    }
+    console.error("Error reading payments:", err);
+    return [];
+  }
+}
+
+// Helper: Menyimpan data transaksi & pembayaran ke file JSON
+async function savePayments(data) {
+  try {
+    await fs.writeFile(PAYMENTS_FILE, JSON.stringify(data, null, 2), "utf-8");
+    return true;
+  } catch (err) {
+    console.error("Error saving payments:", err);
+    return false;
+  }
+}
+
+// Helper: Normalisasi nomor HP Indonesia agar 08xx / 628xx / +628xx cocok
+function normalizePhoneDigits(phone) {
+  let digits = String(phone || "").replace(/[^0-9]/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("62")) {
+    digits = "0" + digits.slice(2);
+  } else if (digits.startsWith("8")) {
+    digits = "0" + digits;
+  }
+  return digits;
 }
 
 // Helper: Validasi Admin Token
@@ -427,6 +478,312 @@ app.post("/api/admin/wifi-devices/:ticketId", verifyAdmin, async (req, res) => {
   }
 });
 
+// ========================================================
+// REAL-TIME WIFI / LAN DEVICE SCANNER (ARP & OS NETWORK)
+// ========================================================
+let lastLiveScanCache = { timestamp: 0, devices: [], hostIp: "", subnet: "" };
+
+function isLocallyAdministeredMac(mac) {
+  if (!mac || mac.length < 2) return false;
+  const firstByte = parseInt(mac.slice(0, 2), 16);
+  if (isNaN(firstByte)) return false;
+  // Bit ke-2 (0x02) menandakan Locally Administered / Private Wi-Fi Address (umum dipakai HP Android/iOS)
+  return (firstByte & 0x02) !== 0;
+}
+
+async function resolveHostnameFast(ip) {
+  try {
+    const res = await Promise.race([
+      dns.reverse(ip),
+      new Promise(resolve => setTimeout(() => resolve(null), 250))
+    ]);
+    if (Array.isArray(res) && res.length > 0 && res[0]) {
+      return res[0].replace(/\.local$/i, "");
+    }
+  } catch {
+    // Abaikan jika DNS lokal tidak memiliki PTR record
+  }
+  return null;
+}
+
+async function triggerSubnetArpDiscovery(subnetPrefix) {
+  return new Promise(resolve => {
+    try {
+      const sock = dgram.createSocket("udp4");
+      const emptyBuf = Buffer.alloc(0);
+      for (let i = 1; i <= 254; i++) {
+        sock.send(emptyBuf, 0, 0, 9, `${subnetPrefix}.${i}`, () => {});
+      }
+      setTimeout(() => {
+        try { sock.close(); } catch {}
+        resolve();
+      }, 650);
+    } catch {
+      resolve();
+    }
+  });
+}
+
+async function pingVerifyIps(ipList) {
+  const pingCmd = os.platform() === "win32"
+    ? (ip) => `ping -n 1 -w 300 ${ip}`
+    : (ip) => `ping -c 1 -W 1 ${ip}`;
+  const results = new Map();
+  await Promise.all(
+    ipList.map(ip =>
+      execAsync(pingCmd(ip))
+        .then(() => results.set(ip, true))
+        .catch(() => results.set(ip, false))
+    )
+  );
+  return results;
+}
+
+function parseArpTable(stdout, subnetPrefix, gatewayIp) {
+  const entries = new Map();
+  const lines = String(stdout || "").split(/\r?\n/);
+  for (const line of lines) {
+    const mWin = line.match(/^\s*(\d+\.\d+\.\d+\.\d+)\s+([0-9a-fA-F:-]{17})\s+(dynamic|static)/i);
+    const mUnix = !mWin ? line.match(/\((\d+\.\d+\.\d+\.\d+)\)\s+at\s+([0-9a-fA-F:]{17})/i) : null;
+    const ip = mWin ? mWin[1] : (mUnix ? mUnix[1] : null);
+    const rawMac = mWin ? mWin[2] : (mUnix ? mUnix[2] : null);
+    const type = mWin ? mWin[3].toLowerCase() : "dynamic";
+
+    if (!ip || !rawMac) continue;
+    if (!ip.startsWith(`${subnetPrefix}.`)) continue;
+    if (ip === `${subnetPrefix}.255` || ip === "255.255.255.255") continue;
+
+    const lastOctet = parseInt(ip.split(".")[3], 10);
+    if (lastOctet <= 0 || lastOctet >= 255) continue;
+
+    const macNorm = rawMac.replace(/-/g, ":").toUpperCase();
+    if (macNorm === "FF:FF:FF:FF:FF:FF" || macNorm === "00:00:00:00:00:00") continue;
+    if (type === "static" && ip !== gatewayIp) continue;
+
+    entries.set(ip, { ip, mac: macNorm });
+  }
+  return entries;
+}
+
+async function scanLocalNetworkDevices(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && lastLiveScanCache.devices.length > 0 && (now - lastLiveScanCache.timestamp) < 2000) {
+    return lastLiveScanCache;
+  }
+
+  // 1. Cari interface jaringan IPv4 utama host saat ini
+  const interfaces = os.networkInterfaces();
+  let hostInterface = null;
+  for (const ifName of Object.keys(interfaces)) {
+    for (const addr of interfaces[ifName] || []) {
+      if (addr.family === "IPv4" && !addr.internal) {
+        if (!hostInterface || addr.address.startsWith("192.168.")) {
+          hostInterface = { ...addr, ifName };
+        }
+      }
+    }
+  }
+
+  if (!hostInterface) {
+    return { timestamp: now, devices: [], gateway: null, hostIp: "", subnet: "" };
+  }
+
+  const hostIp = hostInterface.address;
+  const hostMac = (hostInterface.mac || "").toUpperCase();
+  const subnetPrefix = hostIp.split(".").slice(0, 3).join(".");
+  const gatewayIp = `${subnetPrefix}.1`;
+
+  // 2. Picu pembaruan tabel ARP subnet lokal agar perangkat yang baru masuk langsung terbaca
+  await triggerSubnetArpDiscovery(subnetPrefix);
+
+  // 3. Baca kandidat ARP, lalu ping-probe kandidat secara paralel agar entri stale langsung tervalidasi
+  let arpEntries = new Map();
+  let pingMap = new Map();
+  try {
+    const firstRead = await execAsync("arp -a");
+    const candidates = parseArpTable(firstRead.stdout, subnetPrefix, gatewayIp);
+    const candidateIps = Array.from(candidates.keys()).filter(ip => ip !== hostIp);
+    if (candidateIps.length > 0) {
+      pingMap = await pingVerifyIps(candidateIps);
+    }
+    const freshRead = await execAsync("arp -a");
+    arpEntries = parseArpTable(freshRead.stdout, subnetPrefix, gatewayIp);
+  } catch (err) {
+    console.warn("ARP scan warning:", err.message);
+  }
+
+  // Pastikan host server sendiri termasuk
+  arpEntries.set(hostIp, {
+    ip: hostIp,
+    mac: hostMac || "LOCAL-HOST",
+    isHost: true
+  });
+
+  // 4. Resolve hostname nyata secara paralel (timeout 250ms per IP)
+  const ipList = Array.from(arpEntries.keys()).sort((a, b) => {
+    return parseInt(a.split(".")[3], 10) - parseInt(b.split(".")[3], 10);
+  });
+
+  const resolvedNames = await Promise.all(ipList.map(ip => resolveHostnameFast(ip)));
+  const scannedAt = new Date().toISOString();
+
+  let gatewayDevice = null;
+  const clientDevices = [];
+
+  ipList.forEach((ip, idx) => {
+    const entry = arpEntries.get(ip);
+    const mac = entry.mac;
+    const dnsName = resolvedNames[idx];
+    const isHost = Boolean(entry.isHost);
+    const isGateway = ip === gatewayIp;
+    const isPrivateMac = isLocallyAdministeredMac(mac);
+    const pingAlive = isHost ? true : Boolean(pingMap.get(ip));
+
+    let detectedName = dnsName || "";
+    let type = "smartphone";
+    let detectionNote = isPrivateMac ? "Private Wi-Fi MAC (HP/Mobile)" : "Hardware NIC MAC";
+
+    if (isHost) {
+      detectedName = dnsName || os.hostname() || "Komputer Server WiFi";
+      type = "laptop";
+      detectionNote = `Host Server (${hostInterface.ifName})`;
+    } else if (isGateway) {
+      detectedName = dnsName || "Router / Gateway WiFi Utama";
+      type = "router";
+      detectionNote = "Gateway Jaringan Lokal";
+    } else if (!detectedName) {
+      detectedName = isPrivateMac
+        ? `Perangkat Mobile (${ip})`
+        : `Perangkat Jaringan (${ip})`;
+      type = isPrivateMac ? "smartphone" : "laptop";
+    } else {
+      const lower = detectedName.toLowerCase();
+      if (lower.includes("iphone") || lower.includes("android") || lower.includes("galaxy") || lower.includes("redmi") || lower.includes("oppo") || lower.includes("vivo")) {
+        type = "smartphone";
+      } else if (lower.includes("tv")) {
+        type = "tv";
+      } else if (lower.includes("ipad") || lower.includes("tab")) {
+        type = "tablet";
+      } else {
+        type = "laptop";
+      }
+    }
+
+    const deviceObj = {
+      id: `live-${mac.replace(/:/g, "").toLowerCase()}`,
+      name: detectedName,
+      type,
+      ip,
+      mac,
+      frequency: detectionNote,
+      pingAlive,
+      status: "Aktif",
+      isHost,
+      isGateway,
+      isLiveDetected: true,
+      lastSeen: scannedAt
+    };
+
+    if (isGateway) {
+      gatewayDevice = deviceObj;
+    } else {
+      clientDevices.push(deviceObj);
+    }
+  });
+
+  lastLiveScanCache = {
+    timestamp: now,
+    scannedAt,
+    hostIp,
+    subnet: `${subnetPrefix}.0/24`,
+    gateway: gatewayDevice,
+    devices: clientDevices
+  };
+
+  return lastLiveScanCache;
+}
+
+// 2g. Real-Time Scan Perangkat WiFi Lokal (GET /api/wifi/live-scan)
+app.get("/api/wifi/live-scan", async (req, res) => {
+  try {
+    const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+    const scanResult = await scanLocalNetworkDevices(forceRefresh);
+
+    // Identifikasi IP perangkat yang sedang membuka browser halaman ini
+    let clientIp = (req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").toString();
+    clientIp = clientIp.split(",")[0].trim().replace(/^::ffff:/, "");
+    if (clientIp === "::1" || clientIp === "127.0.0.1") {
+      clientIp = scanResult.hostIp;
+    }
+
+    const enrichedDevices = scanResult.devices.map(dev => ({
+      ...dev,
+      isCurrentDevice: Boolean(clientIp && dev.ip === clientIp)
+    }));
+
+    return res.json({
+      success: true,
+      source: "live-arp-scan",
+      hostIp: scanResult.hostIp,
+      clientIp,
+      subnet: scanResult.subnet,
+      scannedAt: scanResult.scannedAt,
+      gateway: scanResult.gateway,
+      count: enrichedDevices.length,
+      devices: enrichedDevices
+    });
+  } catch (err) {
+    console.error("Live WiFi scan error:", err);
+    return res.status(500).json({
+      success: false,
+      message: "Gagal memindai jaringan lokal.",
+      devices: []
+    });
+  }
+});
+
+// 2h. Router Sync Endpoint (Untuk MikroTik / OpenWrt / Agen Router Real-Time)
+app.post("/api/router/sync-devices", async (req, res) => {
+  try {
+    const { ticketId, subscriptionId, devices } = req.body || {};
+    if ((!ticketId && !subscriptionId) || !Array.isArray(devices)) {
+      return res.status(400).json({ success: false, message: "ticketId/subscriptionId dan array devices wajib diisi." });
+    }
+
+    const list = await readRegistrations();
+    const targetTicket = (ticketId || "").toUpperCase();
+    const targetSub = (subscriptionId || "").toUpperCase();
+
+    const index = list.findIndex(d => {
+      const tId = (d.ticketId || "").toUpperCase();
+      const sId = (d.subscriptionId || `ASH-SUB-${tId.replace(/[^0-9]/g, "")}`).toUpperCase();
+      return (targetTicket && tId === targetTicket) || (targetSub && sId === targetSub);
+    });
+
+    if (index === -1) {
+      return res.status(404).json({ success: false, message: "Pelanggan tidak ditemukan." });
+    }
+
+    list[index].wifiDevices = devices.map((dev, i) => ({
+      ...dev,
+      id: dev.id || `router-${Date.now()}-${i}`,
+      lastSeen: dev.lastSeen || new Date().toISOString()
+    }));
+    list[index].wifiSyncedAt = new Date().toISOString();
+    list[index].updatedAt = new Date().toISOString();
+
+    await saveRegistrations(list);
+    return res.json({
+      success: true,
+      count: list[index].wifiDevices.length,
+      wifiDevices: list[index].wifiDevices
+    });
+  } catch (err) {
+    console.error("Router sync devices error:", err);
+    return res.status(500).json({ success: false, message: "Gagal menyinkronkan perangkat dari router." });
+  }
+});
+
 // 3. Admin: Ambil Semua Registrasi (GET /api/admin/registrations)
 app.get("/api/admin/registrations", verifyAdmin, async (req, res) => {
   try {
@@ -671,7 +1028,404 @@ app.delete("/api/admin/reports/:reportId", verifyAdmin, async (req, res) => {
   }
 });
 
+// ========================================================
+// ACCOUNT, MONTHLY BILLING & BORDERPAY QRIS PAYMENT ROUTES
+// ========================================================
+
+// 6a. Login Pelanggan berdasarkan Nomor Telepon (GET /api/account/login/:phone)
+app.get("/api/account/login/:phone", async (req, res) => {
+  try {
+    const inputNorm = normalizePhoneDigits(decodeURIComponent(req.params.phone));
+    if (!inputNorm || inputNorm.length < 8) {
+      return res.status(400).json({ success: false, message: "Nomor telepon tidak valid." });
+    }
+
+    const list = await readRegistrations();
+    const matches = list.filter(item => normalizePhoneDigits(item.phone) === inputNorm);
+
+    if (matches.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Nomor telepon tidak ditemukan di database lokal."
+      });
+    }
+
+    const enriched = matches.map(m => ({
+      ...m,
+      subscriptionId: m.subscriptionId || `ASH-SUB-${(m.ticketId || "").replace(/[^0-9]/g, "")}`
+    }));
+
+    return res.json({
+      success: true,
+      accounts: enriched
+    });
+  } catch (err) {
+    console.error("API account login error:", err);
+    return res.status(500).json({ success: false, message: "Gagal memproses login akun." });
+  }
+});
+
+// 6b. Buat Transaksi QRIS via BorderPay (POST /api/payment/qris)
+app.post("/api/payment/qris", async (req, res) => {
+  try {
+    if (Date.now() < QRIS_OPEN_TIMESTAMP) {
+      return res.status(403).json({
+        success: false,
+        code: "QRIS_NOT_OPEN_YET",
+        error: "Pembayaran QRIS belum dibuka. Fitur pembayaran QRIS mulai aktif pada bulan Maret 2027."
+      });
+    }
+
+    const { amount, reference_id, customer_name } = req.body;
+    const numericAmount = parseInt(amount, 10);
+
+    if (!BORDERPAY_API_KEY) {
+      return res.status(500).json({ success: false, error: "Konfigurasi layanan pembayaran QRIS belum diatur di server." });
+    }
+
+    if (isNaN(numericAmount) || numericAmount < 1000) {
+      return res.status(422).json({ success: false, error: "Minimum pembayaran QRIS adalah Rp 1.000." });
+    }
+
+    const refId = reference_id || `ASH-PAY-${Date.now()}`;
+    const payload = {
+      amount: numericAmount,
+      method: "qris",
+      reference_id: refId
+    };
+
+    const response = await fetch(`${BORDERPAY_BASE_URL}/payments`, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${BORDERPAY_API_KEY}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload)
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      const gwErr = data.message || data.error || data.errors || JSON.stringify(data);
+      console.error("QRIS gateway error:", data);
+      return res.status(response.status).json({
+        success: false,
+        error: `Gagal membuat QRIS (HTTP ${response.status})`,
+        details: typeof gwErr === "string" ? gwErr : JSON.stringify(gwErr),
+        raw: data
+      });
+    }
+
+    const qrString = data.qr_string || data.qr_code || data.qris_string || "";
+    const expiryDate = new Date(Date.now() + 60 * 60 * 1000); // Tepat 1 jam untuk QRIS
+    const formattedTotal = new Intl.NumberFormat("id-ID", {
+      style: "currency",
+      currency: "IDR",
+      minimumFractionDigits: 0
+    }).format(numericAmount);
+
+    return res.json({
+      success: true,
+      data: {
+        qrString,
+        qrImageUrl: qrString ? `https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(qrString)}` : "",
+        transactionId: data.reference_id || refId,
+        referenceId: data.reference_id || refId,
+        amount: numericAmount,
+        totalFormatted: formattedTotal,
+        expiredAt: expiryDate.toLocaleString("id-ID", {
+          weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit"
+        }) + " WIB",
+        expiredAtISO: expiryDate.toISOString(),
+        payUrl: data.pay_url || "",
+        customerName: customer_name || "Pelanggan Ashtatic",
+        raw: data
+      }
+    });
+  } catch (err) {
+    console.error("QRIS Exception:", err);
+    return res.status(500).json({
+      success: false,
+      error: "Gagal membuat pembayaran QRIS.",
+      details: err.message
+    });
+  }
+});
+
+// 6c. Cek Status Pembayaran QRIS (GET /api/payment/status/:transactionId)
+app.get("/api/payment/status/:transactionId", async (req, res) => {
+  try {
+    const { transactionId } = req.params;
+    if (!BORDERPAY_API_KEY) {
+      return res.status(500).json({ success: false, error: "Konfigurasi layanan pembayaran QRIS belum diatur." });
+    }
+
+    // Cek batas kadaluarsa 1 jam pada catatan lokal lebih dulu
+    const payments = await readPayments();
+    const localIdx = payments.findIndex(p => p.referenceId === transactionId);
+    if (localIdx !== -1 && payments[localIdx].status !== "paid") {
+      const expIso = payments[localIdx].expiredAtISO;
+      const createdIso = payments[localIdx].createdAt;
+      const expTime = expIso
+        ? new Date(expIso).getTime()
+        : (createdIso ? new Date(createdIso).getTime() + 60 * 60 * 1000 : null);
+
+      if (expTime && Date.now() >= expTime) {
+        payments[localIdx].status = "expired";
+        payments[localIdx].updatedAt = new Date().toISOString();
+        await savePayments(payments);
+        return res.json({
+          success: true,
+          data: {
+            status: "EXPIRED",
+            isPaid: false,
+            reference_id: transactionId,
+            amount: payments[localIdx].amount,
+            paid_at: null,
+            method: "qris"
+          }
+        });
+      }
+    }
+
+    const response = await fetch(`${BORDERPAY_BASE_URL}/payments/${encodeURIComponent(transactionId)}`, {
+      headers: {
+        "Authorization": `Bearer ${BORDERPAY_API_KEY}`
+      }
+    });
+
+    const data = await response.json();
+    if (!response.ok) {
+      return res.status(response.status).json({
+        success: false,
+        error: data.message || `Gagal memeriksa status QRIS (HTTP ${response.status})`
+      });
+    }
+
+    const statusUpper = String(data.status || "").toUpperCase();
+    const isPaid = ["PAID", "SUCCESS", "SETTLEMENT", "COMPLETED"].includes(statusUpper);
+
+    // Sinkronkan status lunas ke data/payments.json & kirim notifikasi email otomatis
+    if (isPaid && localIdx !== -1) {
+      if (payments[localIdx].status !== "paid") {
+        payments[localIdx].status = "paid";
+        payments[localIdx].paidAt = data.paid_at || new Date().toISOString();
+        payments[localIdx].updatedAt = new Date().toISOString();
+        await savePayments(payments);
+      }
+      await dispatchPaidEmailOnce(payments[localIdx], payments);
+    }
+
+    return res.json({
+      success: true,
+      data: {
+        status: statusUpper,
+        isPaid,
+        reference_id: data.reference_id || transactionId,
+        amount: data.amount,
+        paid_at: data.paid_at,
+        method: data.method || "qris",
+        raw: data
+      }
+    });
+  } catch (err) {
+    console.error("QRIS Status Exception:", err);
+    return res.status(500).json({ success: false, error: "Gagal mengecek status pembayaran QRIS." });
+  }
+});
+
+// Helper: Kirim Email Pembayaran Berhasil sekali per transaksi agar tidak duplikat
+async function dispatchPaidEmailOnce(paymentRecord, paymentsList = null) {
+  if (!paymentRecord || paymentRecord.emailNotified) return null;
+  const emailRes = await sendPaymentSuccessEmail(paymentRecord);
+  if (emailRes && emailRes.success) {
+    paymentRecord.emailNotified = true;
+    paymentRecord.emailNotifiedAt = new Date().toISOString();
+    paymentRecord.resendEmailId = emailRes.emailId || "";
+    if (Array.isArray(paymentsList)) {
+      await savePayments(paymentsList);
+    }
+  }
+  return emailRes;
+}
+
+// 6c-2. Endpoint Kirim Notifikasi Email Pembayaran Lunas (POST /api/payment/notify-email)
+app.post("/api/payment/notify-email", async (req, res) => {
+  try {
+    const payment = req.body || {};
+    if (!payment.referenceId) {
+      return res.status(400).json({ success: false, error: "referenceId wajib diisi." });
+    }
+    const payments = await readPayments();
+    const idx = payments.findIndex(p => p.referenceId === payment.referenceId);
+    if (idx !== -1 && payments[idx].emailNotified) {
+      return res.json({ success: true, alreadySent: true });
+    }
+    const targetRecord = idx !== -1 ? { ...payments[idx], ...payment } : payment;
+    if (idx !== -1) payments[idx] = targetRecord;
+    const emailRes = await dispatchPaidEmailOnce(targetRecord, idx !== -1 ? payments : null);
+    return res.json({ success: Boolean(emailRes?.success), ...(emailRes || {}) });
+  } catch (err) {
+    console.error("Notify email error:", err);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6d. Webhook BorderPay (POST /api/payment/webhook)
+app.post("/api/payment/webhook", async (req, res) => {
+  try {
+    const incomingToken = req.headers["x-borderpay-token"];
+    if (BORDERPAY_WEBHOOK_TOKEN && incomingToken !== BORDERPAY_WEBHOOK_TOKEN) {
+      return res.status(401).json({ error: "Invalid webhook token" });
+    }
+
+    const body = req.body || {};
+    const paymentData = body.data || body;
+    const refId = paymentData.reference_id || paymentData.order_id;
+    const statusLower = String(paymentData.status || "").toLowerCase();
+    const isPaid = body.event === "payment.paid" || statusLower === "paid" || statusLower === "settlement";
+
+    if (isPaid && refId) {
+      const payments = await readPayments();
+      const idx = payments.findIndex(p => p.referenceId === refId);
+      if (idx !== -1) {
+        payments[idx].status = "paid";
+        payments[idx].paidAt = paymentData.paid_at || new Date().toISOString();
+        payments[idx].updatedAt = new Date().toISOString();
+        payments[idx].webhookPayload = body;
+        await savePayments(payments);
+        await dispatchPaidEmailOnce(payments[idx], payments);
+      } else {
+        await sendPaymentSuccessEmail({
+          referenceId: refId,
+          amount: paymentData.amount || 0,
+          paidAt: paymentData.paid_at || new Date().toISOString(),
+          paymentMethod: paymentData.method || "QRIS"
+        });
+      }
+      console.log(`✅ [PAYMENT WEBHOOK] Tagihan WiFi LUNAS: ${refId}`);
+    }
+
+    return res.json({ received: true, processed: isPaid });
+  } catch (err) {
+    console.error("Webhook error:", err);
+    return res.status(500).json({ error: "Webhook processing failed" });
+  }
+});
+
+// 6e. Simpan / Update Transaksi Pembayaran Lokal (POST /api/payments)
+app.post("/api/payments", async (req, res) => {
+  try {
+    const tx = req.body;
+    if (!tx || !tx.referenceId) {
+      return res.status(400).json({ success: false, message: "referenceId transaksi wajib diisi." });
+    }
+
+    const payments = await readPayments();
+    const idx = payments.findIndex(p => p.referenceId === tx.referenceId);
+    let savedRecord;
+
+    if (idx !== -1) {
+      payments[idx] = { ...payments[idx], ...tx, updatedAt: new Date().toISOString() };
+      savedRecord = payments[idx];
+    } else {
+      savedRecord = {
+        ...tx,
+        createdAt: tx.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+      payments.unshift(savedRecord);
+    }
+
+    await savePayments(payments);
+
+    if (String(savedRecord.status || "").toLowerCase() === "paid") {
+      await dispatchPaidEmailOnce(savedRecord, payments);
+    }
+
+    return res.json({ success: true, data: savedRecord });
+  } catch (err) {
+    console.error("API save payment error:", err);
+    return res.status(500).json({ success: false, message: "Gagal menyimpan data transaksi." });
+  }
+});
+
+// 6f. Update Status Transaksi (PUT /api/payments/:referenceId)
+app.put("/api/payments/:referenceId", async (req, res) => {
+  try {
+    const { referenceId } = req.params;
+    const payments = await readPayments();
+    let idx = payments.findIndex(p => p.referenceId === referenceId);
+
+    if (idx === -1) {
+      payments.unshift({
+        referenceId,
+        ...req.body,
+        createdAt: req.body.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      });
+      idx = 0;
+    } else {
+      payments[idx] = { ...payments[idx], ...req.body, updatedAt: new Date().toISOString() };
+    }
+
+    await savePayments(payments);
+
+    if (String(payments[idx].status || "").toLowerCase() === "paid") {
+      await dispatchPaidEmailOnce(payments[idx], payments);
+    }
+
+    return res.json({ success: true, data: payments[idx] });
+  } catch (err) {
+    console.error("API update payment error:", err);
+    return res.status(500).json({ success: false, message: "Gagal memperbarui transaksi." });
+  }
+});
+
+// 6g. Ambil Riwayat Transaksi Pelanggan (GET /api/payments/:query)
+app.get("/api/payments/:query", async (req, res) => {
+  try {
+    const rawQuery = decodeURIComponent(req.params.query).trim().toUpperCase();
+    const normPhone = normalizePhoneDigits(req.params.query);
+    const payments = await readPayments();
+
+    const matches = payments.filter(p => {
+      const pRef = (p.referenceId || "").toUpperCase();
+      const pSub = (p.subscriptionId || "").toUpperCase();
+      const pTicket = (p.ticketId || "").toUpperCase();
+      const pPhone = normalizePhoneDigits(p.phone);
+
+      return (
+        pRef === rawQuery ||
+        pSub === rawQuery ||
+        pTicket === rawQuery ||
+        (normPhone.length >= 8 && pPhone === normPhone)
+      );
+    });
+
+    matches.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    return res.json({ success: true, data: matches });
+  } catch (err) {
+    console.error("API get payments error:", err);
+    return res.status(500).json({ success: false, message: "Gagal mengambil riwayat transaksi." });
+  }
+});
+
+// 6h. Admin: Ambil Semua Transaksi Pembayaran (GET /api/admin/payments)
+app.get("/api/admin/payments", verifyAdmin, async (req, res) => {
+  try {
+    const payments = await readPayments();
+    return res.json({ success: true, data: payments });
+  } catch (err) {
+    console.error("API admin get payments error:", err);
+    return res.status(500).json({ success: false, message: "Gagal memuat transaksi admin." });
+  }
+});
+
 // Clean Page Routes
+app.get(["/akun", "/akun-saya", "/bayar"], (req, res) => {
+  res.sendFile(path.join(__dirname, "public", "akun.html"));
+});
 app.get("/tracking", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "tracking.html"));
 });

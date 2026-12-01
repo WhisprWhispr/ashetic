@@ -1,0 +1,855 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
+  <title>Akun Pelanggan & Pembayaran WiFi | Ashtatic Internet Solution</title>
+  <meta name="theme-color" content="#040816">
+
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            cyberDark: '#040816',
+            cyberCyan: '#00F0FF'
+          },
+          screens: {
+            'xs': '420px'
+          }
+        }
+      }
+    }
+  </script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <link rel="stylesheet" href="/css/style.css">
+  <!-- QR Code Generator Library (Client-Side Crisp QRIS Rendering) -->
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+  <style>
+    @media screen and (max-width: 640px) {
+      input, select, textarea {
+        font-size: 16px !important;
+      }
+    }
+    @media print {
+      body * {
+        visibility: hidden;
+      }
+      #receiptPrintArea, #receiptPrintArea * {
+        visibility: visible;
+      }
+      #receiptPrintArea {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        background: #ffffff !important;
+        color: #0f172a !important;
+        box-shadow: none !important;
+        border: none !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="bg-[#040816] text-slate-100 min-h-screen cyber-grid flex flex-col justify-between selection:bg-cyan-500 selection:text-black">
+
+  <!-- ======================================================== -->
+  <!-- TOP NAVBAR / HEADER -->
+  <!-- ======================================================== -->
+  <header class="bg-[#040816]/95 backdrop-blur-md border-b border-cyan-500/20 sticky top-0 z-40">
+    <div class="max-w-6xl mx-auto px-3.5 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2">
+      <a href="/" class="flex items-center gap-2 group shrink-0">
+        <img src="/images/logo.svg" alt="Ashtatic Internet Solution" class="h-8 sm:h-11 w-auto transition-transform group-hover:scale-105">
+      </a>
+
+      <div class="flex items-center gap-1.5 sm:gap-2.5 text-xs font-semibold">
+        <a href="/wifi-manager" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-cyan-950/50 border border-cyan-500/40 text-cyan-300 hover:text-white transition flex items-center gap-1.5 shrink-0" title="Kelola WiFi & Pengguna">
+          <i class="fa-solid fa-wifi text-cyan-400"></i>
+          <span class="hidden sm:inline">Kelola WiFi</span>
+        </a>
+        <a href="/lapor" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-rose-950/50 border border-rose-500/40 text-rose-300 hover:text-white transition flex items-center gap-1.5 shrink-0" title="Lapor Gangguan">
+          <i class="fa-solid fa-triangle-exclamation text-rose-400"></i>
+          <span class="hidden sm:inline">Lapor</span>
+        </a>
+        <a href="/" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-700 text-slate-300 hover:text-cyan-400 transition flex items-center gap-1.5 shrink-0">
+          <i class="fa-solid fa-arrow-left"></i>
+          <span class="hidden xs:inline">Beranda</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- ======================================================== -->
+  <!-- MAIN CONTENT -->
+  <!-- ======================================================== -->
+  <main class="max-w-5xl mx-auto px-3.5 sm:px-6 py-6 sm:py-10 w-full flex-grow space-y-6">
+
+    <!-- ====================================================== -->
+    <!-- SECTION 1: LOGIN AKUN VIA NOMOR TELEPON -->
+    <!-- ====================================================== -->
+    <section id="accountLoginSection" class="max-w-lg mx-auto py-4 sm:py-10">
+      <script>
+        if (localStorage.getItem("ashtatic_account_phone")) {
+          document.getElementById("accountLoginSection").classList.add("hidden");
+        }
+      </script>
+      <div class="p-5 sm:p-8 rounded-3xl glass-card border-2 border-cyan-500/40 glow-cyan space-y-6">
+        <div class="text-center space-y-3">
+          <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-cyan-500/20 to-blue-600/20 border border-cyan-400/50 flex items-center justify-center text-cyan-400 text-2xl shadow-[0_0_25px_rgba(0,240,255,0.3)]">
+            <i class="fa-solid fa-user-shield"></i>
+          </div>
+          <div>
+            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-950 border border-cyan-400/40 text-cyan-300 text-[10px] font-bold uppercase tracking-wider">
+              <i class="fa-solid fa-bolt"></i> PORTAL PELANGGAN ASHTATIC
+            </span>
+            <h1 class="text-2xl sm:text-3xl font-black text-white mt-2">Masuk ke Akun Anda</h1>
+            <p class="text-xs sm:text-sm text-slate-300 mt-1.5 leading-relaxed">
+              Login mudah menggunakan <strong>Nomor Telepon / WhatsApp</strong> yang terdaftar di sistem Ashtatic untuk cek tagihan bulanan &amp; bayar via QRIS.
+            </p>
+          </div>
+        </div>
+
+        <form id="accountLoginForm" class="space-y-4">
+          <div class="space-y-1.5">
+            <label for="loginPhoneInput" class="block text-xs font-bold text-cyan-300 uppercase tracking-wider">
+              Nomor Telepon / WhatsApp Terdaftar
+            </label>
+            <div class="relative">
+              <span class="absolute inset-y-0 left-0 pl-4 flex items-center text-emerald-400">
+                <i class="fa-brands fa-whatsapp text-base"></i>
+              </span>
+              <input
+                type="tel"
+                id="loginPhoneInput"
+                required
+                autocomplete="tel"
+                placeholder="Contoh: 085709139884 atau 62857..."
+                class="w-full pl-11 pr-4 py-3.5 rounded-xl bg-slate-950/90 border border-slate-700 focus:border-cyan-400 focus:outline-none text-white font-mono text-sm sm:text-base transition"
+              >
+            </div>
+            <p class="text-[11px] text-slate-400">
+              Format bebas: <code class="text-cyan-300">08xxx</code>, <code class="text-cyan-300">628xxx</code>, atau <code class="text-cyan-300">+62 8xxx</code>
+            </p>
+          </div>
+
+          <div id="loginErrorBox" class="hidden p-3 rounded-xl bg-rose-950/70 border border-rose-500/40 text-rose-300 text-xs flex items-start gap-2">
+            <i class="fa-solid fa-circle-exclamation mt-0.5 shrink-0"></i>
+            <span id="loginErrorText">Nomor telepon tidak ditemukan.</span>
+          </div>
+
+          <button type="submit" id="btnLoginAccount" class="w-full py-3.5 rounded-xl btn-neon-cyan text-xs sm:text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg transition">
+            <i class="fa-solid fa-right-to-bracket"></i>
+            <span>Masuk &amp; Lihat Tagihan</span>
+          </button>
+        </form>
+
+        <!-- Info Ringkas Sistem Billing -->
+        <div class="p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2 text-[11px] text-slate-300">
+          <div class="flex items-start gap-2">
+            <i class="fa-solid fa-qrcode text-cyan-400 mt-0.5 shrink-0"></i>
+            <span>Pembayaran <strong>QRIS</strong> mulai aktif secara resmi pada bulan <strong>Maret 2027</strong> (mendukung semua Bank, DANA, OVO, GoPay, ShopeePay &amp; berlaku 1 jam per kode).</span>
+          </div>
+          <div class="flex items-start gap-2">
+            <i class="fa-solid fa-calendar-check text-amber-400 mt-0.5 shrink-0"></i>
+            <span>Mulai Maret 2027, tagihan muncul otomatis setiap bulan dengan jatuh tempo <strong>tanggal 15</strong> (terlambat dikenakan denda Rp 5.000).</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================== -->
+    <!-- SECTION 2: DASHBOARD AKUN PELANGGAN (AFTER LOGIN) -->
+    <!-- ====================================================== -->
+    <section id="accountDashboardSection" class="hidden space-y-6 animate-fade-in">
+
+      <!-- 2A. Header Profil Pelanggan -->
+      <div class="p-4 sm:p-7 rounded-2xl sm:rounded-3xl bg-gradient-to-br from-[#071330] via-[#0a193d] to-[#050b1d] border-2 border-cyan-500/40 glow-cyan-sm space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-cyan-500/20 pb-4">
+          <div class="flex items-center gap-3.5">
+            <div class="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-br from-cyan-400 to-blue-600 flex items-center justify-center text-slate-950 text-xl sm:text-2xl font-black shadow-[0_0_20px_rgba(0,240,255,0.4)] shrink-0">
+              <i class="fa-solid fa-user"></i>
+            </div>
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <span id="accStatusBadge" class="px-2.5 py-0.5 rounded text-[10px] font-black uppercase bg-emerald-400 text-black font-mono">AKTIF</span>
+                <span id="accDurationBadge" class="px-2.5 py-0.5 rounded text-[10px] font-bold bg-cyan-950 border border-cyan-500/40 text-cyan-300 font-mono">-</span>
+              </div>
+              <h2 id="accFullName" class="text-lg sm:text-2xl font-black text-white mt-1 leading-tight">-</h2>
+              <p class="text-xs text-slate-400 font-mono mt-0.5">
+                <i class="fa-brands fa-whatsapp text-emerald-400 mr-1"></i>
+                <span id="accPhone">-</span> • ID: <span id="accSubId" class="text-cyan-300 font-bold">-</span>
+              </p>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <!-- Selector jika 1 nomor memiliki lebih dari 1 langganan -->
+            <select id="multiAccountSelect" class="hidden px-3 py-2 rounded-xl bg-slate-950 border border-cyan-500/40 text-xs text-cyan-300 font-mono focus:outline-none">
+            </select>
+            <button type="button" id="btnRefreshAccount" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-cyan-500/30 text-cyan-300 text-xs font-bold flex items-center gap-1.5 transition">
+              <i class="fa-solid fa-rotate-right"></i> <span>Perbarui</span>
+            </button>
+            <button type="button" id="btnLogoutAccount" class="px-3.5 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900 border border-rose-500/40 text-rose-300 text-xs font-bold flex items-center gap-1.5 transition">
+              <i class="fa-solid fa-right-from-bracket"></i> <span>Keluar</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Ringkasan Paket & Layanan -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800">
+            <span class="text-slate-400 block text-[11px] mb-0.5">Paket Langganan WiFi:</span>
+            <div id="accPackageInfo" class="font-bold text-cyan-300 text-sm">-</div>
+            <div id="accPackagePrice" class="text-slate-300 font-mono text-[11px] mt-0.5">-</div>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800">
+            <span class="text-slate-400 block text-[11px] mb-0.5">Alamat Pemasangan:</span>
+            <div id="accAddress" class="text-slate-200 line-clamp-2 leading-snug">-</div>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col justify-between">
+            <span class="text-slate-400 block text-[11px] mb-1">Akses Cepat Layanan Akun:</span>
+            <div class="flex items-center gap-2 flex-wrap">
+              <button type="button" id="btnQuickTabWifi" class="px-2.5 py-1.5 rounded-lg bg-cyan-950/80 border border-cyan-500/40 text-cyan-300 hover:text-white text-[11px] font-bold flex items-center gap-1 transition">
+                <i class="fa-solid fa-wifi"></i> Atur WiFi
+              </button>
+              <button type="button" id="btnQuickTabLapor" class="px-2.5 py-1.5 rounded-lg bg-rose-950/80 border border-rose-500/40 text-rose-300 hover:text-white text-[11px] font-bold flex items-center gap-1 transition">
+                <i class="fa-solid fa-headset"></i> Lapor Gangguan
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2B. KPI Ringkasan Tagihan & Info Denda Tanggal 15 -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+        <div class="p-4 rounded-2xl glass-card border border-amber-500/40">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
+            <span>Total Tagihan Belum Lunas</span>
+            <i class="fa-solid fa-file-invoice-dollar text-amber-400"></i>
+          </div>
+          <div id="kpiUnpaidTotal" class="text-2xl sm:text-3xl font-black text-amber-400 font-mono mt-1">Rp 0</div>
+          <div id="kpiUnpaidCount" class="text-[11px] text-slate-400 mt-1">0 bulan belum dibayar</div>
+        </div>
+
+        <div class="p-4 rounded-2xl glass-card border border-rose-500/30">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
+            <span>Total Denda Keterlambatan</span>
+            <i class="fa-solid fa-triangle-exclamation text-rose-400"></i>
+          </div>
+          <div id="kpiLateFeeTotal" class="text-2xl sm:text-3xl font-black text-rose-400 font-mono mt-1">Rp 0</div>
+          <div class="text-[11px] text-slate-400 mt-1">Denda +Rp 5.000 jika lewat tgl 15</div>
+        </div>
+
+        <div class="p-4 rounded-2xl glass-card border border-emerald-500/30">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
+            <span>Total Pembayaran Lunas</span>
+            <i class="fa-solid fa-circle-check text-emerald-400"></i>
+          </div>
+          <div id="kpiPaidTotal" class="text-2xl sm:text-3xl font-black text-emerald-400 font-mono mt-1">Rp 0</div>
+          <div id="kpiPaidCount" class="text-[11px] text-slate-400 mt-1">0 transaksi berhasil</div>
+        </div>
+      </div>
+
+      <!-- Info Aturan Jatuh Tempo Tanggal 15 / Jadwal Aktivasi Maret 2027 -->
+      <div id="billingNoticeBox" class="p-3.5 sm:p-4 rounded-2xl bg-amber-950/30 border border-amber-500/40 flex items-start gap-3 text-xs text-amber-200">
+        <div class="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-400 shrink-0 mt-0.5">
+          <i id="billingNoticeIcon" class="fa-solid fa-circle-info"></i>
+        </div>
+        <div class="space-y-0.5 leading-relaxed">
+          <div id="billingNoticeTitle" class="font-bold text-amber-300">Ketentuan Tagihan Bulanan &amp; Denda Keterlambatan</div>
+          <p id="billingNoticeBody" class="text-slate-300">
+            Pembayaran QRIS mulai aktif pada bulan <strong>Maret 2027</strong>. Setelah aktif, tagihan muncul otomatis setiap bulan dengan jatuh tempo setiap <strong>tanggal 15</strong> (denda <strong class="text-rose-400 font-mono">Rp 5.000</strong> jika melewati tanggal 15).
+          </p>
+        </div>
+      </div>
+
+      <!-- 2C. TABS MENU AKUN PELANGGAN -->
+      <div class="flex items-center gap-2 overflow-x-auto pb-3 border-b border-slate-800 no-scrollbar">
+        <button type="button" id="tabBtnBills" data-tab="bills" class="acc-tab-btn px-3.5 sm:px-4 py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-[0_0_15px_rgba(0,240,255,0.4)] transition shrink-0">
+          <i class="fa-solid fa-receipt"></i>
+          <span>Tagihan Bulanan</span>
+          <span id="tabBillsBadge" class="px-1.5 py-0.5 rounded-full bg-slate-950 text-cyan-300 font-mono text-[10px]">0</span>
+        </button>
+        <button type="button" id="tabBtnHistory" data-tab="history" class="acc-tab-btn px-3.5 sm:px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 transition shrink-0">
+          <i class="fa-solid fa-clock-rotate-left"></i>
+          <span>Riwayat Transaksi</span>
+          <span id="tabHistoryBadge" class="px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono text-[10px]">0</span>
+        </button>
+        <button type="button" id="tabBtnLapor" data-tab="lapor" class="acc-tab-btn px-3.5 sm:px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-rose-300 hover:text-white font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 transition shrink-0">
+          <i class="fa-solid fa-triangle-exclamation text-rose-400"></i>
+          <span>Lapor Gangguan</span>
+          <span id="tabLaporBadge" class="px-1.5 py-0.5 rounded-full bg-rose-950 text-rose-300 font-mono text-[10px]">0</span>
+        </button>
+        <button type="button" id="tabBtnWifi" data-tab="wifi" class="acc-tab-btn px-3.5 sm:px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-cyan-300 hover:text-white font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 transition shrink-0">
+          <i class="fa-solid fa-wifi text-cyan-400"></i>
+          <span>Kelola WiFi</span>
+          <span id="tabWifiDeviceBadge" class="px-1.5 py-0.5 rounded-full bg-slate-800 text-cyan-300 font-mono text-[10px]">0</span>
+        </button>
+        <button type="button" id="tabBtnProfile" data-tab="profile" class="acc-tab-btn px-3.5 sm:px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 transition shrink-0">
+          <i class="fa-solid fa-file-contract text-emerald-400"></i>
+          <span>Profil &amp; Kontrak</span>
+        </button>
+      </div>
+
+      <!-- TAB CONTENT 1: DAFTAR TAGIHAN BULANAN -->
+      <div id="panelMonthlyBills" class="acc-tab-panel space-y-4">
+        <div id="monthlyBillsList" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- Diisi dinamis oleh akun.js -->
+        </div>
+      </div>
+
+      <!-- TAB CONTENT 2: RIWAYAT TRANSAKSI -->
+      <div id="panelTransactionHistory" class="acc-tab-panel hidden space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <h3 class="text-sm sm:text-base font-extrabold text-white flex items-center gap-2">
+            <i class="fa-solid fa-list-check text-cyan-400"></i>
+            Daftar Riwayat Transaksi QRIS
+          </h3>
+          <div class="flex items-center gap-1.5 text-[11px] font-bold">
+            <button type="button" class="tx-filter-btn px-3 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400 text-cyan-300" data-filter="all">Semua</button>
+            <button type="button" class="tx-filter-btn px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-400 hover:text-white" data-filter="paid">Lunas</button>
+            <button type="button" class="tx-filter-btn px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-400 hover:text-white" data-filter="pending">Menunggu</button>
+            <button type="button" class="tx-filter-btn px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-400 hover:text-white" data-filter="expired">Kadaluarsa</button>
+          </div>
+        </div>
+
+        <div id="txHistoryList" class="space-y-3">
+          <!-- Diisi dinamis oleh akun.js -->
+        </div>
+      </div>
+
+      <!-- TAB CONTENT 3: LAPOR GANGGUAN JARINGAN LANGSUNG DARI AKUN -->
+      <div id="panelReportNetwork" class="acc-tab-panel hidden space-y-6">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          
+          <!-- Formulir Kirim Laporan -->
+          <div class="lg:col-span-7 p-4 sm:p-6 rounded-2xl glass-card border border-rose-500/30 space-y-4">
+            <div class="flex items-center gap-3 pb-3 border-b border-slate-800">
+              <div class="w-10 h-10 rounded-xl bg-rose-500/20 border border-rose-400/40 flex items-center justify-center text-rose-400">
+                <i class="fa-solid fa-headset"></i>
+              </div>
+              <div>
+                <h3 class="text-sm sm:text-base font-black text-white">Buat Tiket Laporan Gangguan</h3>
+                <p class="text-[11px] text-slate-400">Data akun Anda otomatis terlampir sehingga tim teknisi langsung memproses.</p>
+              </div>
+            </div>
+
+            <form id="accReportForm" class="space-y-4">
+              <div class="space-y-2">
+                <label class="block text-xs font-bold text-slate-300">Pilih Kategori Kendala <span class="text-rose-400">*</span></label>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5" id="accReportCategoryGrid">
+                  <button type="button" data-cat="mati_los" data-label="LOS Merah / Internet Mati Total" class="acc-cat-btn text-left p-3 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-rose-400/60 transition flex items-start gap-2.5">
+                    <i class="fa-solid fa-power-off text-rose-400 mt-0.5"></i>
+                    <div>
+                      <div class="text-xs font-bold text-white">Internet Mati / LOS Merah</div>
+                      <div class="text-[10px] text-slate-400">Tidak ada koneksi sama sekali</div>
+                    </div>
+                  </button>
+                  <button type="button" data-cat="lemot_lag" data-label="Koneksi Lemot / Ping Tinggi" class="acc-cat-btn text-left p-3 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-amber-400/60 transition flex items-start gap-2.5">
+                    <i class="fa-solid fa-gauge-simple text-amber-400 mt-0.5"></i>
+                    <div>
+                      <div class="text-xs font-bold text-white">Koneksi Lemot / Lag</div>
+                      <div class="text-[10px] text-slate-400">Ping tinggi atau buffering</div>
+                    </div>
+                  </button>
+                  <button type="button" data-cat="putus_putus" data-label="WiFi Putus-Putus / Tidak Stabil" class="acc-cat-btn text-left p-3 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-cyan-400/60 transition flex items-start gap-2.5">
+                    <i class="fa-solid fa-wifi text-cyan-400 mt-0.5"></i>
+                    <div>
+                      <div class="text-xs font-bold text-white">WiFi Putus-Putus</div>
+                      <div class="text-[10px] text-slate-400">Sinyal sering disconnect</div>
+                    </div>
+                  </button>
+                  <button type="button" data-cat="ganti_wifi" data-label="Permintaan Ganti Nama WiFi & Sandi" class="acc-cat-btn text-left p-3 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-purple-400/60 transition flex items-start gap-2.5">
+                    <i class="fa-solid fa-key text-purple-400 mt-0.5"></i>
+                    <div>
+                      <div class="text-xs font-bold text-white">Ganti Nama WiFi &amp; Sandi</div>
+                      <div class="text-[10px] text-slate-400">Minta ubah oleh teknisi</div>
+                    </div>
+                  </button>
+                  <button type="button" data-cat="kendala_tagihan" data-label="Kendala Pembayaran / Tagihan" class="acc-cat-btn text-left p-3 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-emerald-400/60 transition flex items-start gap-2.5">
+                    <i class="fa-solid fa-file-invoice-dollar text-emerald-400 mt-0.5"></i>
+                    <div>
+                      <div class="text-xs font-bold text-white">Kendala Tagihan</div>
+                      <div class="text-[10px] text-slate-400">Terkait status pembayaran</div>
+                    </div>
+                  </button>
+                  <button type="button" data-cat="lainnya" data-label="Kendala Teknis Lainnya" class="acc-cat-btn text-left p-3 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-slate-400 transition flex items-start gap-2.5">
+                    <i class="fa-solid fa-screwdriver-wrench text-slate-300 mt-0.5"></i>
+                    <div>
+                      <div class="text-xs font-bold text-white">Lainnya</div>
+                      <div class="text-[10px] text-slate-400">Kendala perangkat/lainnya</div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Custom WiFi Request (Muncul jika kategori ganti_wifi) -->
+              <div id="accReportWifiBox" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-purple-950/30 border border-purple-500/40">
+                <div>
+                  <label class="block text-[11px] font-bold text-purple-300 mb-1">Nama WiFi Baru Diinginkan</label>
+                  <input type="text" id="accRepNewSSID" placeholder="Contoh: Rumah-WiFi" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:border-purple-400 focus:outline-none">
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-purple-300 mb-1">Sandi Baru Diinginkan</label>
+                  <input type="text" id="accRepNewPass" placeholder="Minimal 8 karakter" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:border-purple-400 focus:outline-none">
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-bold text-slate-300 mb-1">Tingkat Urgensi</label>
+                  <select id="accRepUrgency" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:border-cyan-400 focus:outline-none">
+                    <option value="sedang">Normal (Segera Ditangani)</option>
+                    <option value="tinggi">Tinggi (Internet Sangat Dibutuhkan)</option>
+                    <option value="darurat">Darurat / Mati Total</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-300 mb-1">No. HP / WhatsApp Dihubungi</label>
+                  <input type="tel" id="accRepPhone" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-white focus:border-cyan-400 focus:outline-none">
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-bold text-slate-300 mb-1">Jelaskan Detail Keluhan</label>
+                <textarea id="accRepDesc" rows="3" required placeholder="Contoh: Sejak pagi lampu modem berkedip merah dan WiFi tidak ada koneksi..." class="w-full p-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:border-cyan-400 focus:outline-none"></textarea>
+              </div>
+
+              <button type="submit" id="btnAccSubmitReport" class="w-full py-3 rounded-xl bg-gradient-to-r from-rose-500 to-pink-600 hover:from-rose-400 hover:to-pink-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg transition">
+                <i class="fa-solid fa-paper-plane"></i>
+                <span>Kirim Laporan Gangguan</span>
+              </button>
+            </form>
+
+            <!-- Alert Sukses Laporan Baru -->
+            <div id="accReportCreatedBox" class="hidden p-4 rounded-xl bg-emerald-950/60 border border-emerald-400/50 space-y-2.5 text-xs">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-emerald-300"><i class="fa-solid fa-circle-check mr-1"></i> Laporan Terkirim!</span>
+                <span id="accRepCreatedId" class="font-mono font-black text-white bg-slate-950 px-2.5 py-0.5 rounded border border-emerald-500/40">-</span>
+              </div>
+              <p class="text-slate-300 text-[11px]">Anda dapat langsung meneruskan tiket laporan ini ke WhatsApp CS &amp; Teknisi untuk respon cepat.</p>
+              <a id="btnAccReportWaForward" href="#" target="_blank" rel="noopener noreferrer" class="w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 transition">
+                <i class="fa-brands fa-whatsapp text-sm"></i> Teruskan ke WhatsApp Teknisi
+              </a>
+            </div>
+          </div>
+
+          <!-- Riwayat Laporan Akun -->
+          <div class="lg:col-span-5 p-4 sm:p-6 rounded-2xl glass-card border border-slate-800 space-y-4">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+              <h3 class="text-sm font-black text-white flex items-center gap-2">
+                <i class="fa-solid fa-clock-rotate-left text-rose-400"></i>
+                Riwayat Laporan Anda
+              </h3>
+              <button type="button" id="btnRefreshAccReports" class="p-1.5 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 hover:text-white text-[11px] font-bold flex items-center gap-1">
+                <i class="fa-solid fa-rotate"></i> Refresh
+              </button>
+            </div>
+            <div id="accReportsHistoryList" class="space-y-3 max-h-[460px] overflow-y-auto pr-1">
+              <!-- Diisi dinamis oleh akun.js -->
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- TAB CONTENT 4: KELOLA WIFI & PERANGKAT TERHUBUNG -->
+      <div id="panelWifiManager" class="acc-tab-panel hidden space-y-5">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          
+          <!-- Pengaturan SSID & Sandi WiFi -->
+          <div class="lg:col-span-6 p-4 sm:p-6 rounded-2xl glass-card border border-cyan-500/40 space-y-4">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-400">
+                  <i class="fa-solid fa-wifi"></i>
+                </div>
+                <div>
+                  <h3 class="text-sm sm:text-base font-black text-white">Pengaturan Router WiFi</h3>
+                  <p class="text-[11px] text-slate-400">Ubah nama WiFi (SSID) dan kata sandi langsung dari akun.</p>
+                </div>
+              </div>
+              <a href="/wifi-manager" class="text-[11px] text-cyan-400 hover:underline font-bold">Mode Penuh &rarr;</a>
+            </div>
+
+            <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2 text-xs">
+              <div class="flex items-center justify-between">
+                <span class="text-slate-400">Nama WiFi (SSID) Saat Ini:</span>
+                <span id="accCurrWifiSSID" class="font-mono font-bold text-cyan-300">-</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-slate-400">Sandi WiFi Saat Ini:</span>
+                <div class="flex items-center gap-2">
+                  <span id="accCurrWifiPass" class="font-mono font-bold text-white">••••••••</span>
+                  <button type="button" id="btnAccToggleWifiPass" class="text-cyan-400 hover:text-white text-xs" title="Lihat/Sembunyikan">
+                    <i class="fa-regular fa-eye"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <form id="accWifiUpdateForm" class="space-y-3">
+              <div>
+                <label class="block text-xs font-bold text-slate-300 mb-1">Nama WiFi Baru (SSID)</label>
+                <input type="text" id="accEditWifiSSID" required minlength="3" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm font-mono text-white focus:border-cyan-400 focus:outline-none">
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-300 mb-1">Kata Sandi WiFi Baru (Min. 8 Karakter)</label>
+                <input type="text" id="accEditWifiPass" required minlength="8" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm font-mono text-white focus:border-cyan-400 focus:outline-none">
+              </div>
+              <button type="submit" id="btnAccSaveWifi" class="w-full py-3 rounded-xl btn-neon-cyan text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition">
+                <i class="fa-solid fa-floppy-disk"></i> Simpan Pengaturan WiFi
+              </button>
+            </form>
+          </div>
+
+          <!-- Daftar Perangkat Terhubung -->
+          <div class="lg:col-span-6 p-4 sm:p-6 rounded-2xl glass-card border border-slate-800 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+              <div>
+                <h3 class="text-sm sm:text-base font-black text-white flex items-center gap-2 flex-wrap">
+                  <i class="fa-solid fa-laptop-mobile text-cyan-400"></i>
+                  <span>Perangkat Pengguna WiFi</span>
+                  <span id="accWifiLiveBadge" class="hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 text-[9px] font-mono font-bold uppercase">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span> LIVE
+                  </span>
+                </h3>
+                <p id="accWifiLiveSub" class="text-[11px] text-slate-400">Menampilkan perangkat nyata yang aktif pada jaringan WiFi Anda.</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <span id="accWifiDeviceCountText" class="px-2.5 py-1 rounded-full bg-cyan-950 border border-cyan-500/40 text-cyan-300 text-[11px] font-mono font-bold">0 Perangkat</span>
+                <button type="button" id="btnAccScanWifiDevices" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-cyan-300 text-[11px] font-bold flex items-center gap-1 transition" title="Scan perangkat WiFi real-time">
+                  <i class="fa-solid fa-rotate"></i> Scan
+                </button>
+              </div>
+            </div>
+
+            <div id="accWifiDevicesList" class="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
+              <!-- Diisi dinamis oleh akun.js -->
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- TAB CONTENT 5: PROFIL LENGKAP, DURASI & KONTRAK 2 TAHUN -->
+      <div id="panelAccountProfile" class="acc-tab-panel hidden space-y-5">
+        <div class="p-5 sm:p-7 rounded-2xl glass-card border border-emerald-500/40 space-y-5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+            <div class="flex items-center gap-3">
+              <div class="w-11 h-11 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-400 text-lg">
+                <i class="fa-solid fa-file-contract"></i>
+              </div>
+              <div>
+                <h3 class="text-base sm:text-lg font-black text-white">Detail Akun &amp; Kontrak Layanan</h3>
+                <p class="text-xs text-slate-400">Informasi berlangganan dan fasilitas garansi layanan Wifi AirPro.</p>
+              </div>
+            </div>
+            <a id="btnProfileOpenTracking" href="/tracking" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-300 text-xs font-bold flex items-center gap-1.5 self-start sm:self-auto transition">
+              <i class="fa-solid fa-file-pdf"></i> Cetak Dokumen Kontrak PDF
+            </a>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
+            <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800">
+              <span class="text-slate-400 block text-[11px] mb-0.5">Nomor Tiket Pendaftaran:</span>
+              <span id="profTicketId" class="font-mono font-bold text-white text-sm">-</span>
+            </div>
+            <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800">
+              <span class="text-slate-400 block text-[11px] mb-0.5">ID Langganan Resmi:</span>
+              <span id="profSubId" class="font-mono font-bold text-emerald-300 text-sm">-</span>
+            </div>
+            <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800">
+              <span class="text-slate-400 block text-[11px] mb-0.5">Email Terdaftar:</span>
+              <span id="profEmail" class="font-semibold text-slate-200 text-sm break-all">-</span>
+            </div>
+            <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800">
+              <span class="text-slate-400 block text-[11px] mb-0.5">Tanggal Aktivasi / Daftar:</span>
+              <span id="profStartDate" class="font-mono font-bold text-slate-200 text-sm">-</span>
+            </div>
+            <div class="p-3.5 rounded-xl bg-emerald-950/40 border border-emerald-500/40">
+              <span class="text-slate-300 block text-[11px] mb-0.5">Durasi Berlangganan Live:</span>
+              <span id="profDurationLive" class="font-extrabold text-emerald-300 text-sm">-</span>
+              <span id="profContractRem" class="text-[10px] text-emerald-400/80 block font-mono mt-0.5">-</span>
+            </div>
+            <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800">
+              <span class="text-slate-400 block text-[11px] mb-0.5">Masa Kontrak &amp; Garansi:</span>
+              <span class="font-bold text-white text-sm">24 Bulan (2 Tahun)</span>
+              <span class="text-[10px] text-cyan-400 block mt-0.5">Bebas biaya servis teknisi</span>
+            </div>
+          </div>
+
+          <div class="p-4 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="text-xs text-slate-300 space-y-1">
+              <div class="font-bold text-white"><i class="fa-solid fa-headset text-emerald-400 mr-1.5"></i> Bantuan CS &amp; Panduan Layanan</div>
+              <p class="text-[11px] text-slate-400">Butuh bantuan langsung atau panduan pelaporan? Hubungi WhatsApp CS 24/7 atau buka poster panduan.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <a href="/poster" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-300 text-xs font-bold flex items-center gap-1.5 transition">
+                <i class="fa-solid fa-image"></i> Panduan Lapor
+              </a>
+              <a href="https://wa.me/62895393903656" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center gap-1.5 transition">
+                <i class="fa-brands fa-whatsapp text-sm"></i> Chat CS (+62 895-3939-03656)
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+  </main>
+
+  <!-- ======================================================== -->
+  <!-- MODAL PEMBAYARAN QRIS -->
+  <!-- ======================================================== -->
+  <div id="qrisPaymentModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+    <div class="w-full max-w-md bg-[#081028] border-2 border-cyan-400/60 rounded-3xl shadow-[0_0_50px_rgba(0,240,255,0.3)] overflow-hidden my-auto animate-fade-in">
+      
+      <!-- Modal Header -->
+      <div class="bg-gradient-to-r from-cyan-950 via-blue-950 to-indigo-950 px-5 py-4 border-b border-cyan-500/30 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-cyan-400/20 border border-cyan-400/50 flex items-center justify-center text-cyan-300">
+            <i class="fa-solid fa-qrcode text-lg"></i>
+          </div>
+          <div>
+            <h3 class="text-sm sm:text-base font-black text-white leading-tight">Pembayaran QRIS</h3>
+            <span class="text-[10px] font-mono text-cyan-300 uppercase tracking-wider">QRIS Resmi • Berlaku 1 Jam</span>
+          </div>
+        </div>
+        <button type="button" id="btnCloseQrisModal" class="w-8 h-8 rounded-lg bg-slate-900/80 hover:bg-rose-950 text-slate-300 hover:text-rose-400 border border-slate-700 flex items-center justify-center transition">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <!-- Modal Body: Active QRIS View -->
+      <div id="qrisActiveView" class="p-5 sm:p-6 space-y-4">
+        
+        <!-- Rincian Periode & Total -->
+        <div class="p-3.5 rounded-2xl bg-slate-950/90 border border-slate-800 space-y-2 text-xs">
+          <div class="flex items-center justify-between text-slate-400">
+            <span>Periode Tagihan</span>
+            <strong id="qrisPeriodLabel" class="text-white">-</strong>
+          </div>
+          <div class="flex items-center justify-between text-slate-400">
+            <span>Tagihan Pokok WiFi</span>
+            <span id="qrisBaseAmount" class="font-mono text-slate-200">Rp 0</span>
+          </div>
+          <div id="qrisLateFeeRow" class="hidden flex items-center justify-between text-rose-400">
+            <span>Denda Terlambat (&gt; Tgl 15)</span>
+            <span id="qrisLateFeeAmount" class="font-mono font-bold">+ Rp 5.000</span>
+          </div>
+          <div class="pt-2 border-t border-slate-800 flex items-center justify-between">
+            <span class="font-bold text-slate-200">Total Bayar QRIS</span>
+            <span id="qrisTotalAmount" class="text-lg font-black text-cyan-400 font-mono">Rp 0</span>
+          </div>
+        </div>
+
+        <!-- QR Code Container -->
+        <div class="bg-white rounded-2xl p-4 sm:p-5 text-center space-y-3 shadow-inner">
+          <div class="flex items-center justify-between px-1">
+            <span class="text-[11px] font-black tracking-wider text-slate-800 uppercase">QRIS NASIONAL</span>
+            <span class="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">Batas Waktu 1 Jam</span>
+          </div>
+
+          <div id="qrisCodeWrapper" class="flex items-center justify-center min-h-[220px] bg-white rounded-xl p-2">
+            <div class="text-slate-500 text-xs flex flex-col items-center gap-2">
+              <i class="fa-solid fa-spinner fa-spin text-2xl text-cyan-600"></i>
+              <span>Menyiapkan Kode QRIS...</span>
+            </div>
+          </div>
+
+          <div class="text-[11px] text-slate-600 font-medium leading-snug">
+            Scan menggunakan <strong>BCA, BRI, Mandiri, BNI, GoPay, OVO, DANA, ShopeePay</strong> atau aplikasi e-wallet apa saja sebelum waktu habis.
+          </div>
+        </div>
+
+        <!-- Reference ID & Expiry -->
+        <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-[11px]">
+          <div class="truncate">
+            <span class="text-slate-400">ID Ref: </span>
+            <span id="qrisRefId" class="font-mono font-bold text-cyan-300">-</span>
+          </div>
+          <div class="shrink-0 text-amber-300 font-mono flex items-center gap-1">
+            <i class="fa-regular fa-clock"></i>
+            <span id="qrisCountdown">60:00</span>
+          </div>
+        </div>
+
+        <!-- Status Check Feedback -->
+        <div id="qrisStatusMessage" class="text-center text-[11px] text-cyan-300 font-medium flex items-center justify-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-cyan-400 animate-ping"></span>
+          <span>Menunggu konfirmasi pembayaran otomatis...</span>
+        </div>
+
+        <!-- Buttons -->
+        <div class="flex flex-col sm:flex-row gap-2.5 pt-1">
+          <button type="button" id="btnCheckQrisStatus" class="flex-1 py-3 rounded-xl btn-neon-cyan text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition">
+            <i class="fa-solid fa-arrows-rotate"></i>
+            <span>Cek Status Bayar</span>
+          </button>
+          <a id="btnOpenPaymentUrl" href="#" target="_blank" rel="noopener noreferrer" class="hidden py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-300 text-xs font-bold flex items-center justify-center gap-1.5 transition">
+            <i class="fa-solid fa-arrow-up-right-from-square"></i>
+            <span>Link Bayar</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- Modal Body: Expired QRIS View (Lewat 1 Jam) -->
+      <div id="qrisExpiredView" class="hidden p-6 text-center space-y-5">
+        <div class="w-20 h-20 mx-auto rounded-full bg-rose-500/20 border-2 border-rose-400 flex items-center justify-center text-rose-400 text-4xl shadow-[0_0_25px_rgba(244,63,94,0.4)]">
+          <i class="fa-solid fa-hourglass-end"></i>
+        </div>
+        <div class="space-y-1.5">
+          <span class="px-3 py-1 rounded-full bg-rose-500 text-white font-black text-[10px] uppercase tracking-wider">QRIS KADALUARSA</span>
+          <h3 class="text-xl font-black text-white pt-1">Batas Waktu 1 Jam Habis</h3>
+          <p class="text-xs text-slate-300 leading-relaxed">
+            Kode QRIS untuk periode <strong id="expPeriodText" class="text-rose-300">-</strong> telah melewati batas waktu <strong>1 jam</strong> dan tidak dapat digunakan untuk membayar lagi.
+          </p>
+        </div>
+
+        <div class="p-3.5 rounded-2xl bg-slate-950 border border-rose-500/30 text-[11px] text-slate-300">
+          Silakan tekan tombol di bawah untuk membuat <strong>kode pembayaran QRIS baru</strong> agar Anda tetap bisa melunasi tagihan bulan ini.
+        </div>
+
+        <div class="flex flex-col sm:flex-row gap-2.5">
+          <button type="button" id="btnCreateNewQrisFromExpired" class="flex-1 py-3 rounded-xl btn-neon-cyan font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition">
+            <i class="fa-solid fa-qrcode"></i> Buat Pembayaran QRIS Baru
+          </button>
+          <button type="button" id="btnCloseExpiredModal" class="py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs uppercase tracking-wider transition">
+            Tutup
+          </button>
+        </div>
+      </div>
+
+      <!-- Modal Body: Paid Success View -->
+      <div id="qrisSuccessView" class="hidden p-6 text-center space-y-5">
+        <div class="w-20 h-20 mx-auto rounded-full bg-emerald-500/20 border-2 border-emerald-400 flex items-center justify-center text-emerald-400 text-4xl shadow-[0_0_30px_rgba(16,185,129,0.5)]">
+          <i class="fa-solid fa-check"></i>
+        </div>
+        <div class="space-y-1">
+          <span class="px-3 py-1 rounded-full bg-emerald-400 text-slate-950 font-black text-[10px] uppercase tracking-wider">PEMBAYARAN LUNAS</span>
+          <h3 class="text-xl font-black text-white pt-1">Terima Kasih!</h3>
+          <p class="text-xs text-slate-300">
+            Tagihan WiFi periode <strong id="succPeriodText" class="text-emerald-300">-</strong> telah lunas dan tercatat otomatis di sistem Ashtatic.
+          </p>
+        </div>
+
+        <div class="p-4 rounded-2xl bg-slate-950 border border-slate-800 text-xs space-y-2 text-left">
+          <div class="flex justify-between">
+            <span class="text-slate-400">ID Transaksi:</span>
+            <span id="succRefText" class="font-mono font-bold text-cyan-300">-</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-400">Total Dibayar:</span>
+            <span id="succAmountText" class="font-mono font-bold text-emerald-400">-</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-400">Metode:</span>
+            <span class="font-semibold text-white">QRIS</span>
+          </div>
+        </div>
+
+        <div class="flex gap-2.5">
+          <button type="button" id="btnViewReceiptFromSuccess" class="flex-1 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition">
+            <i class="fa-solid fa-receipt"></i> Lihat Struk
+          </button>
+          <button type="button" id="btnDoneSuccessModal" class="flex-1 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs uppercase tracking-wider transition">
+            Tutup
+          </button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ======================================================== -->
+  <!-- MODAL STRUK / BUKTI PEMBAYARAN DIGITAL -->
+  <!-- ======================================================== -->
+  <div id="receiptModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+    <div id="receiptPrintArea" class="w-full max-w-md bg-white text-slate-900 rounded-3xl overflow-hidden shadow-2xl my-auto">
+      <div class="bg-slate-950 text-white px-6 py-5 flex items-center justify-between">
+        <div>
+          <div class="text-lg font-black tracking-tight text-cyan-400">Ashtatic</div>
+          <div class="text-[10px] uppercase tracking-widest text-slate-400">Bukti Pembayaran Resmi</div>
+        </div>
+        <span class="px-2.5 py-1 rounded-full bg-emerald-500 text-slate-950 text-[10px] font-black uppercase">LUNAS</span>
+      </div>
+
+      <div class="p-6 space-y-4 text-xs">
+        <div class="text-center border-b border-dashed border-slate-300 pb-4">
+          <div class="text-slate-500 text-[11px]">Total Pembayaran</div>
+          <div id="rcpTotalAmount" class="text-2xl font-black text-slate-900 font-mono mt-0.5">Rp 0</div>
+          <div id="rcpPaidDate" class="text-[11px] text-slate-500 mt-1">-</div>
+        </div>
+
+        <div class="space-y-2.5">
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-500">ID Referensi</span>
+            <span id="rcpRefId" class="font-mono font-bold text-slate-900">-</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-500">ID Langganan</span>
+            <span id="rcpSubId" class="font-mono font-bold text-slate-900">-</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-500">Nama Pelanggan</span>
+            <span id="rcpCustomerName" class="font-bold text-slate-900 text-right">-</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-500">No. Telepon</span>
+            <span id="rcpPhone" class="font-mono text-slate-800">-</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-500">Paket Layanan</span>
+            <span id="rcpPackage" class="font-semibold text-slate-800 text-right">-</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-500">Periode Tagihan</span>
+            <span id="rcpPeriod" class="font-bold text-cyan-700">-</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-500">Tagihan Pokok</span>
+            <span id="rcpBaseAmount" class="font-mono text-slate-800">Rp 0</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-500">Denda Telat (&gt; Tgl 15)</span>
+            <span id="rcpLateFee" class="font-mono text-slate-800">Rp 0</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-500">Metode Bayar</span>
+            <span class="font-bold text-slate-900">QRIS</span>
+          </div>
+        </div>
+
+        <div class="pt-4 border-t border-dashed border-slate-300 flex gap-2 no-print">
+          <button type="button" onclick="window.print()" class="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition">
+            <i class="fa-solid fa-print"></i> Cetak / Simpan PDF
+          </button>
+          <button type="button" id="btnCloseReceiptModal" class="flex-1 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs transition">
+            Tutup
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================== -->
+  <!-- FOOTER -->
+  <!-- ======================================================== -->
+  <footer class="border-t border-slate-800/80 py-6 text-center text-xs text-slate-500 mt-8">
+    <div class="max-w-6xl mx-auto px-4">
+      <p class="font-bold text-cyan-400">Ashtatic Internet Solution — Koneksi Cepat, Aktivitas Tanpa Batas!</p>
+      <p class="mt-1">&copy; 2026 Ashtatic Internet Solution. Pembayaran QRIS Resmi &amp; Otomatis.</p>
+    </div>
+  </footer>
+
+  <script type="module" src="/js/akun.js"></script>
+</body>
+</html>
