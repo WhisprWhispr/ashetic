@@ -1,5 +1,5 @@
 // Ashtatic Internet Solution - Main Client Script
-import { submitRegistration } from "./firebase-config.js";
+import { submitRegistration, getCoverageAreas, OFFICIAL_PACKAGES } from "./firebase-config.js";
 import { showToast, showCustomAlert } from "./toast.js";
 
 // Data Paket Internet Sesuai Poster
@@ -131,6 +131,14 @@ function setupRegistrationModal() {
   const closeButtons = document.querySelectorAll(".btn-close-register");
   const packageSelect = document.getElementById("regPackage");
   const form = document.getElementById("registrationForm");
+  const refInput = document.getElementById("regReferralCode");
+
+  // Auto-isi kode referral jika membuka web lewat link ajakan (?ref=ASH-REF-...)
+  const urlParams = new URLSearchParams(window.location.search);
+  const refParam = (urlParams.get("ref") || "").trim().toUpperCase();
+  if (refParam && refInput) {
+    refInput.value = refParam;
+  }
 
   // Buka modal dari tombol
   openButtons.forEach(btn => {
@@ -202,6 +210,7 @@ function setupRegistrationModal() {
           propertyType: document.getElementById("regPropertyType")?.value || "Rumah Pribadi",
           preferredSchedule: document.getElementById("regSchedule")?.value || "Secepatnya",
           notes: document.getElementById("regNotes")?.value?.trim() || "",
+          referredByCode: (document.getElementById("regReferralCode")?.value || "").trim().toUpperCase(),
           status: "menunggu_verifikasi",
           statusLabel: "Menunggu Verifikasi Tim Ashtatic",
           technician: "",
@@ -346,49 +355,115 @@ function setupPosterLightbox() {
   }
 }
 
-// Coverage Checker Widget
-function setupCoverageChecker() {
+// Coverage Checker Widget (Real-Time dari Daftar Wilayah Admin)
+async function setupCoverageChecker() {
   const checkBtn = document.getElementById("btnCheckCoverage");
   const areaInput = document.getElementById("coverageAreaInput");
   const resultBox = document.getElementById("coverageResult");
+  const quickAreasBox = document.getElementById("coverageQuickAreas");
 
-  if (checkBtn && areaInput && resultBox) {
-    checkBtn.addEventListener("click", () => {
-      const val = areaInput.value.trim();
-      if (!val) {
-        showToast("Silakan ketikkan nama kecamatan atau kota Anda terlebih dahulu.", "warning");
-        return;
-      }
+  let areasList = [];
+  try {
+    areasList = await getCoverageAreas();
+  } catch {
+    areasList = [];
+  }
 
-      showToast(`Memeriksa jangkauan sinyal di "${val}"...`, "info", 2000);
+  const esc = (v) => String(v || "").replace(/[&<>"']/g, s => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[s]));
 
-      resultBox.classList.remove("hidden");
+  if (quickAreasBox && areasList.length > 0) {
+    quickAreasBox.innerHTML = areasList.map(cov => {
+      const cls = cov.status === "tersedia"
+        ? "bg-emerald-950/70 border-emerald-500/40 text-emerald-300"
+        : cov.status === "terbatas"
+          ? "bg-amber-950/70 border-amber-500/40 text-amber-300"
+          : "bg-slate-900 border-slate-700 text-slate-400";
+      const label = cov.status === "tersedia" ? "Tersedia" : cov.status === "terbatas" ? "Terbatas" : "Segera";
+      return `<button type="button" data-cov-pick="${esc(cov.areaName)}" class="px-2.5 py-1 rounded-full border ${cls} hover:brightness-125 transition">${esc(cov.areaName)} • <strong>${label}</strong></button>`;
+    }).join("");
+
+    quickAreasBox.querySelectorAll("button[data-cov-pick]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        if (areaInput) areaInput.value = btn.getAttribute("data-cov-pick") || "";
+        evaluateCoverageQuery();
+      });
+    });
+  }
+
+  function evaluateCoverageQuery() {
+    if (!areaInput || !resultBox) return;
+    const val = areaInput.value.trim();
+    if (!val) {
+      showToast("Silakan ketikkan nama kecamatan atau kota Anda terlebih dahulu.", "warning");
+      return;
+    }
+
+    const qLower = val.toLowerCase();
+    const matched = areasList.find(cov => {
+      const nameLower = String(cov.areaName || "").toLowerCase();
+      return nameLower.includes(qLower) || qLower.split(/[\s,]+/).some(part => part.length >= 3 && nameLower.includes(part));
+    });
+
+    resultBox.classList.remove("hidden");
+    if (matched && (matched.status === "tersedia" || matched.status === "terbatas")) {
+      const isLimited = matched.status === "terbatas";
       resultBox.innerHTML = `
-        <div class="p-4 rounded-xl bg-cyan-950/40 border border-cyan-500/40 text-cyan-200 flex items-start gap-3">
-          <i class="fa-solid fa-circle-check text-cyan-400 text-xl mt-1 shrink-0"></i>
+        <div class="p-4 rounded-xl ${isLimited ? "bg-amber-950/40 border-amber-500/40 text-amber-100" : "bg-emerald-950/40 border-emerald-500/40 text-emerald-100"} border flex items-start gap-3">
+          <i class="fa-solid ${isLimited ? "fa-signal text-amber-400" : "fa-circle-check text-emerald-400"} text-xl mt-1 shrink-0"></i>
           <div>
-            <h4 class="font-bold text-white">Wilayah Siap Terlayani Sinyal Wifi AirPro!</h4>
-            <p class="text-xs sm:text-sm text-cyan-200/80 mt-1">Area <strong class="text-cyan-400">"${val}"</strong> sudah tercover jaringan internet nirkabel Ashtatic AirPro. Anda bisa langsung melakukan pendaftaran pasang baru.</p>
-            <button class="mt-3 px-4 py-1.5 rounded-lg btn-neon-cyan text-xs font-bold btn-open-register" data-package="150mbps">
-              Daftar Pasang Sekarang
+            <h4 class="font-bold text-white">${isLimited ? "Wilayah Tercover (Slot Pemancar Terbatas)" : "Wilayah Sudah Tercover Sinyal Wifi AirPro!"}</h4>
+            <p class="text-xs sm:text-sm opacity-90 mt-1">Area <strong>${esc(matched.areaName)}</strong>: ${esc(matched.note || "Siap dipasang cepat.")}</p>
+            <button type="button" class="mt-3 px-4 py-1.5 rounded-lg btn-neon-cyan text-xs font-bold btn-open-cov-reg">
+              Daftar Pasang di Area Ini
             </button>
           </div>
         </div>
       `;
+    } else if (matched && matched.status === "segera") {
+      resultBox.innerHTML = `
+        <div class="p-4 rounded-xl bg-slate-900/90 border border-cyan-500/40 text-slate-200 flex items-start gap-3">
+          <i class="fa-solid fa-clock text-cyan-400 text-xl mt-1 shrink-0"></i>
+          <div>
+            <h4 class="font-bold text-white">Segera Hadir di ${esc(matched.areaName)}</h4>
+            <p class="text-xs sm:text-sm text-slate-300 mt-1">${esc(matched.note || "Sedang dalam perluasan jaringan pemancar.")} Anda tetap dapat mendaftar untuk masuk daftar prioritas survey.</p>
+            <button type="button" class="mt-3 px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-cyan-500/40 text-cyan-300 text-xs font-bold btn-open-cov-reg">
+              Daftar Antrean Survey
+            </button>
+          </div>
+        </div>
+      `;
+    } else {
+      resultBox.innerHTML = `
+        <div class="p-4 rounded-xl bg-slate-900/90 border border-slate-700 text-slate-200 flex items-start gap-3">
+          <i class="fa-solid fa-magnifying-glass-location text-cyan-400 text-xl mt-1 shrink-0"></i>
+          <div>
+            <h4 class="font-bold text-white">Cek Titik Sinyal untuk "${esc(val)}"</h4>
+            <p class="text-xs sm:text-sm text-slate-300 mt-1">Wilayah ini belum tercatat di daftar area cepat. Ajukan pendaftaran agar tim teknisi kami mengecek sinyal AirPro dari pemancar terdekat secara gratis.</p>
+            <button type="button" class="mt-3 px-4 py-1.5 rounded-lg btn-neon-cyan text-xs font-bold btn-open-cov-reg">
+              Ajukan Survey Lokasi Gratis
+            </button>
+          </div>
+        </div>
+      `;
+    }
 
-      // Re-bind click event untuk tombol di dalam result
-      const newBtn = resultBox.querySelector(".btn-open-register");
-      if (newBtn) {
-        newBtn.addEventListener("click", () => {
-          const pkgSelect = document.getElementById("regPackage");
-          if (pkgSelect) pkgSelect.value = "150mbps";
-          const modal = document.getElementById("registerModal");
-          if (modal) {
-            modal.classList.remove("hidden");
-            modal.classList.add("flex");
-          }
-        });
-      }
-    });
+    const regBtn = resultBox.querySelector(".btn-open-cov-reg");
+    if (regBtn) {
+      regBtn.addEventListener("click", () => {
+        const pkgSelect = document.getElementById("regPackage");
+        const addrInput = document.getElementById("regAddress");
+        if (pkgSelect) pkgSelect.value = "150mbps";
+        if (addrInput && !addrInput.value.trim()) addrInput.value = matched ? matched.areaName : val;
+        const modal = document.getElementById("registerModal");
+        if (modal) {
+          modal.classList.remove("hidden");
+          modal.classList.add("flex");
+        }
+      });
+    }
+  }
+
+  if (checkBtn && areaInput && resultBox) {
+    checkBtn.addEventListener("click", evaluateCoverageQuery);
   }
 }

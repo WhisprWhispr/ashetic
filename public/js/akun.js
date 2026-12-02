@@ -14,6 +14,14 @@ import {
   subscribeCustomerRecord,
   fetchLiveNetworkDevices,
   mergeLiveWithSavedDevices,
+  isCloudWifiSyncFresh,
+  runNetworkSpeedTest,
+  mountNetworkStatusBanner,
+  OFFICIAL_PACKAGES,
+  submitPackageChangeRequest,
+  getCustomerReferralCode,
+  getCustomerReferralCredits,
+  REFERRAL_DISCOUNT_AMOUNT,
   LATE_FEE_AMOUNT
 } from "./firebase-config.js";
 import { showToast } from "./toast.js";
@@ -26,6 +34,7 @@ const SESSION_ACCOUNTS_CACHE_KEY = "ashtatic_account_cache";
 const ONE_HOUR_MS = 60 * 60 * 1000;
 
 document.addEventListener("DOMContentLoaded", () => {
+  mountNetworkStatusBanner("globalNetworkStatusBanner");
   // Sections
   const loginSection = document.getElementById("accountLoginSection");
   const dashboardSection = document.getElementById("accountDashboardSection");
@@ -285,14 +294,49 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("accAddress").innerText = activeAccount.address || "-";
 
     const statusBadge = document.getElementById("accStatusBadge");
+    const isoBanner = document.getElementById("accountIsolatedBanner");
+    const isoReason = document.getElementById("accountIsolatedReason");
+    const isIsolated = Boolean(activeAccount.isolated);
+
+    if (isoBanner) {
+      if (isIsolated) {
+        isoBanner.classList.remove("hidden");
+        if (isoReason) {
+          isoReason.innerText = activeAccount.isolationReason || "Koneksi internet sementara dibatasi karena tagihan telah melewati jatuh tempo tanggal 15. Silakan lunasi tagihan untuk mengaktifkan kembali koneksi secara normal.";
+        }
+      } else {
+        isoBanner.classList.add("hidden");
+      }
+    }
+
     if (statusBadge) {
       const st = (activeAccount.status || "").toLowerCase();
-      if (st === "selesai" || st === "aktif") {
+      if (isIsolated) {
+        statusBadge.innerText = "TERISOLIR SEMENTARA";
+        statusBadge.className = "px-2.5 py-0.5 rounded text-[10px] font-black uppercase bg-rose-500 text-white font-mono";
+      } else if (st === "selesai" || st === "aktif") {
         statusBadge.innerText = "LAYANAN AKTIF";
         statusBadge.className = "px-2.5 py-0.5 rounded text-[10px] font-black uppercase bg-emerald-400 text-black font-mono";
       } else {
         statusBadge.innerText = activeAccount.statusLabel || activeAccount.status || "TERDAFTAR";
         statusBadge.className = "px-2.5 py-0.5 rounded text-[10px] font-black uppercase bg-cyan-400 text-black font-mono";
+      }
+    }
+
+    const upgBadge = document.getElementById("accUpgradeStatusBadge");
+    if (upgBadge) {
+      const req = activeAccount.pendingPackageChange;
+      if (!req || !req.status) {
+        upgBadge.classList.add("hidden");
+      } else if (req.status === "pending") {
+        upgBadge.className = "text-[10px] font-bold px-2 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-500/40";
+        upgBadge.innerText = `Ajukan -> ${req.targetPackageSpeed} (Menunggu Admin)`;
+      } else if (req.status === "approved") {
+        upgBadge.className = "text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-500/40";
+        upgBadge.innerText = `Upgrade ke ${req.targetPackageSpeed} Disetujui`;
+      } else {
+        upgBadge.className = "text-[10px] font-bold px-2 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-500/40";
+        upgBadge.innerText = `Pengajuan Ubah Paket Ditolak`;
       }
     }
 
@@ -347,6 +391,7 @@ document.addEventListener("DOMContentLoaded", () => {
     renderKpiSummary();
     renderMonthlyBills();
     renderTransactionHistory();
+    renderFullProfileSection();
     await loadAccountReports();
   }
 
@@ -496,6 +541,11 @@ document.addEventListener("DOMContentLoaded", () => {
                 <span>Denda Keterlambatan (Tgl 15)</span>
                 <span class="font-mono">${bill.lateFee > 0 ? "+ " + formatRp(bill.lateFee) : "Rp 0"}</span>
               </div>
+              ${Number(bill.referralDiscount || 0) > 0 ? `
+              <div class="flex justify-between text-emerald-400 font-bold">
+                <span>Diskon Referral Tetangga</span>
+                <span class="font-mono">- ${formatRp(bill.referralDiscount)}</span>
+              </div>` : ""}
               <div class="pt-1.5 border-t border-slate-800 flex justify-between items-center">
                 <span class="font-bold text-slate-200">Total Tagihan</span>
                 <span class="text-base font-black font-mono ${isPaid ? "text-emerald-400" : isLate ? "text-rose-400" : "text-cyan-400"}">${formatRp(bill.totalAmount)}</span>
@@ -777,6 +827,7 @@ document.addEventListener("DOMContentLoaded", () => {
         monthLabel: bill.monthLabel,
         baseAmount: bill.baseAmount,
         lateFee: bill.lateFee,
+        referralDiscount: bill.referralDiscount || 0,
         amount: bill.totalAmount,
         paymentMethod: "QRIS",
         status: "pending",
@@ -1112,6 +1163,8 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("rcpPeriod").innerText = tx.monthLabel || tx.billingMonth || "-";
     document.getElementById("rcpBaseAmount").innerText = formatRp(tx.baseAmount || tx.amount);
     document.getElementById("rcpLateFee").innerText = formatRp(tx.lateFee || 0);
+    const methodEl = document.getElementById("rcpMethod");
+    if (methodEl) methodEl.innerText = cleanMethodLabel(tx.paymentMethod);
 
     receiptModal.classList.remove("hidden");
     document.body.style.overflow = "hidden";
@@ -1129,11 +1182,40 @@ document.addEventListener("DOMContentLoaded", () => {
   // ==========================================================
   let selectedReportCat = "";
   let selectedReportLabel = "";
+  let attachedSpeedTest = null;
   const accCatBtns = document.querySelectorAll(".acc-cat-btn");
   const accReportWifiBox = document.getElementById("accReportWifiBox");
   const accReportForm = document.getElementById("accReportForm");
   const accRepPhone = document.getElementById("accRepPhone");
   const btnRefreshAccReports = document.getElementById("btnRefreshAccReports");
+  const btnAccRepSpeedTest = document.getElementById("btnAccRepSpeedTest");
+  const accRepSpeedSummary = document.getElementById("accRepSpeedSummary");
+
+  if (btnAccRepSpeedTest) {
+    btnAccRepSpeedTest.addEventListener("click", async () => {
+      const orig = btnAccRepSpeedTest.innerHTML;
+      btnAccRepSpeedTest.disabled = true;
+      btnAccRepSpeedTest.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Mengukur...`;
+      if (accRepSpeedSummary) accRepSpeedSummary.innerText = "Sedang mengukur ping & download kecepatan koneksi...";
+      try {
+        const res = await runNetworkSpeedTest((stage, payload) => {
+          if (stage === "ping" && accRepSpeedSummary) {
+            accRepSpeedSummary.innerText = `Uji Ping (${payload.attempt}/${payload.totalAttempts}): ${payload.latestMs} ms...`;
+          } else if (stage === "download" && accRepSpeedSummary) {
+            accRepSpeedSummary.innerText = `Uji Download ${payload.progress}%: ${payload.instantMbps} Mbps...`;
+          }
+        });
+        attachedSpeedTest = res;
+        if (accRepSpeedSummary) {
+          accRepSpeedSummary.innerHTML = `<span class="text-emerald-300 font-bold">Terlampir: Ping ${res.pingMs} ms • Jitter ${res.jitterMs} ms • Download ${res.downloadMbps} Mbps</span>`;
+        }
+        showToast(`Hasil Speed Test (${res.downloadMbps} Mbps, Ping ${res.pingMs} ms) siap dilampirkan ke laporan!`, "success");
+      } finally {
+        btnAccRepSpeedTest.disabled = false;
+        btnAccRepSpeedTest.innerHTML = orig;
+      }
+    });
+  }
 
   accCatBtns.forEach(btn => {
     btn.addEventListener("click", () => {
@@ -1186,6 +1268,9 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       try {
+        const speedNote = attachedSpeedTest
+          ? `\n[Lampiran Speed Test: Download ${attachedSpeedTest.downloadMbps} Mbps | Ping ${attachedSpeedTest.pingMs} ms | Jitter ${attachedSpeedTest.jitterMs} ms]`
+          : "";
         const res = await submitNetworkReport({
           subscriptionId: activeAccount.subscriptionId,
           ticketId: activeAccount.ticketId,
@@ -1194,9 +1279,10 @@ document.addEventListener("DOMContentLoaded", () => {
           category: selectedReportCat,
           categoryLabel: selectedReportLabel,
           urgency,
-          description: desc,
+          description: `${desc}${speedNote}`,
           customSSID,
-          customPassword
+          customPassword,
+          speedTestResult: attachedSpeedTest
         });
 
         if (res.success) {
@@ -1232,6 +1318,8 @@ document.addEventListener("DOMContentLoaded", () => {
           });
           selectedReportCat = "";
           selectedReportLabel = "";
+          attachedSpeedTest = null;
+          if (accRepSpeedSummary) accRepSpeedSummary.innerText = "Opsional: lampirkan hasil tes jaringan ke laporan teknisi.";
           if (accReportWifiBox) accReportWifiBox.classList.add("hidden");
 
           await loadAccountReports();
@@ -1379,8 +1467,65 @@ document.addEventListener("DOMContentLoaded", () => {
       renderAccountWifiSection();
     } else {
       accLiveModeSupported = false;
-      if (liveBadge) liveBadge.classList.add("hidden");
+      const cloudFresh = isCloudWifiSyncFresh(activeAccount);
+      if (liveBadge) liveBadge.classList.toggle("hidden", !cloudFresh);
+      if (liveSub) {
+        if (cloudFresh) {
+          const syncTs = activeAccount.wifiSyncUpdatedAt || activeAccount.wifiSyncedAt;
+          const tStr = syncTs ? new Date(syncTs).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
+          liveSub.innerText = `Live Cloud Sync PC/Router (${activeAccount.wifiSubnet || "LAN"}) • Update ${tStr}`;
+        } else {
+          liveSub.innerText = "Mode Cloud — Pemindai WiFi Real-Time Lokal Sedang Offline.";
+        }
+      }
+      renderAccountWifiSection();
     }
+  }
+
+  const btnAccRunSpeedTest = document.getElementById("btnAccRunSpeedTest");
+  if (btnAccRunSpeedTest) {
+    btnAccRunSpeedTest.addEventListener("click", async () => {
+      const orig = btnAccRunSpeedTest.innerHTML;
+      const pingEl = document.getElementById("accSpeedPingVal");
+      const jitterEl = document.getElementById("accSpeedJitterVal");
+      const dlEl = document.getElementById("accSpeedDownloadVal");
+      const statusEl = document.getElementById("accSpeedStatusText");
+      const barEl = document.getElementById("accSpeedProgressBar");
+
+      btnAccRunSpeedTest.disabled = true;
+      btnAccRunSpeedTest.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Mengukur...`;
+      if (pingEl) pingEl.innerText = "... ms";
+      if (jitterEl) jitterEl.innerText = "... ms";
+      if (dlEl) dlEl.innerText = "... Mbps";
+      if (barEl) barEl.style.width = "10%";
+
+      try {
+        const res = await runNetworkSpeedTest((stage, payload) => {
+          if (stage === "ping") {
+            if (pingEl) pingEl.innerText = `${payload.latestMs} ms`;
+            if (statusEl) statusEl.innerText = `Menguji latensi ping (${payload.attempt}/${payload.totalAttempts})...`;
+            if (barEl) barEl.style.width = `${10 + payload.attempt * 6}%`;
+          } else if (stage === "download") {
+            if (dlEl) dlEl.innerText = `${payload.instantMbps} Mbps`;
+            if (statusEl) statusEl.innerText = `Menguji kecepatan download aktual (${payload.progress}%)...`;
+            if (barEl) barEl.style.width = `${40 + Math.round(payload.progress * 0.6)}%`;
+          }
+        });
+        if (pingEl) pingEl.innerText = `${res.pingMs} ms`;
+        if (jitterEl) jitterEl.innerText = `${res.jitterMs} ms`;
+        if (dlEl) dlEl.innerText = `${res.downloadMbps} Mbps`;
+        if (barEl) barEl.style.width = "100%";
+        if (statusEl) {
+          const quality = res.downloadMbps >= 20 ? "Koneksi Cepat & Stabil" : res.downloadMbps >= 5 ? "Koneksi Normal" : "Koneksi Terdeteksi Lambat";
+          statusEl.innerText = `${quality} • Diukur pada ${new Date(res.testedAt).toLocaleTimeString("id-ID")}`;
+        }
+        attachedSpeedTest = res;
+        showToast(`Tes selesai: ${res.downloadMbps} Mbps (Ping ${res.pingMs} ms)`, "success");
+      } finally {
+        btnAccRunSpeedTest.disabled = false;
+        btnAccRunSpeedTest.innerHTML = orig;
+      }
+    });
   }
 
   const btnAccScanWifiDevices = document.getElementById("btnAccScanWifiDevices");
@@ -1402,7 +1547,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const ssid = activeAccount.wifiSSID || "Ashtatic-AirPro";
     const pass = activeAccount.wifiPassword || "ashtatic2026";
     const savedDevices = Array.isArray(activeAccount.wifiDevices) ? activeAccount.wifiDevices : [];
-    const devices = mergeLiveWithSavedDevices(accLiveWifiDevices, savedDevices, accLiveModeSupported);
+    const devices = mergeLiveWithSavedDevices(accLiveWifiDevices, savedDevices, accLiveModeSupported, activeAccount);
     accDisplayedDevices = devices;
 
     const elSSID = document.getElementById("accCurrWifiSSID");
@@ -1422,10 +1567,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (devListEl) {
       if (devices.length === 0) {
+        const isCloudOffline = !accLiveModeSupported && !isCloudWifiSyncFresh(activeAccount);
         devListEl.innerHTML = `
-          <div class="p-6 rounded-xl bg-slate-950/60 border border-slate-800 text-center text-xs text-slate-400 space-y-1.5">
-            <i class="fa-solid fa-laptop text-slate-600 text-xl"></i>
-            <p>Belum ada perangkat nyata yang terdeteksi di jaringan atau tersinkronisasi dari router.</p>
+          <div class="p-6 rounded-xl bg-slate-950/60 border border-slate-800 text-center text-xs text-slate-400 space-y-2">
+            <i class="fa-solid ${isCloudOffline ? "fa-cloud-slash text-amber-400" : "fa-laptop text-slate-600"} text-xl"></i>
+            <p class="font-semibold text-slate-300">${isCloudOffline ? "Scanner WiFi Real-Time PC Lokal Sedang Offline" : "Belum ada perangkat nyata yang terdeteksi saat ini."}</p>
+            <p class="text-[11px] text-slate-500">Hanya perangkat aktif nyata yang tampil di sini (tanpa data dummy). Jalankan server PC lokal & aktifkan Auto-Sync di Panel Admin untuk pemantauan live dari Netlify.</p>
           </div>
         `;
       } else {
@@ -1581,5 +1728,132 @@ document.addEventListener("DOMContentLoaded", () => {
     if (btnTrack && activeAccount.ticketId) {
       btnTrack.href = `/tracking?q=${encodeURIComponent(activeAccount.ticketId)}`;
     }
+
+    // Render Info Kode Referral & Saldo Diskon (#7)
+    const refCode = getCustomerReferralCode(activeAccount);
+    const refCredits = getCustomerReferralCredits(activeAccount, allTransactions);
+    setEl("accReferralCodeText", refCode);
+    setEl("accReferralCreditsText", `${formatRp(refCredits.remainingRp)} (${refCredits.remaining} Kupon)`);
+  }
+
+  // Copy Kode & Link Referral
+  const btnCopyRefCode = document.getElementById("btnCopyReferralCode");
+  if (btnCopyRefCode) {
+    btnCopyRefCode.addEventListener("click", () => {
+      if (!activeAccount) return;
+      const code = getCustomerReferralCode(activeAccount);
+      navigator.clipboard.writeText(code).then(() => {
+        showToast(`Kode referral ${code} disalin!`, "success");
+      });
+    });
+  }
+
+  const btnCopyRefLink = document.getElementById("btnCopyReferralLink");
+  if (btnCopyRefLink) {
+    btnCopyRefLink.addEventListener("click", () => {
+      if (!activeAccount) return;
+      const code = getCustomerReferralCode(activeAccount);
+      const link = `${window.location.origin}/?ref=${encodeURIComponent(code)}`;
+      navigator.clipboard.writeText(link).then(() => {
+        showToast("Link ajakan tetangga berhasil disalin! Bagikan lewat chat.", "success", 3500);
+      });
+    });
+  }
+
+  // Modal Pengajuan Upgrade / Ganti Paket (#3)
+  const btnOpenUpgrade = document.getElementById("btnOpenUpgradePkg");
+  const upgradeModal = document.getElementById("packageUpgradeModal");
+  const btnCloseUpg = document.getElementById("btnCloseUpgradeModal");
+  const btnCancelUpg = document.getElementById("btnCancelUpgradeModal");
+  const upgradeTargetSel = document.getElementById("upgradeTargetPackage");
+  const upgradeForm = document.getElementById("packageUpgradeForm");
+
+  function updateUpgradePriceDiffPreview() {
+    if (!activeAccount || !upgradeTargetSel) return;
+    const targetPkg = OFFICIAL_PACKAGES[upgradeTargetSel.value];
+    const currPrice = Number(activeAccount.packagePrice) || 180000;
+    const diffEl = document.getElementById("upgradePriceDiffBox");
+    if (!targetPkg || !diffEl) return;
+
+    const diff = targetPkg.price - currPrice;
+    if (diff === 0) {
+      diffEl.innerText = "Ini adalah paket aktif Anda saat ini. Pilih paket berbeda untuk mengajukan perubahan.";
+    } else if (diff > 0) {
+      diffEl.innerText = `Upgrade +${formatRp(diff)}/bulan → Total baru ${formatRp(targetPkg.price)}/bulan`;
+    } else {
+      diffEl.innerText = `Hemat ${formatRp(Math.abs(diff))}/bulan → Total baru ${formatRp(targetPkg.price)}/bulan`;
+    }
+  }
+
+  if (btnOpenUpgrade && upgradeModal) {
+    btnOpenUpgrade.addEventListener("click", () => {
+      if (!activeAccount) return;
+      const currEl = document.getElementById("upgCurrPkgLabel");
+      if (currEl) currEl.innerText = `${activeAccount.packageName || "Paket WiFi"} (${formatRp(activeAccount.packagePrice || 180000)})`;
+      if (upgradeTargetSel) {
+        const currId = activeAccount.packageId || "150mbps";
+        upgradeTargetSel.value = currId === "100mbps" ? "150mbps" : currId === "150mbps" ? "200mbps" : "200mbps";
+      }
+      updateUpgradePriceDiffPreview();
+      upgradeModal.classList.remove("hidden");
+    });
+  }
+
+  const closeUpgradeModal = () => {
+    if (upgradeModal) upgradeModal.classList.add("hidden");
+  };
+  if (btnCloseUpg) btnCloseUpg.addEventListener("click", closeUpgradeModal);
+  if (btnCancelUpg) btnCancelUpg.addEventListener("click", closeUpgradeModal);
+  if (upgradeTargetSel) upgradeTargetSel.addEventListener("change", updateUpgradePriceDiffPreview);
+
+  if (upgradeForm) {
+    upgradeForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!activeAccount || !upgradeTargetSel) return;
+      const targetPkg = OFFICIAL_PACKAGES[upgradeTargetSel.value];
+      if (!targetPkg) return;
+
+      if (targetPkg.id === activeAccount.packageId && Number(targetPkg.price) === Number(activeAccount.packagePrice)) {
+        showToast("Pilih paket yang berbeda dari paket Anda saat ini.", "warning");
+        return;
+      }
+
+      const note = document.getElementById("upgradeNoteInput")?.value?.trim() || "";
+      const submitBtn = document.getElementById("btnSubmitUpgradePkg");
+      const orig = submitBtn ? submitBtn.innerHTML : "";
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Mengirim...`;
+      }
+
+      try {
+        const res = await submitPackageChangeRequest(activeAccount.ticketId, {
+          currentPackageId: activeAccount.packageId || "",
+          currentPackageName: activeAccount.packageName || "Paket Wifi AirPro",
+          currentPackageSpeed: activeAccount.packageSpeed || "",
+          currentPackagePrice: Number(activeAccount.packagePrice || 180000),
+          targetPackageId: targetPkg.id,
+          targetPackageName: targetPkg.name,
+          targetPackageSpeed: targetPkg.speed,
+          targetPackagePrice: targetPkg.price,
+          note
+        });
+        if (res.success) {
+          activeAccount.pendingPackageChange = res.upgradeRequest;
+          localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts));
+          renderAccountProfile();
+          closeUpgradeModal();
+          upgradeForm.reset();
+          showToast(`Pengajuan pindah ke ${targetPkg.name} terkirim dan menunggu persetujuan Admin!`, "success", 4500);
+        } else {
+          showToast("Gagal mengirim pengajuan perubahan paket.", "error");
+        }
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = orig;
+        }
+      }
+    });
   }
 });

@@ -5,94 +5,111 @@ rules_version = '2';
  * FIRESTORE SECURITY RULES - ASHTATIC INTERNET SOLUTION
  * Project ID    : ashetic-93d32
  * Storage Bucket: ashetic-93d32.firebasestorage.app
- * Terakhir Diperbarui : 1 Desember 2026 (Tambah Koleksi Akun, Tagihan & Pembayaran QRIS)
+ * Terakhir Diperbarui : 2 Desember 2026
  * ==============================================================================
- * Aturan keamanan Cloud Firestore untuk:
- * 1. Pendaftaran Pasang Baru (Formulir Publik di Web Utama)
- * 2. Tambah Registrasi Manual oleh Admin di Panel Admin (Bebas status awal)
- * 3. Lacak Status Tiket & Cari via Nomor HP / ID Langganan (Tracking Publik)
- * 4. Pengaturan Nama WiFi (SSID) & Kata Sandi (Password) oleh Pelanggan
- * 5. Pemantauan & Blokir Perangkat Pengguna WiFi (wifiDevices) via ID Langganan
- * 6. Input & Pengelolaan Daftar Pengguna WiFi Pelanggan oleh Admin
- * 7. Lapor Gangguan Jaringan (Kendala Internet, Lemot, Putus, Ganti Sandi)
- * 8. Pengelolaan Status Laporan & Penugasan Teknisi oleh Admin
- * 9. Login Akun via Nomor Telepon, Tagihan Bulanan, Pembayaran QRIS BorderPay & Riwayat Transaksi (payments)
- * 10. Hapus Data Permanen dari Database oleh Admin
+ * Pembaruan Security Rules:
+ * - Admin wajib login dengan Email & Kata Sandi di Firebase Authentication
+ * - Proteksi hapus permanen (registrations, network_reports, payments) khusus Admin
+ * - Proteksi tulis Status Jaringan & Cakupan Area (settings/*) khusus Admin
+ * - Proteksi pengubahan harga paket, isolir, & bonus referral khusus Admin
+ * - Pelanggan tetap dapat daftar baru, lacak, bayar QRIS, atur WiFi, ajukan upgrade,
+ *   lapor gangguan, serta cek status jaringan & area tanpa perlu akun Firebase Auth
+ * - Sinkronisasi Live WiFi ARP dari server PC lokal tetap diizinkan
  *
  * CARA MEMASANG RULES INI DI FIREBASE CONSOLE:
  * 1. Buka https://console.firebase.google.com/
  * 2. Masuk ke project "ashetic-93d32"
- * 3. Di menu sebelah kiri, klik "Firestore Database"
- * 4. Klik tab "Rules" di bagian atas
- * 5. Hapus semua rules yang lama, lalu Paste seluruh isi kode file ini
- * 6. Klik tombol "Publish" (Publikasikan)
+ * 3. Di menu kiri, klik "Firestore Database" -> tab "Rules"
+ * 4. Hapus rules lama, paste seluruh isi file ini, lalu klik "Publish"
  * ==============================================================================
  */
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // Helper: Cek apakah user sudah login sebagai Admin via Firebase Authentication
+    function isAdmin() {
+      return request.auth != null;
+    }
+
     // ==========================================================================
-    // 1. KOLEKSI: registrations (Data Pendaftaran, Tracking, & Router WiFi)
+    // 1. KOLEKSI: registrations (Data Pelanggan, Router WiFi, Referral, Upgrade)
     // ==========================================================================
     match /registrations/{ticketId} {
 
-      // A. CREATE (Pendaftaran Baru Pengunjung & Input Manual Admin):
-      //    - Mengizinkan pembuatan tiket baru baik dari web utama maupun admin
-      //    - Tidak membatasi status awal (bisa langsung 'terverifikasi', 'selesai', dll)
+      // CREATE: Pengunjung daftar pasang baru atau Admin input manual
+      // Pelanggan tidak dapat mengisi bonus referral sendiri saat mendaftar
       allow create: if request.resource.data.keys().hasAll([
-                        'ticketId', 'fullName', 'phone', 'email', 'packageId', 
+                        'ticketId', 'fullName', 'phone', 'email', 'packageId',
                         'address', 'status', 'createdAt'
                       ])
-                      && request.resource.data.fullName is string 
+                      && request.resource.data.fullName is string
                       && request.resource.data.fullName.size() >= 3
-                      && request.resource.data.phone is string 
-                      && request.resource.data.phone.size() >= 9;
+                      && request.resource.data.phone is string
+                      && request.resource.data.phone.size() >= 9
+                      && (
+                        isAdmin()
+                        || !('referralRewardCount' in request.resource.data)
+                        || request.resource.data.referralRewardCount == 0
+                      );
 
-      // B. READ (Lacak Status, Cek Pengguna WiFi, & Pencarian Admin):
-      //    - Pelanggan melacak via Nomor Tiket (ASH-YYMM-XXXX) atau ID Langganan
-      //    - Admin memuat seluruh data pelanggan di dashboard
+      // READ: Pelanggan (akun, tracking, wifi, lapor) & Admin
       allow read: if true;
 
-      // C. UPDATE (Update Status, SSID/Password, & Perangkat Terhubung):
-      //    - Admin mengubah status penanganan, teknisi, dan catatan
-      //    - Pelanggan mengganti nama WiFi dan sandi
-      allow update: if true;
+      // UPDATE:
+      // - Admin terautentikasi bebas mengubah status, isolir, persetujuan upgrade, & referral
+      // - Pelanggan / sinkronisasi PC lokal hanya boleh mengubah konfigurasi WiFi,
+      //   daftar perangkat/blokir, atau mengajukan permintaan ganti paket (status 'pending')
+      allow update: if isAdmin()
+                      || (
+                        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                          'wifiSSID',
+                          'wifiPassword',
+                          'wifiConfiguredAt',
+                          'wifiDevices',
+                          'wifiSyncUpdatedAt',
+                          'wifiSyncSource',
+                          'wifiSubnet',
+                          'pendingPackageChange',
+                          'updatedAt'
+                        ])
+                        && (
+                          !('pendingPackageChange' in request.resource.data.diff(resource.data).affectedKeys())
+                          || request.resource.data.pendingPackageChange.status == 'pending'
+                        )
+                      );
 
-      // D. DELETE (Hapus Permanen):
-      //    - Tombol hapus permanen di panel admin
-      allow delete: if true;
+      // DELETE: Hanya Admin terautentikasi yang boleh menghapus data permanen
+      allow delete: if isAdmin();
 
-      // Sub-koleksi untuk perangkat terhubung jika router melakukan sync terpisah
+      // Sub-koleksi perangkat router terpisah (jika digunakan router agent)
       match /devices/{deviceId} {
-        allow read, write: if true;
+        allow read: if true;
+        allow write: if isAdmin();
       }
     }
 
     // ==========================================================================
-    // 2. KOLEKSI: network_reports (Tiket Laporan Gangguan & Kendala Jaringan)
+    // 2. KOLEKSI: network_reports (Tiket Laporan Gangguan & Speed Test Pelanggan)
     // ==========================================================================
     match /network_reports/{reportId} {
-      // Pelanggan membuat tiket laporan kendala (mati, ngeleg, ganti wifi, dll)
+      // Pelanggan membuat tiket laporan gangguan (opsional menyertakan speedTestResult)
       allow create: if request.resource.data.keys().hasAll([
                         'reportId', 'subscriptionId', 'category', 'phone', 'createdAt'
                       ]);
 
-      // Pelanggan melacak status laporannya & Admin melihat semua laporan masuk
+      // Pelanggan melacak riwayat laporannya & Admin memantau semua tiket
       allow read: if true;
 
-      // Admin mengupdate status penanganan, teknisi, dan solusi kendala
-      allow update: if true;
-
-      // Admin menghapus laporan
-      allow delete: if true;
+      // Update status penanganan, teknisi, & hapus laporan hanya oleh Admin
+      allow update, delete: if isAdmin();
     }
 
     // ==========================================================================
-    // 2b. KOLEKSI: payments (Tagihan Bulanan & Riwayat Transaksi QRIS BorderPay)
+    // 3. KOLEKSI: payments (Tagihan Bulanan, Diskon Referral, & Transaksi QRIS)
     // ==========================================================================
     match /payments/{referenceId} {
-      // Pelanggan membuat transaksi pembayaran tagihan WiFi bulanan (QRIS BorderPay)
+      // Pembuatan transaksi QRIS baru atau konfirmasi Admin
       allow create: if request.resource.data.keys().hasAll([
                         'referenceId', 'ticketId', 'subscriptionId', 'phone',
                         'billingMonth', 'amount', 'status', 'createdAt'
@@ -100,36 +117,45 @@ service cloud.firestore {
                       && request.resource.data.amount is number
                       && request.resource.data.amount >= 1000;
 
-      // Pelanggan yang login dengan No. HP melihat riwayat transaksi & Admin memantau tagihan
+      // Riwayat transaksi di portal akun pelanggan & rekap keuangan Admin
       allow read: if true;
 
-      // Pembaruan status otomatis dari Pending -> Lunas (paid) / Expired / Admin konfirmasi
+      // Pembaruan status pembayaran (QRIS otomatis / Admin Tandai Lunas)
       allow update: if true;
 
-      // Admin dapat menghapus catatan transaksi jika diperlukan
-      allow delete: if true;
+      // Penghapusan catatan transaksi hanya oleh Admin terautentikasi
+      allow delete: if isAdmin();
     }
 
     // ==========================================================================
-    // 3. KOLEKSI: stats, settings, & wifi_devices (Pengaturan & Metrik)
+    // 4. KOLEKSI: settings (network_status & coverage_areas)
+    // ==========================================================================
+    match /settings/{docId} {
+      // Pengunjung & pelanggan membaca status gangguan massal & cakupan wilayah
+      allow read: if true;
+
+      // Hanya Admin yang dapat mengubah pengumuman gangguan massal & cakupan area
+      allow write: if isAdmin();
+    }
+
+    // ==========================================================================
+    // 5. KOLEKSI: stats & wifi_devices
     // ==========================================================================
     match /stats/{docId} {
-      allow read, write: if true;
-    }
-
-    match /settings/{docId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isAdmin();
     }
 
     match /wifi_devices/{deviceId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isAdmin();
     }
 
     // ==========================================================================
-    // 4. KOLEKSI LAINNYA: Default ditutup untuk keamanan
+    // 6. KOLEKSI LAINNYA: Default tertutup kecuali Admin terautentikasi
     // ==========================================================================
     match /{document=**} {
-      allow read, write: if request.auth != null;
+      allow read, write: if isAdmin();
     }
   }
 }

@@ -606,12 +606,13 @@
         </p>
 
         <div class="max-w-md mx-auto flex flex-col xs:flex-row gap-2 pt-1">
-          <input type="text" id="coverageAreaInput" placeholder="Contoh: Lowokwaru, Kebayoran, Sukasari..." class="w-full px-4 py-3 rounded-xl bg-slate-950 border border-cyan-500/30 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-cyan-400">
+          <input type="text" id="coverageAreaInput" placeholder="Contoh: Mataram, Ampenan, Cakranegara..." class="w-full px-4 py-3 rounded-xl bg-slate-950 border border-cyan-500/30 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-cyan-400">
           <button id="btnCheckCoverage" class="px-5 py-3 rounded-xl btn-neon-cyan text-xs font-bold whitespace-nowrap">
             Cek Sinyal
           </button>
         </div>
 
+        <div id="coverageQuickAreas" class="flex flex-wrap items-center justify-center gap-1.5 pt-2 text-[11px]"></div>
         <div id="coverageResult" class="hidden text-left max-w-md mx-auto mt-3"></div>
       </div>
     </section>
@@ -796,6 +797,14 @@
             </label>
             <input type="text" id="regNotes" placeholder="Dekat masjid, pagar hitam..." class="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-cyan-400">
           </div>
+        </div>
+
+        <!-- Kode Referral Tetangga (Opsional) -->
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1">
+            Kode Referral Tetangga / Pengajak (Opsional)
+          </label>
+          <input type="text" id="regReferralCode" placeholder="Contoh: ASH-REF-2611 (kosongkan jika tidak ada)" class="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-emerald-500/30 text-emerald-300 font-mono uppercase placeholder:normal-case placeholder:font-sans placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-400">
         </div>
 
         <!-- Syarat & Ketentuan Info -->

@@ -3,10 +3,26 @@
   publish = "public"
   functions = "netlify/functions"
 
-# BorderPay Payment Proxy Redirects
+# BorderPay Payment & Billing Email Redirects
 [[redirects]]
   from = "/api/payment/*"
   to = "/.netlify/functions/payment/:splat"
+  status = 200
+
+[[redirects]]
+  from = "/api/billing/*"
+  to = "/.netlify/functions/payment/:splat"
+  status = 200
+
+[[redirects]]
+  from = "/api/notify/*"
+  to = "/.netlify/functions/payment/:splat"
+  status = 200
+
+# Network Ping & Speed Test Redirects
+[[redirects]]
+  from = "/api/network/*"
+  to = "/.netlify/functions/network/:splat"
   status = 200
 
 # Pretty URL Redirects

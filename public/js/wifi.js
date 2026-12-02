@@ -6,11 +6,15 @@ import {
   calculateSubscriptionDuration,
   subscribeCustomerRecord,
   fetchLiveNetworkDevices,
-  mergeLiveWithSavedDevices
+  mergeLiveWithSavedDevices,
+  isCloudWifiSyncFresh,
+  runNetworkSpeedTest,
+  mountNetworkStatusBanner
 } from "./firebase-config.js";
 import { showToast } from "./toast.js";
 
 document.addEventListener("DOMContentLoaded", () => {
+  mountNetworkStatusBanner("globalNetworkStatusBanner");
   const formSearch = document.getElementById("wifiSearchForm");
   const inputSearch = document.getElementById("inputSubscriptionId");
   const loading = document.getElementById("wifiLoading");
@@ -113,8 +117,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (inputSSID) inputSSID.value = activeSSID;
     if (inputPass) inputPass.value = activePass;
 
-    // Gabungkan data perangkat tersimpan dengan hasil scan jaringan real-time (hanya perangkat live jika scanner aktif)
-    const combinedDevices = mergeLiveWithSavedDevices(liveDevicesCache, data.wifiDevices || [], isLiveScanSupported);
+    // Gabungkan data perangkat tersimpan dengan hasil scan jaringan real-time (hanya perangkat live jika scanner/cloud sync aktif)
+    const combinedDevices = mergeLiveWithSavedDevices(liveDevicesCache, data.wifiDevices || [], isLiveScanSupported, data);
     renderConnectedDevices(combinedDevices);
 
     // Tampilkan Hasil
@@ -140,7 +144,7 @@ document.addEventListener("DOMContentLoaded", () => {
     unsubscribeRealtime = subscribeCustomerRecord(ticketId, (updatedData) => {
       if (!currentRecord) return;
       currentRecord = { ...currentRecord, ...updatedData };
-      const combined = mergeLiveWithSavedDevices(liveDevicesCache, currentRecord.wifiDevices || [], isLiveScanSupported);
+      const combined = mergeLiveWithSavedDevices(liveDevicesCache, currentRecord.wifiDevices || [], isLiveScanSupported, currentRecord);
       renderConnectedDevices(combined);
     });
 
@@ -170,10 +174,23 @@ document.addEventListener("DOMContentLoaded", () => {
         liveSub.innerText = `Live Scan Real-Time (${scanRes.subnet || "LAN"}${routerText}) • Update ${timeStr}`;
       }
 
-      const combined = mergeLiveWithSavedDevices(liveDevicesCache, currentRecord.wifiDevices || [], true);
+      const combined = mergeLiveWithSavedDevices(liveDevicesCache, currentRecord.wifiDevices || [], true, currentRecord);
       renderConnectedDevices(combined);
-    } else if (isLiveScanSupported === false && liveBadge) {
-      liveBadge.classList.add("hidden");
+    } else {
+      isLiveScanSupported = false;
+      const cloudFresh = isCloudWifiSyncFresh(currentRecord);
+      if (liveBadge) liveBadge.classList.toggle("hidden", !cloudFresh);
+      if (liveSub) {
+        if (cloudFresh) {
+          const syncTs = currentRecord.wifiSyncUpdatedAt || currentRecord.wifiSyncedAt;
+          const timeStr = syncTs ? new Date(syncTs).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
+          liveSub.innerText = `Live Cloud Sync PC/Router (${currentRecord.wifiSubnet || "LAN"}) • Update ${timeStr}`;
+        } else {
+          liveSub.innerText = "Mode Cloud — Scanner WiFi Real-Time Lokal Sedang Offline.";
+        }
+      }
+      const combined = mergeLiveWithSavedDevices([], currentRecord.wifiDevices || [], false, currentRecord);
+      renderConnectedDevices(combined);
     }
   }
 
@@ -295,7 +312,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (saveRes.success) {
         currentRecord.wifiDevices = updatedList;
         showToast(`Perangkat "${dev.name}" berhasil ${willBlock ? 'diblokir' : 'diaktifkan kembali'}!`, "success");
-        renderConnectedDevices(mergeLiveWithSavedDevices(liveDevicesCache, updatedList, isLiveScanSupported));
+        renderConnectedDevices(mergeLiveWithSavedDevices(liveDevicesCache, updatedList, isLiveScanSupported, currentRecord));
       } else {
         showToast("Gagal memperbarui status perangkat di server.", "error");
       }
@@ -303,6 +320,52 @@ document.addEventListener("DOMContentLoaded", () => {
       console.error("Gagal toggle blokir:", err);
       showToast("Terjadi kendala saat mengubah status perangkat.", "error");
     }
+  }
+
+  // Speed Test Mini & Ping Monitor Real-Time
+  const btnRunWifiSpeedTest = document.getElementById("btnRunWifiSpeedTest");
+  if (btnRunWifiSpeedTest) {
+    btnRunWifiSpeedTest.addEventListener("click", async () => {
+      const orig = btnRunWifiSpeedTest.innerHTML;
+      const pingEl = document.getElementById("wifiSpeedPingVal");
+      const jitterEl = document.getElementById("wifiSpeedJitterVal");
+      const dlEl = document.getElementById("wifiSpeedDownloadVal");
+      const statusEl = document.getElementById("wifiSpeedStatusText");
+      const barEl = document.getElementById("wifiSpeedProgressBar");
+
+      btnRunWifiSpeedTest.disabled = true;
+      btnRunWifiSpeedTest.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Mengukur...`;
+      if (pingEl) pingEl.innerText = "... ms";
+      if (jitterEl) jitterEl.innerText = "... ms";
+      if (dlEl) dlEl.innerText = "... Mbps";
+      if (barEl) barEl.style.width = "10%";
+
+      try {
+        const res = await runNetworkSpeedTest((stage, payload) => {
+          if (stage === "ping") {
+            if (pingEl) pingEl.innerText = `${payload.latestMs} ms`;
+            if (statusEl) statusEl.innerText = `Menguji latensi ping (${payload.attempt}/${payload.totalAttempts})...`;
+            if (barEl) barEl.style.width = `${10 + payload.attempt * 6}%`;
+          } else if (stage === "download") {
+            if (dlEl) dlEl.innerText = `${payload.instantMbps} Mbps`;
+            if (statusEl) statusEl.innerText = `Menguji kecepatan download aktual (${payload.progress}%)...`;
+            if (barEl) barEl.style.width = `${40 + Math.round(payload.progress * 0.6)}%`;
+          }
+        });
+        if (pingEl) pingEl.innerText = `${res.pingMs} ms`;
+        if (jitterEl) jitterEl.innerText = `${res.jitterMs} ms`;
+        if (dlEl) dlEl.innerText = `${res.downloadMbps} Mbps`;
+        if (barEl) barEl.style.width = "100%";
+        if (statusEl) {
+          const quality = res.downloadMbps >= 20 ? "Koneksi Cepat & Stabil" : res.downloadMbps >= 5 ? "Koneksi Normal" : "Koneksi Terdeteksi Lambat";
+          statusEl.innerText = `${quality} • Diukur pada ${new Date(res.testedAt).toLocaleTimeString("id-ID")}`;
+        }
+        showToast(`Tes selesai: ${res.downloadMbps} Mbps (Ping ${res.pingMs} ms)`, "success");
+      } finally {
+        btnRunWifiSpeedTest.disabled = false;
+        btnRunWifiSpeedTest.innerHTML = orig;
+      }
+    });
   }
 
   // Form Submit Ganti Nama WiFi & Password

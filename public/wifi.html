@@ -83,6 +83,7 @@
   <!-- MAIN CONTAINER -->
   <!-- ======================================================== -->
   <main class="max-w-4xl mx-auto px-3.5 sm:px-6 py-6 sm:py-12 w-full flex-grow space-y-6 sm:space-y-8">
+    <div id="globalNetworkStatusBanner" class="hidden"></div>
 
     <!-- HERO HEADER -->
     <div class="text-center space-y-2.5 sm:space-y-3 pt-2">
@@ -255,10 +256,47 @@
           <div class="w-12 h-12 rounded-full bg-slate-900 border border-slate-700 flex items-center justify-center mx-auto text-xl text-slate-500">
             <i class="fa-solid fa-network-wired"></i>
           </div>
-          <h4 class="font-bold text-white text-sm">Belum Ada Perangkat Nyata Terdeteksi</h4>
-          <p class="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
-            Hanya perangkat yang benar-benar terdeteksi aktif dari jaringan lokal WiFi atau sinkronisasi router yang akan ditampilkan di sini secara real-time. Klik <strong>Scan Live</strong> jika Anda terhubung ke server WiFi lokal.
+          <h4 id="devicesEmptyTitle" class="font-bold text-white text-sm">Belum Ada Perangkat Nyata Terdeteksi</h4>
+          <p id="devicesEmptyDesc" class="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
+            Hanya perangkat yang benar-benar terdeteksi aktif dari jaringan lokal WiFi atau sinkronisasi PC/router real-time yang ditampilkan di sini (tanpa data tipuan).
           </p>
+        </div>
+      </div>
+
+      <!-- 2B. SPEED TEST MINI & PING MONITOR REAL-TIME -->
+      <div class="p-4 sm:p-7 rounded-2xl sm:rounded-3xl glass-card border border-cyan-500/40 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-400 flex items-center justify-center text-base shrink-0">
+              <i class="fa-solid fa-gauge-high"></i>
+            </div>
+            <div>
+              <h3 class="text-base sm:text-lg font-black text-white">Speed Test Mini &amp; Ping Monitor</h3>
+              <p id="wifiSpeedStatusText" class="text-xs text-slate-400">Uji latensi ping, jitter, dan kecepatan download aktual koneksi WiFi Anda.</p>
+            </div>
+          </div>
+          <button type="button" id="btnRunWifiSpeedTest" class="px-4 py-2 rounded-xl btn-neon-cyan text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition">
+            <i class="fa-solid fa-play"></i> Mulai Tes Koneksi
+          </button>
+        </div>
+
+        <div class="grid grid-cols-3 gap-3 text-center">
+          <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800">
+            <span class="text-[10px] uppercase font-bold text-slate-400 block">Ping Latensi</span>
+            <span id="wifiSpeedPingVal" class="text-lg sm:text-2xl font-black font-mono text-cyan-300">- ms</span>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800">
+            <span class="text-[10px] uppercase font-bold text-slate-400 block">Jitter</span>
+            <span id="wifiSpeedJitterVal" class="text-lg sm:text-2xl font-black font-mono text-amber-300">- ms</span>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800">
+            <span class="text-[10px] uppercase font-bold text-slate-400 block">Download</span>
+            <span id="wifiSpeedDownloadVal" class="text-lg sm:text-2xl font-black font-mono text-emerald-400">- Mbps</span>
+          </div>
+        </div>
+
+        <div class="w-full h-2 rounded-full bg-slate-900 overflow-hidden border border-slate-800">
+          <div id="wifiSpeedProgressBar" class="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-200" style="width: 0%"></div>
         </div>
       </div>
 

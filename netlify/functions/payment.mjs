@@ -1,5 +1,11 @@
 // Netlify Function: Pembayaran QRIS, Status Proxy & Notifikasi Email Resend untuk Ashtatic Internet Solution
-import { sendPaymentSuccessEmail } from "../../lib/resend-mailer.js";
+import {
+  sendPaymentSuccessEmail,
+  sendPaymentReminderEmail,
+  sendNewRegistrationEmail,
+  sendNetworkReportEmail
+} from "../../lib/resend-mailer.js";
+import { verifyFirebaseIdToken } from "../../lib/firebase-auth.js";
 
 const BORDERPAY_BASE_URL = "https://borderpay.id/api/v1";
 const QRIS_OPEN_TIMESTAMP = new Date("2027-03-01T00:00:00+07:00").getTime();
@@ -168,6 +174,66 @@ export default async (req) => {
         status: emailRes.success ? 200 : 500,
         headers: corsHeaders
       });
+    }
+
+    // 4. POST /api/billing/send-reminder (Kirim Email Pengingat Tagihan via Resend — Khusus Admin Terlogin)
+    if (req.method === "POST" && path.endsWith("/send-reminder")) {
+      const authHeader = req.headers.get("authorization") || "";
+      const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+      const verifiedUser = await verifyFirebaseIdToken(token);
+      if (!verifiedUser) {
+        return new Response(
+          JSON.stringify({ success: false, error: "Akses ditolak: Silakan login Admin terlebih dahulu." }),
+          { status: 401, headers: corsHeaders }
+        );
+      }
+
+      const reminder = await req.json();
+      if (!reminder || !reminder.fullName) {
+        return new Response(
+          JSON.stringify({ success: false, error: "Data pelanggan tagihan wajib diisi." }),
+          { status: 400, headers: corsHeaders }
+        );
+      }
+
+      const emailRes = await sendPaymentReminderEmail(reminder, {
+        apiKey: process.env.RESEND_API_KEY || "",
+        fromEmail: process.env.RESEND_FROM_EMAIL || "Ashtatic Internet Solution <onboarding@resend.dev>",
+        adminEmail: process.env.ADMIN_NOTIFY_EMAIL || "ridhosandhika18022022@gmail.com"
+      });
+
+      return new Response(JSON.stringify(emailRes), {
+        status: emailRes.success ? 200 : 500,
+        headers: corsHeaders
+      });
+    }
+
+    // 5. POST /api/notify/registration (Email Pendaftar Baru via Resend)
+    if (req.method === "POST" && path.endsWith("/registration")) {
+      const reg = await req.json();
+      if (!reg || !reg.ticketId) {
+        return new Response(JSON.stringify({ success: false, error: "ticketId wajib diisi." }), { status: 400, headers: corsHeaders });
+      }
+      const emailRes = await sendNewRegistrationEmail(reg, {
+        apiKey: process.env.RESEND_API_KEY || "",
+        fromEmail: process.env.RESEND_FROM_EMAIL || "Ashtatic Internet Solution <onboarding@resend.dev>",
+        toEmail: process.env.ADMIN_NOTIFY_EMAIL || "ridhosandhika18022022@gmail.com"
+      });
+      return new Response(JSON.stringify(emailRes), { status: emailRes.success ? 200 : 500, headers: corsHeaders });
+    }
+
+    // 6. POST /api/notify/report (Email Laporan Gangguan Baru via Resend)
+    if (req.method === "POST" && path.endsWith("/report")) {
+      const rep = await req.json();
+      if (!rep || !rep.reportId) {
+        return new Response(JSON.stringify({ success: false, error: "reportId wajib diisi." }), { status: 400, headers: corsHeaders });
+      }
+      const emailRes = await sendNetworkReportEmail(rep, {
+        apiKey: process.env.RESEND_API_KEY || "",
+        fromEmail: process.env.RESEND_FROM_EMAIL || "Ashtatic Internet Solution <onboarding@resend.dev>",
+        toEmail: process.env.ADMIN_NOTIFY_EMAIL || "ridhosandhika18022022@gmail.com"
+      });
+      return new Response(JSON.stringify(emailRes), { status: emailRes.success ? 200 : 500, headers: corsHeaders });
     }
 
     return new Response(JSON.stringify({ error: "Not Found" }), { status: 404, headers: corsHeaders });

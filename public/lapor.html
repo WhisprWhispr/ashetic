@@ -121,6 +121,7 @@
   <!-- MAIN CONTAINER -->
   <!-- ======================================================== -->
   <main class="max-w-4xl mx-auto px-3.5 sm:px-6 py-6 sm:py-12 w-full flex-grow space-y-6 sm:space-y-8">
+    <div id="globalNetworkStatusBanner" class="hidden"></div>
 
     <!-- HERO HEADER -->
     <div class="text-center space-y-2.5 sm:space-y-3 pt-2">
@@ -409,6 +410,21 @@
             placeholder="Jelaskan secara singkat kendala yang terjadi, sejak kapan terjadi, dan lampu indikator modem yang menyala..."
             class="w-full p-3.5 bg-slate-950 border border-slate-700 rounded-xl text-white text-xs sm:text-sm focus:outline-none focus:border-cyan-400 transition"
           ></textarea>
+        </div>
+
+        <!-- Lampirkan Speed Test Mini & Ping Monitor -->
+        <div class="p-3.5 rounded-2xl bg-slate-950/90 border border-cyan-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div>
+            <div class="font-bold text-cyan-300 flex items-center gap-1.5">
+              <i class="fa-solid fa-gauge-high"></i> Speed Test Mini &amp; Ping Monitor (Opsional)
+            </div>
+            <div id="laporSpeedSummary" class="text-[11px] text-slate-400 font-mono mt-0.5">
+              Tekan tombol di kanan untuk mengukur kecepatan &amp; ping aktual dan melampirkannya ke teknisi.
+            </div>
+          </div>
+          <button type="button" id="btnLaporRunSpeedTest" class="px-3.5 py-2.5 rounded-xl bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/40 text-cyan-300 text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 transition">
+            <i class="fa-solid fa-bolt"></i> Tes &amp; Lampirkan
+          </button>
         </div>
 
         <!-- Tombol Submit -->

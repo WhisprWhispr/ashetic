@@ -1,8 +1,9 @@
 // Ashtatic Internet Solution - Lapor Gangguan Jaringan Script
-import { getWifiDevicesBySubscription, submitNetworkReport, getReportsBySubscription, calculateSubscriptionDuration } from "./firebase-config.js";
+import { getWifiDevicesBySubscription, submitNetworkReport, getReportsBySubscription, calculateSubscriptionDuration, runNetworkSpeedTest, mountNetworkStatusBanner } from "./firebase-config.js";
 import { showToast } from "./toast.js";
 
 document.addEventListener("DOMContentLoaded", () => {
+  mountNetworkStatusBanner("globalNetworkStatusBanner");
   // Elements
   const searchForm = document.getElementById("searchCustomerForm");
   const inputCustomerId = document.getElementById("inputCustomerId");
@@ -38,6 +39,35 @@ document.addEventListener("DOMContentLoaded", () => {
 
   let verifiedCustomer = null;
   let durationTimer = null;
+  let laporSpeedTestResult = null;
+
+  const btnLaporRunSpeedTest = document.getElementById("btnLaporRunSpeedTest");
+  const laporSpeedSummary = document.getElementById("laporSpeedSummary");
+  if (btnLaporRunSpeedTest) {
+    btnLaporRunSpeedTest.addEventListener("click", async () => {
+      const orig = btnLaporRunSpeedTest.innerHTML;
+      btnLaporRunSpeedTest.disabled = true;
+      btnLaporRunSpeedTest.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Mengukur...`;
+      if (laporSpeedSummary) laporSpeedSummary.innerText = "Sedang mengukur ping & kecepatan download...";
+      try {
+        const res = await runNetworkSpeedTest((stage, payload) => {
+          if (stage === "ping" && laporSpeedSummary) {
+            laporSpeedSummary.innerText = `Uji Ping (${payload.attempt}/${payload.totalAttempts}): ${payload.latestMs} ms...`;
+          } else if (stage === "download" && laporSpeedSummary) {
+            laporSpeedSummary.innerText = `Uji Download ${payload.progress}%: ${payload.instantMbps} Mbps...`;
+          }
+        });
+        laporSpeedTestResult = res;
+        if (laporSpeedSummary) {
+          laporSpeedSummary.innerHTML = `<span class="text-emerald-300 font-bold">Terlampir: Download ${res.downloadMbps} Mbps • Ping ${res.pingMs} ms • Jitter ${res.jitterMs} ms</span>`;
+        }
+        showToast(`Hasil Speed Test (${res.downloadMbps} Mbps, Ping ${res.pingMs} ms) siap dilampirkan!`, "success");
+      } finally {
+        btnLaporRunSpeedTest.disabled = false;
+        btnLaporRunSpeedTest.innerHTML = orig;
+      }
+    });
+  }
 
   // Fungsi Durasi Berlangganan Real-Time
   function updateCustomerDuration(createdAt, ticketId) {
@@ -220,6 +250,9 @@ document.addEventListener("DOMContentLoaded", () => {
       btnSubmitReport.disabled = true;
 
       try {
+        const speedNote = laporSpeedTestResult
+          ? `\n[Lampiran Speed Test: Download ${laporSpeedTestResult.downloadMbps} Mbps | Ping ${laporSpeedTestResult.pingMs} ms | Jitter ${laporSpeedTestResult.jitterMs} ms]`
+          : "";
         const payload = {
           subscriptionId: verifiedCustomer ? (verifiedCustomer.subscriptionId || verifiedCustomer.ticketId) : (inputCustomerId.value.trim().toUpperCase() || "-"),
           ticketId: verifiedCustomer ? (verifiedCustomer.ticketId || "") : "",
@@ -228,9 +261,10 @@ document.addEventListener("DOMContentLoaded", () => {
           category,
           categoryLabel,
           urgency,
-          description,
+          description: `${description}${speedNote}`,
           customSSID,
-          customPassword: customPass
+          customPassword: customPass,
+          speedTestResult: laporSpeedTestResult
         };
 
         const res = await submitNetworkReport(payload);
@@ -246,6 +280,8 @@ document.addEventListener("DOMContentLoaded", () => {
           categoryCards.forEach(c => c.classList.remove("selected", "selected-rose"));
           selectedCategoryInput.value = "";
           selectedCategoryLabelInput.value = "";
+          laporSpeedTestResult = null;
+          if (laporSpeedSummary) laporSpeedSummary.innerText = "Tekan tombol di kanan untuk mengukur kecepatan & ping aktual dan melampirkannya ke teknisi.";
           if (customWifiInputBox) customWifiInputBox.classList.add("hidden");
 
           // Refresh Riwayat

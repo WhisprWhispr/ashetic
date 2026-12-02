@@ -5,11 +5,29 @@ import {
   updateRegistrationStatus, 
   deleteRegistrationPermanently, 
   saveWifiDevices,
+  fetchLiveNetworkDevices,
+  filterOutMockDevices,
   getAdminNetworkReports,
   updateReportStatus,
   deleteReportPermanently,
   getAdminPayments,
-  updatePaymentTransaction
+  updatePaymentTransaction,
+  sendBillingReminderEmail,
+  updateCustomerIsolationStatus,
+  loginAdminWithEmailPassword,
+  logoutAdminAuth,
+  subscribeAdminAuthState,
+  getCurrentAdminToken,
+  requestAdminPasswordReset,
+  getNetworkStatus,
+  saveNetworkStatus,
+  getCoverageAreas,
+  saveCoverageAreas,
+  resolvePackageChangeRequest,
+  grantReferralReward,
+  getCustomerReferralCode,
+  LATE_FEE_AMOUNT,
+  DUE_DAY_OF_MONTH
 } from "./firebase-config.js";
 import { showToast, showCustomConfirm } from "./toast.js";
 
@@ -26,8 +44,18 @@ let currentReportFilter = "all";
 let currentReportSearch = "";
 let selectedReportForModal = null;
 
-const ADMIN_PASS_KEY = "ashtatic_admin_token";
-const DEFAULT_PIN = "ashtatic2026";
+let currentAdminUser = null;
+let currentAdminToken = "";
+let dashboardBootstrapped = false;
+
+async function getAdminAuthToken() {
+  const fresh = await getCurrentAdminToken();
+  if (fresh) {
+    currentAdminToken = fresh;
+    return fresh;
+  }
+  return currentAdminToken || "";
+}
 
 document.addEventListener("DOMContentLoaded", () => {
   setupAdminAuth();
@@ -39,47 +67,107 @@ document.addEventListener("DOMContentLoaded", () => {
   setupAdminWifiModalEvents();
   setupAdminReportsEvents();
   setupAdminPaymentsEvents();
+  setupAdminOperationsEvents();
 });
 
-// Autentikasi Admin Sederhana & Aman
+// Autentikasi Admin Wajib Menggunakan Email & Kata Sandi Terdaftar di Firebase Authentication
 function setupAdminAuth() {
   const loginModal = document.getElementById("adminLoginModal");
   const adminMain = document.getElementById("adminMainContent");
   const loginForm = document.getElementById("adminLoginForm");
-  const pinInput = document.getElementById("adminPinInput");
+  const emailInput = document.getElementById("adminEmailInput");
+  const passInput = document.getElementById("adminPasswordInput");
+  const togglePassBtn = document.getElementById("btnToggleAdminPass");
+  const forgotPassBtn = document.getElementById("btnAdminForgotPass");
+  const submitBtn = document.getElementById("btnSubmitAdminLogin");
   const logoutBtn = document.getElementById("btnLogoutAdmin");
   const errorMsg = document.getElementById("loginErrorMsg");
+  const loggedEmailEl = document.getElementById("adminLoggedEmail");
 
-  const savedToken = sessionStorage.getItem(ADMIN_PASS_KEY);
-  if (savedToken === DEFAULT_PIN) {
-    showDashboard();
-  } else {
-    showLoginModal();
+  showLoginModal();
+
+  subscribeAdminAuthState((user, idToken) => {
+    if (user && idToken) {
+      currentAdminUser = user;
+      currentAdminToken = idToken;
+      if (loggedEmailEl) loggedEmailEl.innerText = user.email || "Admin";
+      showDashboard();
+    } else {
+      currentAdminUser = null;
+      currentAdminToken = "";
+      dashboardBootstrapped = false;
+      if (loggedEmailEl) loggedEmailEl.innerText = "";
+      showLoginModal();
+    }
+  });
+
+  if (togglePassBtn && passInput) {
+    togglePassBtn.addEventListener("click", () => {
+      const hidden = passInput.type === "password";
+      passInput.type = hidden ? "text" : "password";
+      togglePassBtn.innerHTML = hidden
+        ? `<i class="fa-regular fa-eye-slash"></i>`
+        : `<i class="fa-regular fa-eye"></i>`;
+    });
+  }
+
+  if (forgotPassBtn && emailInput) {
+    forgotPassBtn.addEventListener("click", async () => {
+      const email = emailInput.value.trim();
+      const res = await requestAdminPasswordReset(email);
+      if (res.success) {
+        showToast(res.message, "success", 5000);
+      } else {
+        showToast(res.message, "warning", 4000);
+      }
+    });
   }
 
   if (loginForm) {
-    loginForm.addEventListener("submit", (e) => {
+    loginForm.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const enteredPin = pinInput.value.trim();
-      if (enteredPin === DEFAULT_PIN) {
-        sessionStorage.setItem(ADMIN_PASS_KEY, enteredPin);
-        if (errorMsg) errorMsg.classList.add("hidden");
-        showToast("Login Admin berhasil!", "success");
-        showDashboard();
-      } else {
-        if (errorMsg) {
-          errorMsg.innerText = "PIN Admin salah!";
-          errorMsg.classList.remove("hidden");
+      const email = (emailInput?.value || "").trim();
+      const password = passInput?.value || "";
+      if (!email || !password) {
+        showToast("Masukkan email dan kata sandi admin.", "warning");
+        return;
+      }
+
+      const origHtml = submitBtn ? submitBtn.innerHTML : "";
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Memverifikasi Akun...`;
+      }
+      if (errorMsg) errorMsg.classList.add("hidden");
+
+      try {
+        const res = await loginAdminWithEmailPassword(email, password);
+        if (res.success) {
+          currentAdminUser = res.user;
+          currentAdminToken = res.idToken;
+          if (loggedEmailEl) loggedEmailEl.innerText = res.user.email || email;
+          showToast(`Selamat datang, ${res.user.email}!`, "success");
+          showDashboard();
+        } else {
+          if (errorMsg) {
+            errorMsg.innerText = res.message || "Email atau kata sandi tidak valid.";
+            errorMsg.classList.remove("hidden");
+          }
+          showToast(res.message || "Login Admin gagal.", "error");
         }
-        showToast("PIN Admin yang Anda masukkan salah!", "error");
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = origHtml;
+        }
       }
     });
   }
 
   if (logoutBtn) {
-    logoutBtn.addEventListener("click", () => {
-      sessionStorage.removeItem(ADMIN_PASS_KEY);
-      location.reload();
+    logoutBtn.addEventListener("click", async () => {
+      await logoutAdminAuth();
+      showToast("Anda telah keluar dari Panel Admin.", "info");
     });
   }
 
@@ -91,15 +179,18 @@ function setupAdminAuth() {
   function showDashboard() {
     if (loginModal) loginModal.classList.add("hidden");
     if (adminMain) adminMain.classList.remove("hidden");
-    loadRegistrations();
-    loadAdminReports();
-    loadAdminPayments();
+    if (!dashboardBootstrapped) {
+      dashboardBootstrapped = true;
+      loadRegistrations();
+      loadAdminReports();
+      loadAdminPayments();
+    }
   }
 }
 
 // Memuat data pendaftaran
 async function loadRegistrations() {
-  const token = sessionStorage.getItem(ADMIN_PASS_KEY) || DEFAULT_PIN;
+  const token = await getAdminAuthToken();
   const refreshBtn = document.getElementById("btnRefreshData");
   if (refreshBtn) refreshBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Memuat...`;
 
@@ -108,6 +199,7 @@ async function loadRegistrations() {
     renderMetrics(adminRegistrations);
     renderTable();
     loadAdminReports();
+    updateAdminOperationsBadges();
   } catch (err) {
     console.error("Gagal memuat pendaftaran:", err);
     showToast("Gagal memuat data pendaftaran dari database.", "error");
@@ -613,7 +705,7 @@ function setupModalEvents() {
       const newStatus = document.getElementById("selectNewStatus").value;
       const technician = document.getElementById("inputTechnician").value.trim();
       const notes = document.getElementById("inputAdminNotes").value.trim();
-      const token = sessionStorage.getItem(ADMIN_PASS_KEY) || DEFAULT_PIN;
+      const token = await getAdminAuthToken();
 
       const saveBtn = editForm.querySelector("button[type='submit']");
       const origText = saveBtn.innerHTML;
@@ -649,7 +741,7 @@ function setupModalEvents() {
 
 // Hapus Registrasi Secara Permanen
 async function deleteRegistration(ticketId) {
-  const token = sessionStorage.getItem(ADMIN_PASS_KEY) || DEFAULT_PIN;
+  const token = await getAdminAuthToken();
   showToast(`Menghapus data tiket ${ticketId} secara permanen...`, "info", 2000);
 
   try {
@@ -835,7 +927,8 @@ function setupAdminWifiModalEvents() {
   const btnCancel = document.getElementById("btnCancelAdminWifi");
   const selectCustomer = document.getElementById("selectWifiCustomer");
   const formAdd = document.getElementById("formAddWifiDevice");
-  const btnAutoFill = document.getElementById("btnAutoFillSampleDevices");
+  const btnPullLive = document.getElementById("btnPullPcLiveWifi");
+  const btnToggleCloudSync = document.getElementById("btnToggleCloudWifiSync");
   const btnSave = document.getElementById("btnSaveAdminWifiDevices");
 
   if (btnOpenGlobal) {
@@ -866,7 +959,105 @@ function setupAdminWifiModalEvents() {
     });
   }
 
-  // Tambah Perangkat Baru Manual
+  // Tarik Scan WiFi Real-Time dari Server PC Lokal
+  if (btnPullLive) {
+    btnPullLive.addEventListener("click", async () => {
+      if (!activeAdminWifiTicket) {
+        showToast("Pilih pelanggan terlebih dahulu.", "warning");
+        return;
+      }
+      const orig = btnPullLive.innerHTML;
+      btnPullLive.disabled = true;
+      btnPullLive.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Memindai...`;
+      try {
+        const scan = await fetchLiveNetworkDevices(true);
+        if (!scan.supported) {
+          showToast("Pemindai jaringan lokal hanya tersedia saat membuka Admin lewat server PC lokal (localhost:3000).", "warning", 4500);
+          return;
+        }
+        const prevMap = new Map();
+        activeAdminWifiDevices.forEach(d => {
+          if (d?.mac) prevMap.set(String(d.mac).toUpperCase(), d);
+        });
+        activeAdminWifiDevices = (scan.devices || []).map(d => {
+          const prev = prevMap.get(String(d.mac || "").toUpperCase());
+          const blocked = Boolean(prev && (prev.status === "Diblokir" || prev.blocked));
+          return {
+            ...d,
+            status: blocked ? "Diblokir" : "Aktif",
+            blocked,
+            isLiveDetected: true
+          };
+        });
+        renderAdminDevicesTable();
+        showToast(`Berhasil mendeteksi ${activeAdminWifiDevices.length} perangkat nyata dari WiFi PC! Klik Simpan untuk sinkron.`, "success", 4000);
+      } finally {
+        btnPullLive.disabled = false;
+        btnPullLive.innerHTML = orig;
+      }
+    });
+  }
+
+  // Aktifkan / Matikan Auto-Sync Real-Time PC Lokal -> Cloud Firestore (Netlify Live)
+  if (btnToggleCloudSync) {
+    btnToggleCloudSync.addEventListener("click", async () => {
+      if (!activeAdminWifiTicket) {
+        showToast("Pilih pelanggan terlebih dahulu.", "warning");
+        return;
+      }
+      const token = await getAdminAuthToken();
+      const item = adminRegistrations.find(d => d.ticketId === activeAdminWifiTicket);
+      const subId = item?.subscriptionId || `ASH-SUB-${String(activeAdminWifiTicket).replace(/[^0-9]/g, "")}`;
+      const orig = btnToggleCloudSync.innerHTML;
+      btnToggleCloudSync.disabled = true;
+      btnToggleCloudSync.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Memproses...`;
+      try {
+        const currentRes = await fetch("/api/wifi/cloud-sync");
+        if (!currentRes.ok || !(currentRes.headers.get("content-type") || "").includes("application/json")) {
+          showToast("Auto-Sync PC -> Cloud hanya dapat diaktifkan dari server PC lokal (localhost:3000).", "warning", 4500);
+          return;
+        }
+        const currentJson = await currentRes.json();
+        const prevCfg = currentJson?.config || {};
+        const isCurrentlySameAndEnabled = Boolean(prevCfg.enabled && prevCfg.ticketId === activeAdminWifiTicket);
+        const nextEnabled = !isCurrentlySameAndEnabled;
+
+        const saveRes = await fetch("/api/wifi/cloud-sync", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${token}`
+          },
+          body: JSON.stringify({
+            enabled: nextEnabled,
+            ticketId: activeAdminWifiTicket,
+            subscriptionId: subId,
+            syncNow: nextEnabled
+          })
+        });
+        const saveData = await saveRes.json();
+        if (saveData.success) {
+          await refreshCloudWifiSyncBanner(activeAdminWifiTicket);
+          if (nextEnabled) {
+            const cnt = saveData.syncResult?.count ?? 0;
+            showToast(`Auto-Sync Real-Time aktif untuk ${subId} (${cnt} perangkat terkirim ke Cloud)!`, "success", 4500);
+          } else {
+            showToast("Auto-Sync Cloud dimatikan.", "info");
+          }
+        } else {
+          showToast(saveData.message || "Gagal memperbarui Auto-Sync.", "error");
+        }
+      } catch {
+        showToast("Auto-Sync PC hanya berjalan saat membuka admin di server lokal.", "warning", 4000);
+      } finally {
+        btnToggleCloudSync.disabled = false;
+        btnToggleCloudSync.innerHTML = orig;
+        refreshCloudWifiSyncBanner(activeAdminWifiTicket);
+      }
+    });
+  }
+
+  // Tambah Perangkat Nyata Manual
   if (formAdd) {
     formAdd.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -877,10 +1068,15 @@ function setupAdminWifiModalEvents() {
 
       const name = document.getElementById("devInputName").value.trim();
       const type = document.getElementById("devInputType").value;
-      const ip = document.getElementById("devInputIP").value.trim() || `192.168.1.${100 + activeAdminWifiDevices.length + 1}`;
-      const mac = document.getElementById("devInputMAC").value.trim() || generateMockMAC();
-      const bandwidth = document.getElementById("devInputBandwidth").value.trim() || "15.5 Mbps";
+      const ip = document.getElementById("devInputIP").value.trim();
+      const mac = document.getElementById("devInputMAC").value.trim().toUpperCase();
+      const note = document.getElementById("devInputBandwidth").value.trim() || "Terhubung";
       const frequency = document.getElementById("devInputFreq").value;
+
+      if (!ip || !mac) {
+        showToast("IP Address dan MAC Address nyata wajib diisi.", "warning");
+        return;
+      }
 
       const newDev = {
         id: `dev-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -888,77 +1084,17 @@ function setupAdminWifiModalEvents() {
         type,
         ip,
         mac,
-        bandwidth,
+        bandwidth: note,
         frequency,
         status: "Aktif",
-        connectedAt: new Date().toISOString()
+        isLiveDetected: true,
+        lastSeen: new Date().toISOString()
       };
 
       activeAdminWifiDevices.push(newDev);
       renderAdminDevicesTable();
       formAdd.reset();
       showToast(`Perangkat "${name}" ditambahkan ke daftar!`, "success");
-    });
-  }
-
-  // Isi Template 4 Perangkat Cepat (Demo Realistis)
-  if (btnAutoFill) {
-    btnAutoFill.addEventListener("click", () => {
-      if (!activeAdminWifiTicket) {
-        showToast("Pilih pelanggan terlebih dahulu.", "warning");
-        return;
-      }
-
-      const samples = [
-        {
-          id: `dev-${Date.now()}-1`,
-          name: "iPhone 14 Pro - Ruang Tamu",
-          type: "smartphone",
-          ip: "192.168.1.102",
-          mac: "B4:8C:9D:12:34:56",
-          bandwidth: "24.5 Mbps",
-          frequency: "5.8 GHz AirPro Turbo",
-          status: "Aktif",
-          connectedAt: new Date().toISOString()
-        },
-        {
-          id: `dev-${Date.now()}-2`,
-          name: "Samsung Galaxy A54 - Dapur",
-          type: "smartphone",
-          ip: "192.168.1.105",
-          mac: "3C:77:E6:AA:BB:CC",
-          bandwidth: "11.2 Mbps",
-          frequency: "2.4 GHz Standard",
-          status: "Aktif",
-          connectedAt: new Date().toISOString()
-        },
-        {
-          id: `dev-${Date.now()}-3`,
-          name: "Smart TV Samsung 55\" - Ruang Keluarga",
-          type: "tv",
-          ip: "192.168.1.110",
-          mac: "D0:03:DF:44:55:66",
-          bandwidth: "38.6 Mbps",
-          frequency: "5.8 GHz AirPro Turbo",
-          status: "Aktif",
-          connectedAt: new Date().toISOString()
-        },
-        {
-          id: `dev-${Date.now()}-4`,
-          name: "Laptop ASUS ROG - Kamar Kerja",
-          type: "laptop",
-          ip: "192.168.1.115",
-          mac: "00:E0:4C:77:88:99",
-          bandwidth: "42.0 Mbps",
-          frequency: "5.8 GHz AirPro Turbo",
-          status: "Aktif",
-          connectedAt: new Date().toISOString()
-        }
-      ];
-
-      activeAdminWifiDevices = [...activeAdminWifiDevices, ...samples];
-      renderAdminDevicesTable();
-      showToast("4 Perangkat sampel otomatis berhasil ditambahkan ke daftar!", "success");
     });
   }
 
@@ -975,7 +1111,7 @@ function setupAdminWifiModalEvents() {
       btnSave.disabled = true;
 
       try {
-        const token = sessionStorage.getItem(ADMIN_PASS_KEY) || DEFAULT_PIN;
+        const token = await getAdminAuthToken();
         const res = await saveWifiDevices(activeAdminWifiTicket, activeAdminWifiDevices, token);
 
         if (res.success) {
@@ -1037,8 +1173,42 @@ function loadCustomerWifiData(ticketId) {
   if (elSSID) elSSID.innerText = item.wifiSSID || "Ashtatic-AirPro";
   if (elPass) elPass.innerText = item.wifiPassword || "ashtatic2026";
 
-  activeAdminWifiDevices = Array.isArray(item.wifiDevices) ? JSON.parse(JSON.stringify(item.wifiDevices)) : [];
+  activeAdminWifiDevices = filterOutMockDevices(Array.isArray(item.wifiDevices) ? JSON.parse(JSON.stringify(item.wifiDevices)) : []);
   renderAdminDevicesTable();
+  refreshCloudWifiSyncBanner(ticketId);
+}
+
+async function refreshCloudWifiSyncBanner(ticketId) {
+  const statusEl = document.getElementById("adminWifiCloudSyncStatus");
+  const labelEl = document.getElementById("btnToggleCloudWifiSyncLabel");
+  if (!statusEl && !labelEl) return;
+
+  try {
+    const res = await fetch("/api/wifi/cloud-sync");
+    if (!res.ok || !(res.headers.get("content-type") || "").includes("application/json")) {
+      if (statusEl) statusEl.innerText = "Mode Hosting Cloud: Auto-Sync otomatis hanya dapat dinyalakan dari server PC lokal (localhost:3000).";
+      if (labelEl) labelEl.innerText = "Perlu Server PC Lokal";
+      return;
+    }
+    const data = await res.json();
+    const cfg = data?.config || {};
+    const isSameEnabled = Boolean(cfg.enabled && cfg.ticketId === String(ticketId || "").toUpperCase());
+    if (statusEl) {
+      if (isSameEnabled) {
+        const t = cfg.lastSyncedAt ? new Date(cfg.lastSyncedAt).toLocaleTimeString("id-ID") : "baru aktif";
+        statusEl.innerHTML = `<span class="text-emerald-300 font-bold">Auto-Sync AKTIF</span> untuk akun ini → Cloud (${cfg.lastDeviceCount || 0} perangkat • update ${t}).`;
+      } else if (cfg.enabled && cfg.ticketId) {
+        statusEl.innerText = `Auto-Sync sedang aktif ke tiket lain (${cfg.ticketId}). Klik tombol di kanan untuk mengalihkan ke akun ini.`;
+      } else {
+        statusEl.innerText = "Auto-Sync ke Cloud masih nonaktif. Aktifkan agar website Netlify menerima jumlah perangkat real-time setiap 10 detik.";
+      }
+    }
+    if (labelEl) {
+      labelEl.innerText = isSameEnabled ? "Matikan Auto-Sync" : "Aktifkan Auto-Sync Akun Ini";
+    }
+  } catch {
+    if (statusEl) statusEl.innerText = "Buka Admin dari server PC lokal untuk mengaktifkan Auto-Sync Real-Time ke Netlify.";
+  }
 }
 
 // Render Tabel Perangkat di Modal Admin
@@ -1052,7 +1222,7 @@ function renderAdminDevicesTable() {
   if (activeAdminWifiDevices.length === 0) {
     container.innerHTML = `
       <div class="p-6 text-center text-xs text-slate-500 italic">
-        Belum ada perangkat terdaftar untuk pelanggan ini. Silakan input perangkat baru atau gunakan tombol "Template Sampel Cepat".
+        Belum ada perangkat nyata terdaftar. Klik <strong>Scan Live PC Sekarang</strong> di server lokal atau input perangkat terverifikasi secara manual.
       </div>
     `;
     return;
@@ -1133,16 +1303,6 @@ function getAdminDeviceIcon(type) {
   }
 }
 
-function generateMockMAC() {
-  const hex = "0123456789ABCDEF";
-  let mac = "";
-  for (let i = 0; i < 6; i++) {
-    mac += hex[Math.floor(Math.random() * 16)] + hex[Math.floor(Math.random() * 16)];
-    if (i < 5) mac += ":";
-  }
-  return mac;
-}
-
 // ========================================================
 // PENGELOLAAN LAPORAN GANGGUAN JARINGAN (ADMIN)
 // ========================================================
@@ -1221,7 +1381,7 @@ function setupAdminReportsEvents() {
       const status = document.getElementById("editRepStatus").value;
       const technician = document.getElementById("editRepTechnician").value.trim();
       const adminNotes = document.getElementById("editRepNotes").value.trim();
-      const token = sessionStorage.getItem(ADMIN_PASS_KEY) || DEFAULT_PIN;
+      const token = await getAdminAuthToken();
 
       const submitBtn = editForm.querySelector("button[type='submit']");
       const origText = submitBtn.innerHTML;
@@ -1257,7 +1417,7 @@ function setupAdminReportsEvents() {
 
 // Muat Semua Laporan Gangguan dari Firebase / Server
 async function loadAdminReports() {
-  const token = sessionStorage.getItem(ADMIN_PASS_KEY) || DEFAULT_PIN;
+  const token = await getAdminAuthToken();
   try {
     const res = await getAdminNetworkReports(token);
     if (res.success && Array.isArray(res.data)) {
@@ -1423,20 +1583,26 @@ function renderAdminReportsTable() {
 
   // Pasang Listener Hapus Laporan
   tbody.querySelectorAll(".btn-delete-rep").forEach(btn => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", async () => {
       const repId = btn.getAttribute("data-id");
-      showCustomConfirm(`Apakah Anda yakin ingin menghapus tiket laporan "${repId}" secara permanen?`, async () => {
-        const token = sessionStorage.getItem(ADMIN_PASS_KEY) || DEFAULT_PIN;
-        const res = await deleteReportPermanently(repId, token);
-        if (res.success) {
-          adminNetworkReports = adminNetworkReports.filter(r => r.reportId !== repId);
-          renderAdminReportsTable();
-          updateReportBadgeCounter();
-          showToast(`Laporan ${repId} berhasil dihapus.`, "success");
-        } else {
-          showToast("Gagal menghapus laporan.", "error");
-        }
-      });
+      const confirmed = await showCustomConfirm(
+        "Hapus Tiket Laporan?",
+        `Apakah Anda yakin ingin menghapus tiket laporan "${repId}" secara permanen?`,
+        "Ya, Hapus",
+        "Batal"
+      );
+      if (!confirmed) return;
+
+      const token = await getAdminAuthToken();
+      const res = await deleteReportPermanently(repId, token);
+      if (res.success) {
+        adminNetworkReports = adminNetworkReports.filter(r => r.reportId !== repId);
+        renderAdminReportsTable();
+        updateReportBadgeCounter();
+        showToast(`Laporan ${repId} berhasil dihapus.`, "success");
+      } else {
+        showToast("Gagal menghapus laporan.", "error");
+      }
     });
   });
 }
@@ -1457,16 +1623,110 @@ function showEditReportModal(item) {
 }
 
 // ========================================================
-// ADMIN: MONITORING TRANSAKSI TAGIHAN BULANAN & QRIS
+// ADMIN: REKAP KEUANGAN BULANAN, PENGINGAT EMAIL, ISOLIR & QRIS
 // ========================================================
 let adminPaymentsList = [];
 let adminPaySearchQuery = "";
+let adminFinanceMonth = "";
+let adminFinanceView = "customers";
+let adminPayStatusFilter = "all";
+
+const FINANCE_MONTH_NAMES = [
+  "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+  "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+];
+
+function getDefaultFinanceMonth() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function formatMonthLabel(ym) {
+  const parts = String(ym || "").split("-");
+  if (parts.length !== 2) return ym || "-";
+  const y = parseInt(parts[0], 10);
+  const m = parseInt(parts[1], 10);
+  if (isNaN(y) || isNaN(m) || m < 1 || m > 12) return ym;
+  return `${FINANCE_MONTH_NAMES[m - 1]} ${y}`;
+}
+
+function normalizePhoneMatch(phone) {
+  let digits = String(phone || "").replace(/[^0-9]/g, "");
+  if (digits.startsWith("62")) digits = "0" + digits.slice(2);
+  else if (digits.startsWith("8")) digits = "0" + digits;
+  return digits;
+}
+
+function buildMonthlyFinanceRows(monthKey) {
+  const activeCusts = adminRegistrations.filter(r => {
+    const st = String(r.status || "").toLowerCase();
+    return st === "selesai" || st === "aktif";
+  });
+
+  const parts = String(monthKey || getDefaultFinanceMonth()).split("-");
+  const yr = parseInt(parts[0], 10) || new Date().getFullYear();
+  const mo = (parseInt(parts[1], 10) || (new Date().getMonth() + 1)) - 1;
+  const dueDate = new Date(yr, mo, DUE_DAY_OF_MONTH, 23, 59, 59, 999);
+  const now = new Date();
+  const isMonthPastDue = now.getTime() > dueDate.getTime();
+  const isBillingLive = monthKey >= "2027-03" && now.getTime() >= new Date(2027, 2, 1).getTime();
+
+  return activeCusts.map(cust => {
+    const tId = String(cust.ticketId || "").toUpperCase();
+    const sId = String(cust.subscriptionId || `ASH-SUB-${tId.replace(/[^0-9]/g, "")}`).toUpperCase();
+    const ph = normalizePhoneMatch(cust.phone);
+
+    const monthTxs = adminPaymentsList.filter(p => {
+      if (String(p.billingMonth || "") !== monthKey) return false;
+      const pT = String(p.ticketId || "").toUpperCase();
+      const pS = String(p.subscriptionId || "").toUpperCase();
+      const pPh = normalizePhoneMatch(p.phone);
+      return (tId && pT === tId) || (sId && pS === sId) || (ph.length >= 8 && pPh === ph);
+    });
+
+    const paidTx = monthTxs.find(t => String(t.status || "").toLowerCase() === "paid");
+    const pendingTx = monthTxs.find(t => String(t.status || "").toLowerCase() === "pending");
+
+    const baseAmount = Number(cust.packagePrice) || 180000;
+    const isPaid = Boolean(paidTx);
+    const lateFee = isPaid
+      ? Number(paidTx.lateFee || 0)
+      : (isMonthPastDue ? LATE_FEE_AMOUNT : 0);
+    const totalAmount = isPaid
+      ? Number(paidTx.amount || (baseAmount + lateFee))
+      : (baseAmount + lateFee);
+
+    return {
+      customer: cust,
+      ticketId: tId,
+      subscriptionId: sId,
+      fullName: cust.fullName || "-",
+      phone: cust.phone || "-",
+      email: cust.email || "",
+      packageName: cust.packageName || "Paket Wifi AirPro",
+      packageSpeed: cust.packageSpeed || "150 Mbps",
+      billingMonth: monthKey,
+      monthLabel: formatMonthLabel(monthKey),
+      dueDateReadable: `${DUE_DAY_OF_MONTH} ${formatMonthLabel(monthKey)}`,
+      baseAmount,
+      lateFee,
+      totalAmount,
+      isPaid,
+      isLate: isPaid ? lateFee > 0 : isMonthPastDue,
+      isBillingLive,
+      hasPending: Boolean(pendingTx),
+      isolated: Boolean(cust.isolated),
+      paidTx: paidTx || null
+    };
+  });
+}
 
 async function loadAdminPayments() {
-  const token = sessionStorage.getItem(ADMIN_PASS_KEY) || DEFAULT_PIN;
+  const token = await getAdminAuthToken();
   try {
     adminPaymentsList = await getAdminPayments(token);
     updateAdminPaymentsBadge();
+    renderAdminFinanceDashboard();
     renderAdminPaymentsTable();
   } catch (err) {
     console.warn("Gagal memuat transaksi admin:", err);
@@ -1491,6 +1751,43 @@ function setupAdminPaymentsEvents() {
   const modal = document.getElementById("adminPaymentsModal");
   const btnRefresh = document.getElementById("btnRefreshAdminPayments");
   const searchInput = document.getElementById("adminPaySearch");
+  const monthInput = document.getElementById("adminFinanceMonth");
+  const statusSelect = document.getElementById("adminPayStatusFilter");
+  const btnExport = document.getElementById("btnExportFinanceCsv");
+  const btnBulkEmail = document.getElementById("btnBulkEmailReminder");
+  const viewTabs = document.querySelectorAll(".fin-view-tab");
+
+  if (!adminFinanceMonth) adminFinanceMonth = getDefaultFinanceMonth();
+  if (monthInput) {
+    monthInput.value = adminFinanceMonth;
+    monthInput.addEventListener("change", (e) => {
+      adminFinanceMonth = e.target.value || getDefaultFinanceMonth();
+      renderAdminFinanceDashboard();
+      renderAdminPaymentsTable();
+    });
+  }
+
+  if (statusSelect) {
+    statusSelect.addEventListener("change", (e) => {
+      adminPayStatusFilter = e.target.value || "all";
+      renderAdminFinanceDashboard();
+      renderAdminPaymentsTable();
+    });
+  }
+
+  viewTabs.forEach(tab => {
+    tab.addEventListener("click", () => {
+      adminFinanceView = tab.getAttribute("data-fin-view") || "customers";
+      viewTabs.forEach(t => {
+        const active = t.getAttribute("data-fin-view") === adminFinanceView;
+        t.className = active
+          ? "fin-view-tab px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-black transition"
+          : "fin-view-tab px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold transition";
+      });
+      document.getElementById("adminFinanceCustomersPane")?.classList.toggle("hidden", adminFinanceView !== "customers");
+      document.getElementById("adminFinanceTransactionsPane")?.classList.toggle("hidden", adminFinanceView !== "transactions");
+    });
+  });
 
   if (btnOpen && modal) {
     btnOpen.addEventListener("click", () => {
@@ -1514,30 +1811,314 @@ function setupAdminPaymentsEvents() {
   if (searchInput) {
     searchInput.addEventListener("input", (e) => {
       adminPaySearchQuery = (e.target.value || "").trim().toLowerCase();
+      renderAdminFinanceDashboard();
       renderAdminPaymentsTable();
     });
   }
+
+  if (btnExport) {
+    btnExport.addEventListener("click", () => {
+      const monthKey = adminFinanceMonth || getDefaultFinanceMonth();
+      const rows = buildMonthlyFinanceRows(monthKey);
+      if (rows.length === 0 && adminPaymentsList.length === 0) {
+        showToast("Belum ada data keuangan untuk diexport.", "warning");
+        return;
+      }
+
+      const header = [
+        "ID Langganan",
+        "No Tiket",
+        "Nama Pelanggan",
+        "No HP",
+        "Email",
+        "Paket",
+        "Periode",
+        "Tagihan Pokok (Rp)",
+        "Denda Tgl 15 (Rp)",
+        "Total Tagihan (Rp)",
+        "Status Pembayaran",
+        "Status Layanan",
+        "Tanggal Lunas",
+        "ID Referensi QRIS"
+      ];
+
+      const csvLines = [header.join(",")];
+      rows.forEach(r => {
+        const line = [
+          r.subscriptionId,
+          r.ticketId,
+          r.fullName,
+          r.phone,
+          r.email || "-",
+          `${r.packageName} (${r.packageSpeed})`,
+          r.monthLabel,
+          r.baseAmount,
+          r.lateFee,
+          r.totalAmount,
+          r.isPaid ? "LUNAS" : (r.hasPending ? "Menunggu QRIS" : "Belum Bayar"),
+          r.isolated ? "Terisolir Sementara" : "Aktif",
+          r.paidTx?.paidAt ? new Date(r.paidTx.paidAt).toLocaleString("id-ID") : "-",
+          r.paidTx?.referenceId || "-"
+        ].map(v => `"${String(v ?? "").replace(/"/g, '""')}"`);
+        csvLines.push(line.join(","));
+      });
+
+      const blob = new Blob(["\uFEFF" + csvLines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `rekap_keuangan_ashtatic_${monthKey}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`Rekap keuangan periode ${formatMonthLabel(monthKey)} berhasil diexport ke Excel CSV!`, "success");
+    });
+  }
+
+  if (btnBulkEmail) {
+    btnBulkEmail.addEventListener("click", async () => {
+      const monthKey = adminFinanceMonth || getDefaultFinanceMonth();
+      const unpaidRows = buildMonthlyFinanceRows(monthKey).filter(r => !r.isPaid);
+      if (unpaidRows.length === 0) {
+        showToast(`Semua pelanggan aktif periode ${formatMonthLabel(monthKey)} sudah LUNAS.`, "success");
+        return;
+      }
+
+      const confirmed = await showCustomConfirm(
+        "Kirim Email Pengingat Massal?",
+        `Kirim email pengingat tagihan periode ${formatMonthLabel(monthKey)} ke ${unpaidRows.length} pelanggan yang belum bayar (via Resend Email)?`,
+        "Ya, Kirim Email",
+        "Batal"
+      );
+      if (!confirmed) return;
+
+      const token = await getAdminAuthToken();
+      const orig = btnBulkEmail.innerHTML;
+      btnBulkEmail.disabled = true;
+      btnBulkEmail.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Mengirim...`;
+
+      let okCount = 0;
+      let failCount = 0;
+      for (const row of unpaidRows) {
+        const res = await sendBillingReminderEmail({
+          ticketId: row.ticketId,
+          subscriptionId: row.subscriptionId,
+          fullName: row.fullName,
+          phone: row.phone,
+          toEmail: row.email,
+          packageName: row.packageName,
+          packageSpeed: row.packageSpeed,
+          billingMonth: row.billingMonth,
+          monthLabel: row.monthLabel,
+          dueDateReadable: row.dueDateReadable,
+          baseAmount: row.baseAmount,
+          lateFee: row.lateFee,
+          totalAmount: row.totalAmount,
+          isLate: row.isLate,
+          isolated: row.isolated
+        }, token);
+        if (res.success) okCount += 1;
+        else failCount += 1;
+      }
+
+      btnBulkEmail.disabled = false;
+      btnBulkEmail.innerHTML = orig;
+      showToast(`Pengingat email selesai dikirim: ${okCount} berhasil${failCount > 0 ? `, ${failCount} gagal` : ""}.`, okCount > 0 ? "success" : "error", 4500);
+    });
+  }
+}
+
+function renderAdminFinanceDashboard() {
+  const monthKey = adminFinanceMonth || getDefaultFinanceMonth();
+  const rows = buildMonthlyFinanceRows(monthKey);
+
+  // KPI Bulan Terpilih
+  const paidRows = rows.filter(r => r.isPaid);
+  const unpaidRows = rows.filter(r => !r.isPaid);
+  const monthPaidTxs = adminPaymentsList.filter(p => String(p.status || "").toLowerCase() === "paid" && p.billingMonth === monthKey);
+  const allTimePaidSum = adminPaymentsList
+    .filter(p => String(p.status || "").toLowerCase() === "paid")
+    .reduce((acc, p) => acc + Number(p.amount || 0), 0);
+
+  const monthPaidFromRows = paidRows.reduce((acc, r) => acc + r.totalAmount, 0);
+  const monthPaidFromTxs = monthPaidTxs.reduce((acc, p) => acc + Number(p.amount || 0), 0);
+  const displayMonthPaid = Math.max(monthPaidFromRows, monthPaidFromTxs);
+
+  const totalTarget = rows.reduce((acc, r) => acc + r.totalAmount, 0);
+  const totalLateFee = rows.reduce((acc, r) => acc + (r.isPaid ? r.lateFee : 0), 0);
+  const isolatedCount = rows.filter(r => r.isolated).length;
+  const pendingCnt = adminPaymentsList.filter(p => String(p.status || "").toLowerCase() === "pending").length;
+
+  const elFinPaid = document.getElementById("finTotalPaid");
+  const elAllTime = document.getElementById("finAllTimePaid");
+  const elTarget = document.getElementById("finTotalTarget");
+  const elActive = document.getElementById("finActiveCount");
+  const elRatio = document.getElementById("finPaidVsUnpaid");
+  const elPending = document.getElementById("adminPayCountPending");
+  const elLate = document.getElementById("finTotalLateFee");
+  const elIsolir = document.getElementById("finIsolatedCount");
+
+  if (elFinPaid) elFinPaid.innerText = `Rp ${displayMonthPaid.toLocaleString("id-ID")}`;
+  if (elAllTime) elAllTime.innerText = `Total seluruh bulan: Rp ${allTimePaidSum.toLocaleString("id-ID")}`;
+  if (elTarget) elTarget.innerText = `Rp ${totalTarget.toLocaleString("id-ID")}`;
+  if (elActive) elActive.innerText = `${rows.length} pelanggan aktif (${formatMonthLabel(monthKey)})`;
+  if (elRatio) elRatio.innerText = `${paidRows.length} Lunas / ${unpaidRows.length} Belum`;
+  if (elPending) elPending.innerText = `${pendingCnt} QRIS menunggu`;
+  if (elLate) elLate.innerText = `Rp ${totalLateFee.toLocaleString("id-ID")}`;
+  if (elIsolir) elIsolir.innerText = `${isolatedCount} terisolir sementara`;
+
+  // Filter tabel pelanggan
+  const tbody = document.getElementById("adminFinanceCustomersBody");
+  const emptyState = document.getElementById("adminFinanceCustomersEmpty");
+  if (!tbody) return;
+
+  const filtered = rows.filter(r => {
+    if (adminPayStatusFilter === "paid" && !r.isPaid) return false;
+    if (adminPayStatusFilter === "unpaid" && r.isPaid) return false;
+    if (adminPaySearchQuery) {
+      const hay = `${r.fullName} ${r.phone} ${r.email} ${r.subscriptionId} ${r.ticketId}`.toLowerCase();
+      if (!hay.includes(adminPaySearchQuery)) return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = "";
+    if (emptyState) emptyState.classList.remove("hidden");
+    return;
+  }
+  if (emptyState) emptyState.classList.add("hidden");
+
+  tbody.innerHTML = filtered.map(r => {
+    const payBadge = r.isPaid
+      ? `<span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-black uppercase">LUNAS</span>`
+      : r.isLate
+        ? `<span class="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold uppercase">Terlambat</span>`
+        : `<span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold uppercase">Belum Bayar</span>`;
+
+    const svcBadge = r.isolated
+      ? `<span class="px-2 py-0.5 rounded-full bg-rose-950 text-rose-300 border border-rose-500/50 text-[10px] font-black uppercase">Terisolir</span>`
+      : `<span class="px-2 py-0.5 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-500/40 text-[10px] font-bold uppercase">Aktif</span>`;
+
+    return `
+      <tr class="hover:bg-slate-900/50 transition">
+        <td class="px-3.5 py-3">
+          <div class="font-bold text-white">${r.fullName}</div>
+          <div class="text-[10px] text-cyan-300 font-mono">${r.subscriptionId} • ${r.phone}</div>
+          <div class="text-[10px] text-slate-400 truncate max-w-[200px]">${r.email || "Email belum diisi"}</div>
+        </td>
+        <td class="px-3.5 py-3">
+          <div class="font-semibold text-slate-200">${r.packageName}</div>
+          <div class="text-[10px] text-slate-400 font-mono">${r.packageSpeed}</div>
+        </td>
+        <td class="px-3.5 py-3 font-mono">
+          <div class="font-bold text-white">Rp ${r.totalAmount.toLocaleString("id-ID")}</div>
+          <div class="text-[10px] ${r.lateFee > 0 ? "text-rose-400 font-bold" : "text-slate-500"}">
+            ${r.lateFee > 0 ? `Pokok Rp ${r.baseAmount.toLocaleString("id-ID")} + Denda Rp ${r.lateFee.toLocaleString("id-ID")}` : "Tanpa denda"}
+          </div>
+        </td>
+        <td class="px-3.5 py-3">${payBadge}</td>
+        <td class="px-3.5 py-3">${svcBadge}</td>
+        <td class="px-3.5 py-3 text-right">
+          <div class="flex items-center justify-end gap-1.5 flex-wrap">
+            ${!r.isPaid ? `<button type="button" data-send-reminder="${r.ticketId}" class="px-2.5 py-1 rounded-lg bg-amber-950/80 hover:bg-amber-900 border border-amber-500/40 text-amber-300 text-[10px] font-bold flex items-center gap-1 transition" title="Kirim Pengingat Tagihan via Email"><i class="fa-solid fa-envelope"></i> Email</button>` : ""}
+            <button type="button" data-toggle-isolir="${r.ticketId}" class="px-2.5 py-1 rounded-lg ${r.isolated ? "bg-emerald-950/80 hover:bg-emerald-900 border-emerald-500/40 text-emerald-300" : "bg-rose-950/80 hover:bg-rose-900 border-rose-500/40 text-rose-300"} border text-[10px] font-bold flex items-center gap-1 transition" title="${r.isolated ? "Aktifkan kembali layanan" : "Isolir sementara karena menunggak"}">
+              <i class="fa-solid ${r.isolated ? "fa-wifi" : "fa-ban"}"></i> ${r.isolated ? "Buka Isolir" : "Isolir"}
+            </button>
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join("");
+
+  // Bind tombol kirim email pengingat
+  tbody.querySelectorAll("button[data-send-reminder]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const ticketId = btn.getAttribute("data-send-reminder");
+      const row = rows.find(x => x.ticketId === ticketId);
+      if (!row) return;
+      const token = await getAdminAuthToken();
+      const orig = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i>`;
+      const res = await sendBillingReminderEmail({
+        ticketId: row.ticketId,
+        subscriptionId: row.subscriptionId,
+        fullName: row.fullName,
+        phone: row.phone,
+        toEmail: row.email,
+        packageName: row.packageName,
+        packageSpeed: row.packageSpeed,
+        billingMonth: row.billingMonth,
+        monthLabel: row.monthLabel,
+        dueDateReadable: row.dueDateReadable,
+        baseAmount: row.baseAmount,
+        lateFee: row.lateFee,
+        totalAmount: row.totalAmount,
+        isLate: row.isLate,
+        isolated: row.isolated
+      }, token);
+      btn.disabled = false;
+      btn.innerHTML = orig;
+
+      if (res.success) {
+        if (res.routedToAdminFallback) {
+          showToast(`Pengingat email untuk ${row.fullName} terkirim ke email Admin (domain pengirim masih mode uji coba).`, "info", 4500);
+        } else {
+          showToast(`Email pengingat tagihan berhasil dikirim ke ${res.to || row.email || "Admin"}!`, "success", 3500);
+        }
+      } else {
+        showToast(`Gagal mengirim email: ${res.error || "Periksa API Resend"}`, "error");
+      }
+    });
+  });
+
+  // Bind tombol toggle isolir sementara
+  tbody.querySelectorAll("button[data-toggle-isolir]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const ticketId = btn.getAttribute("data-toggle-isolir");
+      const cust = adminRegistrations.find(c => String(c.ticketId || "").toUpperCase() === ticketId);
+      if (!cust) return;
+      const nextIsolir = !Boolean(cust.isolated);
+      const confirmed = await showCustomConfirm(
+        nextIsolir ? "Isolir Sementara Layanan?" : "Aktifkan Layanan Kembali?",
+        nextIsolir
+          ? `Tandai akun "${cust.fullName}" sebagai TERISOLIR SEMENTARA karena tunggakan tagihan?`
+          : `Buka status isolir untuk akun "${cust.fullName}" agar kembali aktif normal?`,
+        nextIsolir ? "Ya, Isolir" : "Ya, Aktifkan",
+        "Batal"
+      );
+      if (!confirmed) return;
+
+      const token = await getAdminAuthToken();
+      const res = await updateCustomerIsolationStatus(cust.ticketId, nextIsolir, "", token);
+      if (res.success) {
+        cust.isolated = nextIsolir;
+        showToast(`Status layanan "${cust.fullName}" kini: ${nextIsolir ? "TERISOLIR SEMENTARA" : "AKTIF KEMBALI"}.`, "success");
+        renderAdminFinanceDashboard();
+        renderTable();
+      } else {
+        showToast("Gagal memperbarui status isolir.", "error");
+      }
+    });
+  });
 }
 
 function renderAdminPaymentsTable() {
   const tbody = document.getElementById("adminPaymentsTableBody");
   const emptyState = document.getElementById("adminPaymentsEmpty");
-  const totalPaidEl = document.getElementById("adminPayTotalPaid");
-  const pendingCountEl = document.getElementById("adminPayCountPending");
   if (!tbody) return;
 
-  const paidSum = adminPaymentsList
-    .filter(p => String(p.status || "").toLowerCase() === "paid")
-    .reduce((acc, p) => acc + Number(p.amount || 0), 0);
-  const pendingCnt = adminPaymentsList.filter(p => String(p.status || "").toLowerCase() === "pending").length;
-
-  if (totalPaidEl) totalPaidEl.innerText = `Rp ${paidSum.toLocaleString("id-ID")}`;
-  if (pendingCountEl) pendingCountEl.innerText = pendingCnt;
-
   const filtered = adminPaymentsList.filter(p => {
-    if (!adminPaySearchQuery) return true;
-    const text = `${p.referenceId || ""} ${p.fullName || ""} ${p.phone || ""} ${p.subscriptionId || ""} ${p.monthLabel || ""}`.toLowerCase();
-    return text.includes(adminPaySearchQuery);
+    const st = String(p.status || "").toLowerCase();
+    if (adminPayStatusFilter === "paid" && st !== "paid") return false;
+    if (adminPayStatusFilter === "unpaid" && st === "paid") return false;
+    if (adminPaySearchQuery) {
+      const text = `${p.referenceId || ""} ${p.fullName || ""} ${p.phone || ""} ${p.subscriptionId || ""} ${p.monthLabel || ""}`.toLowerCase();
+      if (!text.includes(adminPaySearchQuery)) return false;
+    }
+    return true;
   });
 
   if (filtered.length === 0) {
@@ -1589,23 +2170,338 @@ function renderAdminPaymentsTable() {
   }).join("");
 
   tbody.querySelectorAll("button[data-mark-paid]").forEach(btn => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", async () => {
       const refId = btn.getAttribute("data-mark-paid");
       const txObj = adminPaymentsList.find(x => x.referenceId === refId) || {};
-      showCustomConfirm(`Tandai transaksi "${refId}" sebagai LUNAS secara manual?`, async () => {
-        const res = await updatePaymentTransaction(refId, {
-          ...txObj,
-          status: "paid",
-          paidAt: new Date().toISOString(),
-          paymentMethod: "Konfirmasi Admin"
-        });
-        if (res.success) {
-          showToast(`Transaksi ${refId} ditandai LUNAS!`, "success");
-          await loadAdminPayments();
-        } else {
-          showToast("Gagal memperbarui transaksi.", "error");
-        }
+      const confirmed = await showCustomConfirm(
+        "Konfirmasi Pembayaran Manual?",
+        `Tandai transaksi "${refId}" sebagai LUNAS secara manual dan kirim email notifikasi?`,
+        "Ya, Tandai Lunas",
+        "Batal"
+      );
+      if (!confirmed) return;
+
+      const res = await updatePaymentTransaction(refId, {
+        ...txObj,
+        status: "paid",
+        paidAt: new Date().toISOString(),
+        paymentMethod: "Konfirmasi Admin"
       });
+      if (res.success) {
+        showToast(`Transaksi ${refId} ditandai LUNAS!`, "success");
+        await loadAdminPayments();
+      } else {
+        showToast("Gagal memperbarui transaksi.", "error");
+      }
+    });
+  });
+}
+
+// ========================================================
+// ADMIN: STATUS JARINGAN (#1), UPGRADE PAKET (#3), COVERAGE (#6) & REFERRAL (#7)
+// ========================================================
+let adminCoverageList = [];
+
+function updateAdminOperationsBadges() {
+  const pendingUpgrades = adminRegistrations.filter(r => r.pendingPackageChange?.status === "pending");
+  const pendingReferrals = adminRegistrations.filter(r => Boolean(r.referredByCode) && !r.referralRewardGrantedFor);
+  const total = pendingUpgrades.length + pendingReferrals.length;
+
+  const mainBadge = document.getElementById("adminOpsBadgeCount");
+  const upgBadge = document.getElementById("opsUpgradeCount");
+  const refBadge = document.getElementById("opsReferralPendingCount");
+
+  if (mainBadge) {
+    mainBadge.innerText = total;
+    mainBadge.classList.toggle("hidden", total === 0);
+  }
+  if (upgBadge) upgBadge.innerText = pendingUpgrades.length;
+  if (refBadge) refBadge.innerText = pendingReferrals.length;
+}
+
+function setupAdminOperationsEvents() {
+  const btnOpen = document.getElementById("btnOpenOperationsModal");
+  const btnClose = document.getElementById("btnCloseOperationsModal");
+  const modal = document.getElementById("adminOperationsModal");
+  const tabBtns = document.querySelectorAll(".ops-tab-btn");
+  const netForm = document.getElementById("adminNetworkStatusForm");
+  const covForm = document.getElementById("adminAddCoverageForm");
+
+  if (btnOpen && modal) {
+    btnOpen.addEventListener("click", async () => {
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+      await loadOperationsModalData();
+    });
+  }
+
+  if (btnClose && modal) {
+    btnClose.addEventListener("click", () => {
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    });
+  }
+
+  tabBtns.forEach(btn => {
+    btn.addEventListener("click", () => {
+      const target = btn.getAttribute("data-ops-tab");
+      tabBtns.forEach(b => {
+        const active = b.getAttribute("data-ops-tab") === target;
+        b.className = active
+          ? "ops-tab-btn px-3.5 py-2 rounded-xl bg-amber-500 text-slate-950 font-black transition"
+          : "ops-tab-btn px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 font-bold transition";
+      });
+      document.getElementById("opsPaneStatus")?.classList.toggle("hidden", target !== "status");
+      document.getElementById("opsPaneUpgrades")?.classList.toggle("hidden", target !== "upgrades");
+      document.getElementById("opsPaneCoverage")?.classList.toggle("hidden", target !== "coverage");
+      document.getElementById("opsPaneReferrals")?.classList.toggle("hidden", target !== "referrals");
+    });
+  });
+
+  if (netForm) {
+    netForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const token = await getAdminAuthToken();
+      const payload = {
+        status: document.getElementById("opsNetStatusSelect")?.value || "normal",
+        area: document.getElementById("opsNetArea")?.value?.trim() || "Seluruh Area",
+        title: document.getElementById("opsNetTitle")?.value?.trim() || "Informasi Status Jaringan",
+        eta: document.getElementById("opsNetEta")?.value?.trim() || "",
+        message: document.getElementById("opsNetMessage")?.value?.trim() || ""
+      };
+      const res = await saveNetworkStatus(payload, token);
+      if (res.success) {
+        showToast("Status jaringan berhasil dipublikasikan ke halaman pelanggan!", "success");
+      } else {
+        showToast("Gagal memperbarui status jaringan.", "error");
+      }
+    });
+  }
+
+  if (covForm) {
+    covForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const areaName = document.getElementById("covNewAreaName")?.value?.trim();
+      const status = document.getElementById("covNewStatus")?.value || "tersedia";
+      const note = document.getElementById("covNewNote")?.value?.trim() || "";
+      if (!areaName) return;
+
+      adminCoverageList.unshift({
+        id: `cov-${Date.now()}`,
+        areaName,
+        status,
+        note: note || (status === "tersedia" ? "Siap Pasang" : status === "terbatas" ? "Slot Terbatas" : "Segera Hadir")
+      });
+      const token = await getAdminAuthToken();
+      const res = await saveCoverageAreas(adminCoverageList, token);
+      if (res.success) {
+        covForm.reset();
+        renderOpsCoverageList();
+        showToast(`Wilayah "${areaName}" ditambahkan ke daftar cakupan!`, "success");
+      } else {
+        showToast("Gagal menyimpan cakupan area.", "error");
+      }
+    });
+  }
+}
+
+async function loadOperationsModalData() {
+  const net = await getNetworkStatus();
+  const sel = document.getElementById("opsNetStatusSelect");
+  const area = document.getElementById("opsNetArea");
+  const title = document.getElementById("opsNetTitle");
+  const eta = document.getElementById("opsNetEta");
+  const msg = document.getElementById("opsNetMessage");
+
+  if (sel) sel.value = net.status || "normal";
+  if (area) area.value = net.area || "";
+  if (title) title.value = net.title || "";
+  if (eta) eta.value = net.eta || "";
+  if (msg) msg.value = net.message || "";
+
+  adminCoverageList = await getCoverageAreas();
+  renderOpsUpgradesList();
+  renderOpsCoverageList();
+  renderOpsReferralsList();
+  updateAdminOperationsBadges();
+}
+
+function renderOpsUpgradesList() {
+  const el = document.getElementById("opsUpgradesList");
+  if (!el) return;
+
+  const list = adminRegistrations.filter(r => Boolean(r.pendingPackageChange));
+  if (list.length === 0) {
+    el.innerHTML = `<div class="p-6 rounded-xl bg-slate-950/70 border border-slate-800 text-center text-slate-400">Belum ada pengajuan ubah/upgrade paket dari pelanggan.</div>`;
+    return;
+  }
+
+  // Pending di atas
+  list.sort((a, b) => (a.pendingPackageChange.status === "pending" ? -1 : 1) - (b.pendingPackageChange.status === "pending" ? -1 : 1));
+
+  el.innerHTML = list.map(cust => {
+    const req = cust.pendingPackageChange;
+    const isPending = req.status === "pending";
+    const isApproved = req.status === "approved";
+    const badge = isPending
+      ? `<span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold uppercase">Menunggu Persetujuan</span>`
+      : isApproved
+        ? `<span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-black uppercase">Disetujui</span>`
+        : `<span class="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold uppercase">Ditolak</span>`;
+
+    return `
+      <div class="p-4 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-bold text-white">${cust.fullName}</span>
+            <span class="text-[10px] font-mono text-cyan-300">${cust.subscriptionId || cust.ticketId}</span>
+            ${badge}
+          </div>
+          <div class="text-slate-300">
+            Dari <strong class="text-slate-200">${req.currentPackageName || cust.packageName}</strong>
+            &rarr; <strong class="text-emerald-300">${req.targetPackageName} (Rp ${Number(req.targetPackagePrice || 0).toLocaleString("id-ID")}/bln)</strong>
+          </div>
+          ${req.note ? `<div class="text-[11px] text-slate-400">Catatan: "${req.note}"</div>` : ""}
+        </div>
+        ${isPending ? `
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" data-upg-approve="${cust.ticketId}" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black uppercase text-[11px] transition">Setujui</button>
+          <button type="button" data-upg-reject="${cust.ticketId}" class="px-3 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-500/40 text-rose-300 font-bold text-[11px] transition">Tolak</button>
+        </div>` : ""}
+      </div>
+    `;
+  }).join("");
+
+  el.querySelectorAll("button[data-upg-approve], button[data-upg-reject]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const approve = btn.hasAttribute("data-upg-approve");
+      const ticketId = btn.getAttribute(approve ? "data-upg-approve" : "data-upg-reject");
+      const cust = adminRegistrations.find(r => r.ticketId === ticketId);
+      if (!cust) return;
+      const token = await getAdminAuthToken();
+      const res = await resolvePackageChangeRequest(ticketId, cust.pendingPackageChange, approve, "", token);
+      if (res.success) {
+        Object.assign(cust, res.fsUpdate);
+        renderOpsUpgradesList();
+        updateAdminOperationsBadges();
+        renderMetrics(adminRegistrations);
+        renderTable();
+        showToast(`Pengajuan paket "${cust.fullName}" ${approve ? "DISETUJUI & paket diperbarui!" : "ditolak."}`, approve ? "success" : "info");
+      } else {
+        showToast("Gagal memproses pengajuan paket.", "error");
+      }
+    });
+  });
+}
+
+function renderOpsCoverageList() {
+  const el = document.getElementById("opsCoverageList");
+  if (!el) return;
+  if (adminCoverageList.length === 0) {
+    el.innerHTML = `<div class="p-6 rounded-xl bg-slate-950/70 border border-slate-800 text-center text-slate-400">Belum ada data wilayah cakupan.</div>`;
+    return;
+  }
+
+  el.innerHTML = adminCoverageList.map((cov, idx) => `
+    <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+      <div class="min-w-0">
+        <div class="font-bold text-white">${cov.areaName}</div>
+        <div class="text-[11px] text-slate-400">${cov.note || "-"}</div>
+      </div>
+      <div class="flex items-center gap-2">
+        <select data-cov-status="${idx}" class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[11px] text-white">
+          <option value="tersedia" ${cov.status === "tersedia" ? "selected" : ""}>🟢 Tersedia</option>
+          <option value="terbatas" ${cov.status === "terbatas" ? "selected" : ""}>🟡 Terbatas</option>
+          <option value="segera" ${cov.status === "segera" ? "selected" : ""}>🔵 Segera Hadir</option>
+        </select>
+        <button type="button" data-cov-del="${idx}" class="p-1.5 rounded-lg bg-rose-950/70 border border-rose-500/40 text-rose-300 hover:bg-rose-900">
+          <i class="fa-regular fa-trash-can"></i>
+        </button>
+      </div>
+    </div>
+  `).join("");
+
+  el.querySelectorAll("select[data-cov-status]").forEach(sel => {
+    sel.addEventListener("change", async () => {
+      const idx = parseInt(sel.getAttribute("data-cov-status"), 10);
+      if (!adminCoverageList[idx]) return;
+      adminCoverageList[idx].status = sel.value;
+      const token = await getAdminAuthToken();
+      await saveCoverageAreas(adminCoverageList, token);
+      showToast(`Status area "${adminCoverageList[idx].areaName}" diperbarui!`, "success");
+    });
+  });
+
+  el.querySelectorAll("button[data-cov-del]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const idx = parseInt(btn.getAttribute("data-cov-del"), 10);
+      adminCoverageList.splice(idx, 1);
+      const token = await getAdminAuthToken();
+      await saveCoverageAreas(adminCoverageList, token);
+      renderOpsCoverageList();
+      showToast("Wilayah dihapus dari daftar cakupan.", "info");
+    });
+  });
+}
+
+function renderOpsReferralsList() {
+  const el = document.getElementById("opsReferralsList");
+  if (!el) return;
+  const refChildren = adminRegistrations.filter(r => Boolean(r.referredByCode));
+
+  if (refChildren.length === 0) {
+    el.innerHTML = `<div class="p-6 rounded-xl bg-slate-950/70 border border-slate-800 text-center text-slate-400">Belum ada pendaftar baru yang menggunakan kode referral pelanggan.</div>`;
+    return;
+  }
+
+  el.innerHTML = refChildren.map(child => {
+    const codeUpper = String(child.referredByCode || "").toUpperCase();
+    const referrer = adminRegistrations.find(c => getCustomerReferralCode(c) === codeUpper);
+    const granted = Boolean(child.referralRewardGrantedFor);
+
+    return `
+      <div class="p-4 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-bold text-white">${child.fullName}</span>
+            <span class="text-[10px] font-mono text-cyan-300">${child.ticketId}</span>
+            <span class="px-2 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-500/40 font-mono text-[10px] font-bold">Kode: ${codeUpper}</span>
+          </div>
+          <div class="text-[11px] text-slate-300">
+            Pengajak: <strong class="text-emerald-300">${referrer ? `${referrer.fullName} (${referrer.subscriptionId || referrer.ticketId})` : "Kode pengajak tidak ditemukan"}</strong>
+          </div>
+        </div>
+        <div class="shrink-0">
+          ${granted
+            ? `<span class="px-3 py-1.5 rounded-lg bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 font-bold text-[11px]"><i class="fa-solid fa-check mr-1"></i>Bonus Rp 20.000 Diberikan</span>`
+            : referrer
+              ? `<button type="button" data-grant-ref="${child.ticketId}" data-referrer="${referrer.ticketId}" class="px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[11px] uppercase transition">Beri Diskon Rp 20.000 ke Pengajak</button>`
+              : `<span class="text-[11px] text-rose-400">Pengajak invalid</span>`
+          }
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  el.querySelectorAll("button[data-grant-ref]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const childTicket = btn.getAttribute("data-grant-ref");
+      const referrerTicket = btn.getAttribute("data-referrer");
+      const referrer = adminRegistrations.find(c => c.ticketId === referrerTicket);
+      const child = adminRegistrations.find(c => c.ticketId === childTicket);
+      if (!referrer || !child) return;
+
+      const token = await getAdminAuthToken();
+      const res = await grantReferralReward(childTicket, referrer, token);
+      if (res.success) {
+        referrer.referralRewardCount = res.nextCount;
+        child.referralRewardGrantedFor = true;
+        renderOpsReferralsList();
+        updateAdminOperationsBadges();
+        showToast(`Kupon diskon Rp 20.000 berhasil diberikan ke ${referrer.fullName}!`, "success", 4000);
+      } else {
+        showToast("Gagal memberikan bonus referral.", "error");
+      }
     });
   });
 }

@@ -1,6 +1,13 @@
 // Ashtatic Internet Solution - Firebase Modular SDK Configuration & Firestore Helper
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAnalytics, isSupported } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-analytics.js";
+import {
+  getAuth,
+  signInWithEmailAndPassword,
+  signOut,
+  onAuthStateChanged,
+  sendPasswordResetEmail
+} from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { 
   getFirestore, 
   collection, 
@@ -31,12 +38,14 @@ export const firebaseConfig = {
 // Inisialisasi Firebase App
 let app;
 let db;
+let auth = null;
 let analytics = null;
 let isFirestoreAvailable = false;
 
 try {
   app = initializeApp(firebaseConfig);
   db = getFirestore(app);
+  auth = getAuth(app);
   isFirestoreAvailable = true;
   console.log("✅ Firebase initialized successfully for Ashtatic!");
 
@@ -54,7 +63,92 @@ try {
   isFirestoreAvailable = false;
 }
 
-export { app, db, analytics, isFirestoreAvailable };
+export { app, db, auth, analytics, isFirestoreAvailable };
+
+function translateAuthError(err) {
+  const code = String(err?.code || "").toLowerCase();
+  if (code === "auth/invalid-email") return "Format email tidak valid.";
+  if (code === "auth/user-disabled") return "Akun admin ini telah dinonaktifkan.";
+  if (code === "auth/user-not-found" || code === "auth/wrong-password" || code === "auth/invalid-credential") {
+    return "Email atau kata sandi salah, atau akun belum terdaftar.";
+  }
+  if (code === "auth/too-many-requests") return "Terlalu banyak percobaan login gagal. Coba beberapa menit lagi.";
+  if (code === "auth/operation-not-allowed") return "Login Email & Kata Sandi belum diaktifkan pada sistem autentikasi.";
+  if (code === "auth/network-request-failed") return "Koneksi internet bermasalah saat menghubungi server autentikasi.";
+  return err?.message || "Gagal melakukan autentikasi.";
+}
+
+/**
+ * Login Admin wajib menggunakan Email & Kata Sandi yang terdaftar di Firebase Authentication
+ */
+export async function loginAdminWithEmailPassword(email, password) {
+  if (!auth) {
+    return { success: false, message: "Layanan autentikasi belum siap." };
+  }
+  try {
+    const cred = await signInWithEmailAndPassword(auth, String(email || "").trim(), String(password || ""));
+    const idToken = await cred.user.getIdToken();
+    return {
+      success: true,
+      user: {
+        uid: cred.user.uid,
+        email: cred.user.email || String(email || "").trim()
+      },
+      idToken
+    };
+  } catch (err) {
+    return {
+      success: false,
+      code: err?.code || "",
+      message: translateAuthError(err)
+    };
+  }
+}
+
+export async function logoutAdminAuth() {
+  if (!auth) return;
+  try {
+    await signOut(auth);
+  } catch (err) {
+    console.warn("Logout auth warning:", err.message);
+  }
+}
+
+export function subscribeAdminAuthState(callback) {
+  if (!auth || typeof callback !== "function") return () => {};
+  return onAuthStateChanged(auth, async (user) => {
+    if (user) {
+      let idToken = "";
+      try {
+        idToken = await user.getIdToken();
+      } catch {}
+      callback({ uid: user.uid, email: user.email || "" }, idToken);
+    } else {
+      callback(null, "");
+    }
+  });
+}
+
+export async function getCurrentAdminToken() {
+  if (!auth || !auth.currentUser) return "";
+  try {
+    return await auth.currentUser.getIdToken();
+  } catch {
+    return "";
+  }
+}
+
+export async function requestAdminPasswordReset(email) {
+  if (!auth) return { success: false, message: "Layanan autentikasi belum siap." };
+  const cleanEmail = String(email || "").trim();
+  if (!cleanEmail) return { success: false, message: "Masukkan alamat email admin terlebih dahulu." };
+  try {
+    await sendPasswordResetEmail(auth, cleanEmail);
+    return { success: true, message: `Link reset kata sandi telah dikirim ke ${cleanEmail}.` };
+  } catch (err) {
+    return { success: false, message: translateAuthError(err) };
+  }
+}
 
 /**
  * Menyimpan data pendaftaran baru ke Firestore (dengan sinkronisasi ke server Node.js)
@@ -68,16 +162,25 @@ export async function submitRegistration(registrationData) {
     message: ""
   };
 
+  const ticketDigits = String(registrationData.ticketId || "").replace(/[^0-9]/g, "");
+  const cleanPayload = {
+    ...registrationData,
+    subscriptionId: registrationData.subscriptionId || (ticketDigits ? `ASH-SUB-${ticketDigits}` : ""),
+    referralCode: registrationData.referralCode || (ticketDigits ? `ASH-REF-${ticketDigits}` : ""),
+    referredByCode: String(registrationData.referredByCode || "").trim().toUpperCase(),
+    referralRewardCount: Number(registrationData.referralRewardCount || 0)
+  };
+
   // 1. Coba simpan ke Firebase Firestore
   if (isFirestoreAvailable && db) {
     try {
-      const docRef = doc(db, "registrations", registrationData.ticketId);
+      const docRef = doc(db, "registrations", cleanPayload.ticketId);
       await setDoc(docRef, {
-        ...registrationData,
+        ...cleanPayload,
         createdAtFirestore: serverTimestamp()
       });
       result.firestore = true;
-      console.log("✅ Data pendaftaran berhasil disimpan di Firebase Firestore:", registrationData.ticketId);
+      console.log("✅ Data pendaftaran berhasil disimpan di Firebase Firestore:", cleanPayload.ticketId);
     } catch (fsError) {
       console.warn("⚠️ Gagal simpan ke Firestore (mungkin rules/database belum dibuat di Firebase Console):", fsError.message);
     }
@@ -88,7 +191,7 @@ export async function submitRegistration(registrationData) {
     const response = await fetch("/api/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(registrationData)
+      body: JSON.stringify(cleanPayload)
     });
     const serverRes = await response.json();
     if (serverRes.success) {
@@ -97,6 +200,17 @@ export async function submitRegistration(registrationData) {
     }
   } catch (srvError) {
     console.warn("⚠️ Gagal sinkron ke server Node.js:", srvError.message);
+  }
+
+  // 3. Fallback notifikasi email di hosting cloud (Netlify) jika server lokal tidak aktif
+  if (!result.server && result.firestore) {
+    try {
+      await fetch("/api/notify/registration", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cleanPayload)
+      });
+    } catch {}
   }
 
   if (result.firestore || result.server) {
@@ -521,6 +635,7 @@ export async function submitNetworkReport(reportData) {
     adminNotes: "",
     customSSID: reportData.customSSID || "",
     customPassword: reportData.customPassword || "",
+    speedTestResult: reportData.speedTestResult || null,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString()
   };
@@ -554,6 +669,17 @@ export async function submitNetworkReport(reportData) {
     }
   } catch (err) {
     console.warn("⚠️ Gagal sinkron laporan ke server:", err);
+  }
+
+  // 3. Fallback notifikasi email di hosting cloud (Netlify)
+  if (!savedServer && savedFirestore) {
+    try {
+      await fetch("/api/notify/report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+    } catch {}
   }
 
   return {
@@ -1317,6 +1443,13 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
     }
   }
 
+  // Hitung sisa kredit kupon diskon referral Rp 20.000 yang dimiliki pelanggan
+  const earnedRefCredits = Number(customer.referralRewardCount || 0);
+  const usedRefCredits = transactions.filter(
+    t => ["paid", "lunas", "settlement", "completed"].includes(String(t.status || "").toLowerCase()) && Number(t.referralDiscount || 0) > 0
+  ).length;
+  let availableRefCredits = Math.max(0, earnedRefCredits - usedRefCredits);
+
   const bills = months.map(({ year, monthIdx }) => {
     const monthStr = String(monthIdx + 1).padStart(2, "0");
     const ymKey = `${year}-${monthStr}`;
@@ -1329,7 +1462,8 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
 
     if (paidTx) {
       const paidLateFee = Number(paidTx.lateFee || 0);
-      const paidTotal = Number(paidTx.amount || baseAmount + paidLateFee);
+      const paidRefDisc = Number(paidTx.referralDiscount || 0);
+      const paidTotal = Number(paidTx.amount || Math.max(0, baseAmount + paidLateFee - paidRefDisc));
       return {
         billingMonth: ymKey,
         monthLabel,
@@ -1337,6 +1471,7 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
         dueDateISO: dueDate.toISOString(),
         baseAmount,
         lateFee: paidLateFee,
+        referralDiscount: paidRefDisc,
         totalAmount: paidTotal,
         isLate: paidLateFee > 0,
         status: "paid",
@@ -1348,7 +1483,9 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
     // Lewat tanggal 15 -> otomatis denda Rp 5.000
     const isLate = now.getTime() > dueDate.getTime();
     const lateFee = isLate ? LATE_FEE_AMOUNT : 0;
-    const totalAmount = baseAmount + lateFee;
+    const referralDiscount = availableRefCredits > 0 ? Math.min(REFERRAL_DISCOUNT_AMOUNT, baseAmount) : 0;
+    if (referralDiscount > 0) availableRefCredits -= 1;
+    const totalAmount = Math.max(0, baseAmount + lateFee - referralDiscount);
 
     // Hitung selisih hari keterlambatan atau sisa hari sebelum jatuh tempo
     let daysOverdue = 0;
@@ -1366,6 +1503,7 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
       dueDateISO: dueDate.toISOString(),
       baseAmount,
       lateFee,
+      referralDiscount,
       totalAmount,
       isLate,
       daysOverdue,
@@ -1438,29 +1576,53 @@ export async function fetchLiveNetworkDevices(forceRefresh = false) {
   return { supported: false, devices: [], gateway: null };
 }
 
-// Daftar MAC mock lama yang dulu sempat tersimpan otomatis (abaikan selalu)
+// Daftar MAC & nama sampel demo lama yang dulu tersimpan otomatis (abaikan selalu)
 const LEGACY_MOCK_MACS = new Set([
   "48:2C:6A:11:24:9F",
   "D4:9E:3B:55:A1:02",
   "8C:55:4A:99:32:1E",
-  "BC:D1:1F:44:88:67"
+  "BC:D1:1F:44:88:67",
+  "B4:8C:9D:12:34:56",
+  "3C:77:E6:AA:BB:CC",
+  "D0:03:DF:44:55:66",
+  "00:E0:4C:77:88:99"
+]);
+
+const LEGACY_MOCK_NAMES = new Set([
+  "iPhone 14 Pro - Ruang Tamu",
+  "Samsung Galaxy A54 - Dapur",
+  "Smart TV Samsung 55\" - Ruang Keluarga",
+  "Laptop ASUS ROG - Kamar Kerja"
 ]);
 
 export function filterOutMockDevices(list = []) {
   return (Array.isArray(list) ? list : []).filter(d => {
     const mac = String(d?.mac || "").trim().toUpperCase();
     const id = String(d?.id || "").trim();
+    const name = String(d?.name || "").trim();
     if (LEGACY_MOCK_MACS.has(mac)) return false;
+    if (LEGACY_MOCK_NAMES.has(name)) return false;
     if (/^dev-[1-4]$/.test(id) && String(d?.ip || "").startsWith("192.168.1.")) return false;
     return true;
   });
 }
 
 /**
- * GABUNGKAN PERANGKAT LIVE JARINGAN DENGAN STATUS BLOKIR TERSIMPAN
- * Saat mode Live Scanner aktif, HANYA perangkat yang benar-benar aktif saat ini yang dihitung.
+ * Cek apakah data sinkronisasi cloud WiFi masih aktif real-time (maksimal 2 menit terakhir)
  */
-export function mergeLiveWithSavedDevices(liveDevices = [], savedDevices = [], liveMode = false) {
+export function isCloudWifiSyncFresh(syncMeta, maxAgeMs = 120000) {
+  const ts = syncMeta?.wifiSyncUpdatedAt || syncMeta?.wifiSyncedAt;
+  if (!ts) return false;
+  const parsed = new Date(ts).getTime();
+  if (isNaN(parsed)) return false;
+  return (Date.now() - parsed) <= maxAgeMs;
+}
+
+/**
+ * GABUNGKAN PERANGKAT LIVE JARINGAN DENGAN STATUS BLOKIR TERSIMPAN
+ * Mengembalikan hanya perangkat nyata dari Local ARP Scanner atau Cloud Sync Real-Time yang masih aktif (< 2 menit).
+ */
+export function mergeLiveWithSavedDevices(liveDevices = [], savedDevices = [], liveMode = false, syncMeta = null) {
   const cleanSaved = filterOutMockDevices(savedDevices);
   const savedByMac = new Map();
   const savedByIp = new Map();
@@ -1491,5 +1653,515 @@ export function mergeLiveWithSavedDevices(liveDevices = [], savedDevices = [], l
       });
   }
 
-  return cleanSaved.filter(d => !d.isGateway);
+  // Pada Netlify / hosting cloud: tampilkan hanya jika berasal dari sinkronisasi real-time PC/Router yang aktif baru-baru ini
+  if (isCloudWifiSyncFresh(syncMeta)) {
+    return cleanSaved
+      .filter(d => !d.isGateway)
+      .map(d => ({ ...d, isCloudLiveSynced: true }));
+  }
+
+  return [];
+}
+
+/**
+ * ADMIN: KIRIM EMAIL PENGINGAT TAGIHAN VIA RESEND (TANPA WHATSAPP)
+ */
+export async function sendBillingReminderEmail(reminderPayload, adminToken = "") {
+  try {
+    const res = await fetch("/api/billing/send-reminder", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${adminToken}`
+      },
+      body: JSON.stringify(reminderPayload)
+    });
+    const data = await res.json();
+    return {
+      success: Boolean(res.ok && data.success),
+      ...data
+    };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * ADMIN: UBAH STATUS ISOLIR SEMENTARA PELANGGAN
+ */
+export async function updateCustomerIsolationStatus(ticketId, isolated, isolationReason = "", adminToken = "") {
+  let updatedFirestore = false;
+  let updatedServer = false;
+  const nowIso = new Date().toISOString();
+  const payload = {
+    isolated: Boolean(isolated),
+    isolationReason: isolated ? (isolationReason || "Tunggakan melewati jatuh tempo tanggal 15") : "",
+    isolationUpdatedAt: nowIso,
+    updatedAt: nowIso
+  };
+
+  if (isFirestoreAvailable && db && ticketId) {
+    try {
+      await updateDoc(doc(db, "registrations", ticketId), payload);
+      updatedFirestore = true;
+    } catch (fsErr) {
+      console.warn("⚠️ Gagal update status isolir Firestore:", fsErr.message);
+    }
+  }
+
+  try {
+    const res = await fetch(`/api/admin/isolation/${encodeURIComponent(ticketId)}`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${adminToken}`
+      },
+      body: JSON.stringify(payload)
+    });
+    if (res.ok) {
+      const sData = await res.json();
+      if (sData.success) updatedServer = true;
+    }
+  } catch (err) {
+    console.warn("⚠️ Gagal update status isolir server:", err.message);
+  }
+
+  return { success: updatedFirestore || updatedServer, isolated: Boolean(isolated) };
+}
+
+/**
+ * SPEED TEST MINI & PING MONITOR REAL-TIME (TIDAK MEMAKAI DATA PALSU)
+ * Mengukur latensi ping/jitter ke server aktif & throughput download aktual (Mbps)
+ */
+export async function runNetworkSpeedTest(onProgress = null) {
+  const reportStep = (stage, payload) => {
+    if (typeof onProgress === "function") {
+      try { onProgress(stage, payload); } catch {}
+    }
+  };
+
+  // 1. Ping & Jitter Probe (5 kali probe tanpa cache)
+  const samples = [];
+  for (let i = 0; i < 5; i++) {
+    const t0 = performance.now();
+    try {
+      const res = await fetch(`/api/network/ping?t=${Date.now()}-${i}`, { cache: "no-store" });
+      if (res.ok) await res.text();
+      else await fetch(`/favicon.svg?t=${Date.now()}-${i}`, { cache: "no-store" });
+    } catch {
+      // Fallback ke favicon jika fungsi ping tidak terjangkau
+      try {
+        await fetch(`/favicon.svg?t=${Date.now()}-${i}`, { cache: "no-store" });
+      } catch {}
+    }
+    const rtt = Math.max(1, Math.round(performance.now() - t0));
+    samples.push(rtt);
+    reportStep("ping", { attempt: i + 1, totalAttempts: 5, latestMs: rtt });
+  }
+
+  const avgPing = Math.round(samples.reduce((a, b) => a + b, 0) / Math.max(1, samples.length));
+  let jitterSum = 0;
+  for (let i = 1; i < samples.length; i++) {
+    jitterSum += Math.abs(samples[i] - samples[i - 1]);
+  }
+  const jitterMs = samples.length > 1 ? Math.round(jitterSum / (samples.length - 1)) : 0;
+
+  // 2. Download Throughput Test (~1.5 MB payload uncached)
+  const targetBytes = 1572864;
+  let bytesDownloaded = 0;
+  const dlStart = performance.now();
+  try {
+    const dlRes = await fetch(`/api/network/speedtest?bytes=${targetBytes}&t=${Date.now()}`, { cache: "no-store" });
+    if (dlRes.ok) {
+      if (dlRes.body && typeof dlRes.body.getReader === "function") {
+        const reader = dlRes.body.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          bytesDownloaded += value ? value.byteLength : 0;
+          const elapsedSec = Math.max(0.05, (performance.now() - dlStart) / 1000);
+          const instantMbps = Number(((bytesDownloaded * 8) / elapsedSec / 1_000_000).toFixed(2));
+          reportStep("download", {
+            progress: Math.min(100, Math.round((bytesDownloaded / targetBytes) * 100)),
+            instantMbps,
+            bytesDownloaded
+          });
+        }
+      } else {
+        const buf = await dlRes.arrayBuffer();
+        bytesDownloaded = buf.byteLength;
+      }
+    }
+  } catch (dlErr) {
+    console.warn("Speedtest endpoint warning:", dlErr.message);
+  }
+
+  // Fallback jika endpoint download kosong: ukur beberapa file statis nyata di public/images
+  if (bytesDownloaded === 0) {
+    const fallbackAssets = ["/images/poster-panduan-lapor.png", "/images/poster.jpg"];
+    for (const asset of fallbackAssets) {
+      try {
+        const res = await fetch(`${asset}?t=${Date.now()}`, { cache: "no-store" });
+        if (res.ok) {
+          const buf = await res.arrayBuffer();
+          bytesDownloaded += buf.byteLength;
+        }
+      } catch {}
+    }
+  }
+
+  const durationSec = Math.max(0.02, (performance.now() - dlStart) / 1000);
+  const downloadMbps = bytesDownloaded > 0
+    ? Number(((bytesDownloaded * 8) / durationSec / 1_000_000).toFixed(2))
+    : 0;
+
+  const finalResult = {
+    pingMs: avgPing,
+    minPingMs: Math.min(...samples),
+    jitterMs,
+    downloadMbps,
+    bytesDownloaded,
+    durationSec: Number(durationSec.toFixed(2)),
+    testedAt: new Date().toISOString()
+  };
+
+  reportStep("done", finalResult);
+  return finalResult;
+}
+
+// ============================================================================
+// KATALOG PAKET RESMI, REFERRAL, STATUS JARINGAN, COVERAGE & UPGRADE PAKET
+// ============================================================================
+
+export const OFFICIAL_PACKAGES = {
+  "100mbps": {
+    id: "100mbps",
+    name: "Paket 100 Mbps",
+    speed: "100 Mbps",
+    price: 105000,
+    priceFormatted: "Rp 105.000 / Bulan",
+    badge: "Hemat & Terlaris",
+    devices: "3 - 5 Perangkat"
+  },
+  "150mbps": {
+    id: "150mbps",
+    name: "Paket 150 Mbps",
+    speed: "150 Mbps",
+    price: 180000,
+    priceFormatted: "Rp 180.000 / Bulan",
+    badge: "Paling Favorit Keluarga",
+    devices: "5 - 8 Perangkat"
+  },
+  "200mbps": {
+    id: "200mbps",
+    name: "Paket 200 Mbps",
+    speed: "200 Mbps",
+    price: 205000,
+    priceFormatted: "Rp 205.000 / Bulan",
+    badge: "Ultra Speed Bisnis & Gamer",
+    devices: "10+ Perangkat"
+  }
+};
+
+export const REFERRAL_DISCOUNT_AMOUNT = 20000;
+
+export function getCustomerReferralCode(customer) {
+  if (!customer) return "-";
+  if (customer.referralCode) return String(customer.referralCode).toUpperCase();
+  const digits = String(customer.ticketId || customer.subscriptionId || "").replace(/[^0-9]/g, "");
+  return digits ? `ASH-REF-${digits}` : "ASH-REF-VIP";
+}
+
+export function getCustomerReferralCredits(customer, transactions = []) {
+  if (!customer) return { earned: 0, used: 0, remaining: 0, remainingRp: 0 };
+  const earned = Number(customer.referralRewardCount || 0);
+  const used = (Array.isArray(transactions) ? transactions : []).filter(
+    t => ["paid", "lunas", "settlement", "completed"].includes(String(t.status || "").toLowerCase()) && Number(t.referralDiscount || 0) > 0
+  ).length;
+  const remaining = Math.max(0, earned - used);
+  return {
+    earned,
+    used,
+    remaining,
+    remainingRp: remaining * REFERRAL_DISCOUNT_AMOUNT
+  };
+}
+
+export const DEFAULT_COVERAGE_AREAS = [
+  { id: "cov-mataram", areaName: "Mataram & Selaparang", status: "tersedia", note: "Sinyal Penuh AirPro • Pasang 1x24 Jam" },
+  { id: "cov-ampenan", areaName: "Ampenan & Sekarbela", status: "tersedia", note: "Tercover Pemancar Utama" },
+  { id: "cov-cakra", areaName: "Cakranegara & Sandubaya", status: "tersedia", note: "Tersedia Paket 100-200 Mbps" },
+  { id: "cov-batulayar", areaName: "Batu Layar & Senggigi", status: "terbatas", note: "Slot Pemancar Terbatas" },
+  { id: "cov-gerung", areaName: "Gerung & Kediri (Lobar)", status: "terbatas", note: "Survey Titik Lokasi Cepat" },
+  { id: "cov-praya", areaName: "Praya & Sekitarnya", status: "segera", note: "Pemasangan Tower Baru Segera Hadir" }
+];
+
+const DEFAULT_NET_STATUS = {
+  status: "normal",
+  title: "Semua Area Beroperasi Normal",
+  area: "Seluruh Area Ashtatic",
+  message: "Jaringan Wifi AirPro dalam kondisi optimal dan stabil.",
+  eta: ""
+};
+
+export async function getNetworkStatus() {
+  if (isFirestoreAvailable && db) {
+    try {
+      const snap = await getDoc(doc(db, "settings", "network_status"));
+      if (snap.exists()) return { ...DEFAULT_NET_STATUS, ...snap.data() };
+    } catch {}
+  }
+  try {
+    const res = await fetch("/api/network-status");
+    if (res.ok && (res.headers.get("content-type") || "").includes("application/json")) {
+      const json = await res.json();
+      if (json?.success && json.data) return { ...DEFAULT_NET_STATUS, ...json.data };
+    }
+  } catch {}
+  return { ...DEFAULT_NET_STATUS };
+}
+
+export async function saveNetworkStatus(statusObj, adminToken = "") {
+  const payload = {
+    status: ["normal", "maintenance", "outage"].includes(statusObj?.status) ? statusObj.status : "normal",
+    title: String(statusObj?.title || "Informasi Jaringan"),
+    area: String(statusObj?.area || "Seluruh Area"),
+    message: String(statusObj?.message || ""),
+    eta: String(statusObj?.eta || ""),
+    updatedAt: new Date().toISOString()
+  };
+
+  let fsOk = false;
+  let srvOk = false;
+  if (isFirestoreAvailable && db) {
+    try {
+      await setDoc(doc(db, "settings", "network_status"), payload, { merge: true });
+      fsOk = true;
+    } catch {}
+  }
+  try {
+    const res = await fetch("/api/admin/network-status", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${adminToken}`
+      },
+      body: JSON.stringify(payload)
+    });
+    if (res.ok) srvOk = true;
+  } catch {}
+  return { success: fsOk || srvOk, data: payload };
+}
+
+export function subscribeNetworkStatus(onChange) {
+  getNetworkStatus().then(st => {
+    if (typeof onChange === "function") onChange(st);
+  });
+  if (isFirestoreAvailable && db) {
+    try {
+      return onSnapshot(doc(db, "settings", "network_status"), (snap) => {
+        if (snap.exists() && typeof onChange === "function") {
+          onChange({ ...DEFAULT_NET_STATUS, ...snap.data() });
+        }
+      });
+    } catch {}
+  }
+  return () => {};
+}
+
+export function mountNetworkStatusBanner(containerId) {
+  const el = document.getElementById(containerId);
+  if (!el) return () => {};
+  return subscribeNetworkStatus((st) => {
+    const mode = String(st?.status || "normal").toLowerCase();
+    if (mode === "normal") {
+      el.classList.add("hidden");
+      el.innerHTML = "";
+      return;
+    }
+    const isOutage = mode === "outage";
+    const borderCls = isOutage ? "bg-rose-950/80 border-rose-500 text-rose-100" : "bg-amber-950/75 border-amber-500 text-amber-100";
+    const badgeCls = isOutage ? "bg-rose-500 text-white" : "bg-amber-400 text-slate-950";
+    const iconCls = isOutage ? "fa-triangle-exclamation text-rose-400" : "fa-screwdriver-wrench text-amber-400";
+    const esc = (v) => String(v || "").replace(/[&<>"']/g, s => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[s]));
+
+    el.className = `p-3.5 sm:p-4 rounded-2xl border-2 ${borderCls} flex items-start gap-3 text-xs shadow-lg mb-5 animate-fade-in`;
+    el.innerHTML = `
+      <div class="w-9 h-9 rounded-xl bg-black/30 border border-white/15 flex items-center justify-center text-base shrink-0 mt-0.5">
+        <i class="fa-solid ${iconCls}"></i>
+      </div>
+      <div class="space-y-1 flex-grow min-w-0">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${badgeCls}">${isOutage ? "Gangguan Massal" : "Pemeliharaan Jaringan"}</span>
+          <span class="font-bold text-white">${esc(st.title)}</span>
+        </div>
+        <div class="text-[11px] opacity-90 leading-relaxed">${esc(st.message)}</div>
+        <div class="text-[10px] font-mono opacity-80 flex flex-wrap gap-3 pt-0.5">
+          <span><i class="fa-solid fa-location-dot mr-1"></i>Area: ${esc(st.area || "Semua Area")}</span>
+          ${st.eta ? `<span><i class="fa-regular fa-clock mr-1"></i>Estimasi Selesai: ${esc(st.eta)}</span>` : ""}
+        </div>
+      </div>
+    `;
+    el.classList.remove("hidden");
+  });
+}
+
+export async function getCoverageAreas() {
+  if (isFirestoreAvailable && db) {
+    try {
+      const snap = await getDoc(doc(db, "settings", "coverage_areas"));
+      if (snap.exists() && Array.isArray(snap.data()?.areas)) {
+        return snap.data().areas;
+      }
+    } catch {}
+  }
+  try {
+    const res = await fetch("/api/coverage");
+    if (res.ok && (res.headers.get("content-type") || "").includes("application/json")) {
+      const json = await res.json();
+      if (json?.success && Array.isArray(json.areas)) return json.areas;
+    }
+  } catch {}
+  return [...DEFAULT_COVERAGE_AREAS];
+}
+
+export async function saveCoverageAreas(areas, adminToken = "") {
+  const cleanAreas = Array.isArray(areas) ? areas : [];
+  let fsOk = false;
+  let srvOk = false;
+  if (isFirestoreAvailable && db) {
+    try {
+      await setDoc(doc(db, "settings", "coverage_areas"), {
+        areas: cleanAreas,
+        updatedAt: new Date().toISOString()
+      }, { merge: true });
+      fsOk = true;
+    } catch {}
+  }
+  try {
+    const res = await fetch("/api/admin/coverage", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ areas: cleanAreas })
+    });
+    if (res.ok) srvOk = true;
+  } catch {}
+  return { success: fsOk || srvOk, areas: cleanAreas };
+}
+
+export async function submitPackageChangeRequest(ticketId, upgradeObj) {
+  const cleanTicket = String(ticketId || "").toUpperCase();
+  if (!cleanTicket || !upgradeObj) return { success: false };
+  const payload = {
+    ...upgradeObj,
+    status: "pending",
+    requestedAt: new Date().toISOString()
+  };
+
+  let fsOk = false;
+  let srvOk = false;
+  if (isFirestoreAvailable && db) {
+    try {
+      await updateDoc(doc(db, "registrations", cleanTicket), {
+        pendingPackageChange: payload,
+        updatedAt: new Date().toISOString()
+      });
+      fsOk = true;
+    } catch {}
+  }
+  try {
+    const res = await fetch("/api/account/upgrade-package", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ticketId: cleanTicket, upgradeRequest: payload })
+    });
+    if (res.ok) srvOk = true;
+  } catch {}
+  return { success: fsOk || srvOk, upgradeRequest: payload };
+}
+
+export async function resolvePackageChangeRequest(ticketId, upgradeObj, approve, adminNote = "", adminToken = "") {
+  const cleanTicket = String(ticketId || "").toUpperCase();
+  const nextReq = {
+    ...(upgradeObj || {}),
+    status: approve ? "approved" : "rejected",
+    resolvedAt: new Date().toISOString(),
+    adminNote: String(adminNote || "")
+  };
+
+  const fsUpdate = {
+    pendingPackageChange: nextReq,
+    updatedAt: new Date().toISOString()
+  };
+  if (approve && upgradeObj?.targetPackageId) {
+    fsUpdate.packageId = upgradeObj.targetPackageId;
+    fsUpdate.packageName = upgradeObj.targetPackageName;
+    fsUpdate.packageSpeed = upgradeObj.targetPackageSpeed;
+    fsUpdate.packagePrice = Number(upgradeObj.targetPackagePrice || 180000);
+  }
+
+  let fsOk = false;
+  let srvOk = false;
+  if (isFirestoreAvailable && db) {
+    try {
+      await updateDoc(doc(db, "registrations", cleanTicket), fsUpdate);
+      fsOk = true;
+    } catch {}
+  }
+  try {
+    const res = await fetch(`/api/admin/upgrades/${encodeURIComponent(cleanTicket)}`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ approve: Boolean(approve), adminNote })
+    });
+    if (res.ok) srvOk = true;
+  } catch {}
+  return { success: fsOk || srvOk, fsUpdate };
+}
+
+export async function grantReferralReward(referredTicketId, referrerCustomer, adminToken = "") {
+  const refTicket = String(referrerCustomer?.ticketId || "").toUpperCase();
+  const childTicket = String(referredTicketId || "").toUpperCase();
+  if (!refTicket || !childTicket) return { success: false };
+
+  const nextCount = Number(referrerCustomer?.referralRewardCount || 0) + 1;
+  const nowIso = new Date().toISOString();
+  let fsOk = false;
+  let srvOk = false;
+
+  if (isFirestoreAvailable && db) {
+    try {
+      await Promise.all([
+        updateDoc(doc(db, "registrations", refTicket), {
+          referralRewardCount: nextCount,
+          updatedAt: nowIso
+        }),
+        updateDoc(doc(db, "registrations", childTicket), {
+          referralRewardGrantedFor: true,
+          updatedAt: nowIso
+        })
+      ]);
+      fsOk = true;
+    } catch {}
+  }
+
+  try {
+    const res = await fetch("/api/admin/referral/grant", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ referredTicketId: childTicket, referrerTicketId: refTicket })
+    });
+    if (res.ok) srvOk = true;
+  } catch {}
+
+  return { success: fsOk || srvOk, nextCount };
 }

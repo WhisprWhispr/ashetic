@@ -8,8 +8,15 @@ import dns from "dns/promises";
 import { exec } from "child_process";
 import { promisify } from "util";
 import { fileURLToPath } from "url";
+import crypto from "crypto";
 import dotenv from "dotenv";
-import { sendPaymentSuccessEmail } from "./lib/resend-mailer.js";
+import {
+  sendPaymentSuccessEmail,
+  sendPaymentReminderEmail,
+  sendNewRegistrationEmail,
+  sendNetworkReportEmail
+} from "./lib/resend-mailer.js";
+import { verifyFirebaseIdToken } from "./lib/firebase-auth.js";
 
 const execAsync = promisify(exec);
 
@@ -24,10 +31,14 @@ const ADMIN_PIN = process.env.ADMIN_PIN || "ashtatic2026";
 const BORDERPAY_API_KEY = process.env.BORDERPAY_API_KEY || "";
 const BORDERPAY_WEBHOOK_TOKEN = process.env.BORDERPAY_WEBHOOK_TOKEN || "";
 const BORDERPAY_BASE_URL = "https://borderpay.id/api/v1";
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || "ashetic-93d32";
 const QRIS_OPEN_TIMESTAMP = new Date("2027-03-01T00:00:00+07:00").getTime();
 const DATA_FILE = path.join(__dirname, "data", "registrations.json");
 const REPORTS_FILE = path.join(__dirname, "data", "reports.json");
 const PAYMENTS_FILE = path.join(__dirname, "data", "payments.json");
+const WIFI_SYNC_CONFIG_FILE = path.join(__dirname, "data", "wifi-cloud-sync.json");
+const NETWORK_STATUS_FILE = path.join(__dirname, "data", "network-status.json");
+const COVERAGE_AREAS_FILE = path.join(__dirname, "data", "coverage-areas.json");
 
 // Middlewares
 app.use(cors());
@@ -127,15 +138,26 @@ function normalizePhoneDigits(phone) {
   return digits;
 }
 
-// Helper: Validasi Admin Token
-function verifyAdmin(req, res, next) {
+// Helper: Validasi Admin Token (Wajib Login Email/Sandi Terdaftar atau Token Admin)
+async function verifyAdmin(req, res, next) {
   const authHeader = req.headers.authorization;
   const token = authHeader ? authHeader.replace("Bearer ", "").trim() : "";
 
-  if (token === ADMIN_PIN) {
+  if (!token) {
+    return res.status(401).json({ success: false, message: "Akses ditolak: Silakan login Admin dengan Email & Kata Sandi terdaftar." });
+  }
+
+  const verifiedUser = await verifyFirebaseIdToken(token);
+  if (verifiedUser) {
+    req.adminUser = verifiedUser;
     return next();
   }
-  return res.status(401).json({ success: false, message: "Akses ditolak: PIN / Token Admin tidak valid." });
+
+  if (ADMIN_PIN && token === ADMIN_PIN) {
+    return next();
+  }
+
+  return res.status(401).json({ success: false, message: "Akses ditolak: Sesi login Admin tidak valid atau sudah kedaluwarsa." });
 }
 
 // ========================================================
@@ -164,7 +186,9 @@ app.post("/api/register", async (req, res) => {
       status,
       statusLabel,
       technician,
-      adminNotes
+      adminNotes,
+      referralCode,
+      referredByCode
     } = req.body;
 
     if (!fullName || !phone || !address) {
@@ -175,10 +199,15 @@ app.post("/api/register", async (req, res) => {
     }
 
     const newTicketId = ticketId || `ASH-${new Date().getFullYear().toString().slice(-2)}${(new Date().getMonth() + 1).toString().padStart(2, '0')}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const ticketDigits = newTicketId.replace(/[^0-9]/g, "");
 
     const newRecord = {
       ticketId: newTicketId,
-      subscriptionId: subscriptionId || `ASH-SUB-${newTicketId.replace(/[^0-9]/g, '')}`,
+      subscriptionId: subscriptionId || `ASH-SUB-${ticketDigits}`,
+      referralCode: referralCode || `ASH-REF-${ticketDigits}`,
+      referredByCode: String(referredByCode || "").trim().toUpperCase(),
+      referralRewardCount: 0,
+      referralRewardGrantedFor: false,
       fullName,
       phone,
       email: email || "-",
@@ -206,6 +235,9 @@ app.post("/api/register", async (req, res) => {
     // Prepend to top
     currentList.unshift(newRecord);
     await saveRegistrations(currentList);
+
+    // Kirim notifikasi email ke Admin via Resend secara non-blocking
+    sendNewRegistrationEmail(newRecord).catch(e => console.warn("Reg email warn:", e.message));
 
     console.log(`[REGISTRASI BARU] Tiket: ${newTicketId} | Pemohon: ${fullName} | Telp: ${phone}`);
 
@@ -784,6 +816,221 @@ app.post("/api/router/sync-devices", async (req, res) => {
   }
 });
 
+// 2i. Sinkronisasi Real-Time Perangkat WiFi Lokal -> Cloud Firestore (Untuk Netlify Live View)
+async function readWifiCloudSyncConfig() {
+  try {
+    const raw = await fs.readFile(WIFI_SYNC_CONFIG_FILE, "utf-8");
+    const parsed = JSON.parse(raw);
+    return {
+      enabled: Boolean(parsed.enabled),
+      ticketId: String(parsed.ticketId || "").trim().toUpperCase(),
+      subscriptionId: String(parsed.subscriptionId || "").trim().toUpperCase(),
+      intervalMs: Math.max(5000, Number(parsed.intervalMs) || 10000),
+      lastSyncedAt: parsed.lastSyncedAt || null,
+      lastDeviceCount: Number(parsed.lastDeviceCount || 0)
+    };
+  } catch {
+    return { enabled: false, ticketId: "", subscriptionId: "", intervalMs: 10000, lastSyncedAt: null, lastDeviceCount: 0 };
+  }
+}
+
+async function saveWifiCloudSyncConfig(cfg) {
+  await fs.mkdir(path.dirname(WIFI_SYNC_CONFIG_FILE), { recursive: true });
+  await fs.writeFile(WIFI_SYNC_CONFIG_FILE, JSON.stringify(cfg, null, 2), "utf-8");
+}
+
+function toFirestoreValue(val) {
+  if (val === null || val === undefined) return { nullValue: null };
+  if (typeof val === "boolean") return { booleanValue: val };
+  if (typeof val === "number") {
+    return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+  }
+  if (Array.isArray(val)) {
+    return { arrayValue: { values: val.map(toFirestoreValue) } };
+  }
+  if (typeof val === "object") {
+    const fields = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (v !== undefined) fields[k] = toFirestoreValue(v);
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(val) };
+}
+
+function fromFirestoreValue(v) {
+  if (!v || typeof v !== "object") return null;
+  if ("stringValue" in v) return v.stringValue;
+  if ("booleanValue" in v) return v.booleanValue;
+  if ("integerValue" in v) return Number(v.integerValue);
+  if ("doubleValue" in v) return Number(v.doubleValue);
+  if ("arrayValue" in v) return (v.arrayValue?.values || []).map(fromFirestoreValue);
+  if ("mapValue" in v) {
+    const out = {};
+    for (const [k, fv] of Object.entries(v.mapValue?.fields || {})) {
+      out[k] = fromFirestoreValue(fv);
+    }
+    return out;
+  }
+  return null;
+}
+
+async function fetchExistingSavedDevicesFromCloud(ticketId) {
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/registrations/${encodeURIComponent(ticketId)}`;
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    const docJson = await res.json();
+    const rawArr = fromFirestoreValue(docJson?.fields?.wifiDevices);
+    return Array.isArray(rawArr) ? rawArr : [];
+  } catch {
+    return [];
+  }
+}
+
+let isCloudSyncRunning = false;
+async function runWifiCloudSyncOnce(ticketIdOverride = null) {
+  if (isCloudSyncRunning) return { skipped: true };
+  isCloudSyncRunning = true;
+  try {
+    const cfg = await readWifiCloudSyncConfig();
+    const targetTicket = (ticketIdOverride || cfg.ticketId || "").trim().toUpperCase();
+    if (!targetTicket) return { success: false, message: "ticketId target sinkronisasi belum diatur." };
+
+    const scanResult = await scanLocalNetworkDevices(true);
+    const liveClients = (scanResult.devices || []).filter(d => !d.isGateway);
+
+    // Ambil status blokir/nama kustom yang sudah ada di Firestore atau lokal agar tidak tertimpa
+    const [cloudSaved, localList] = await Promise.all([
+      fetchExistingSavedDevicesFromCloud(targetTicket),
+      readRegistrations()
+    ]);
+    const localIdx = localList.findIndex(r => String(r.ticketId || "").toUpperCase() === targetTicket);
+    const existingSaved = cloudSaved.length > 0
+      ? cloudSaved
+      : (localIdx !== -1 && Array.isArray(localList[localIdx].wifiDevices) ? localList[localIdx].wifiDevices : []);
+
+    const byMac = new Map();
+    const byIp = new Map();
+    for (const s of existingSaved) {
+      if (s?.mac) byMac.set(String(s.mac).toUpperCase(), s);
+      if (s?.ip) byIp.set(String(s.ip), s);
+    }
+
+    const syncedAt = scanResult.scannedAt || new Date().toISOString();
+    const mergedDevices = liveClients.map(live => {
+      const saved = (live.mac && byMac.get(live.mac.toUpperCase())) || (live.ip && byIp.get(live.ip));
+      const isBlocked = Boolean(saved && (saved.status === "Diblokir" || saved.status === "blocked" || saved.blocked === true));
+      return {
+        id: saved?.id || live.id,
+        name: saved?.customName || (saved?.name && !saved.name.startsWith("Perangkat ") ? saved.name : live.name),
+        type: live.type || "smartphone",
+        ip: live.ip,
+        mac: live.mac,
+        frequency: live.frequency || "",
+        status: isBlocked ? "Diblokir" : "Aktif",
+        blocked: isBlocked,
+        isHost: Boolean(live.isHost),
+        isLiveDetected: true,
+        lastSeen: syncedAt
+      };
+    });
+
+    // Update local registrations.json bila ada tiketnya
+    if (localIdx !== -1) {
+      localList[localIdx].wifiDevices = mergedDevices;
+      localList[localIdx].wifiSyncUpdatedAt = syncedAt;
+      localList[localIdx].wifiSyncSource = "local-pc-arp-sync";
+      localList[localIdx].updatedAt = syncedAt;
+      await saveRegistrations(localList);
+    }
+
+    // Push ke Firestore REST API agar Netlify (ashtatic.netlify.app) ikut real-time
+    const fsUrl = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/registrations/${encodeURIComponent(targetTicket)}?updateMask.fieldPaths=wifiDevices&updateMask.fieldPaths=wifiSyncUpdatedAt&updateMask.fieldPaths=wifiSyncSource&updateMask.fieldPaths=wifiSubnet`;
+    const fsRes = await fetch(fsUrl, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fields: {
+          wifiDevices: toFirestoreValue(mergedDevices),
+          wifiSyncUpdatedAt: toFirestoreValue(syncedAt),
+          wifiSyncSource: toFirestoreValue("local-pc-arp-sync"),
+          wifiSubnet: toFirestoreValue(scanResult.subnet || "LAN")
+        }
+      })
+    });
+
+    const cloudSynced = fsRes.ok;
+    if (cfg.ticketId === targetTicket) {
+      await saveWifiCloudSyncConfig({
+        ...cfg,
+        lastSyncedAt: syncedAt,
+        lastDeviceCount: mergedDevices.length
+      });
+    }
+
+    return {
+      success: true,
+      cloudSynced,
+      ticketId: targetTicket,
+      count: mergedDevices.length,
+      syncedAt,
+      devices: mergedDevices
+    };
+  } catch (err) {
+    console.warn("⚠️ WiFi Cloud Sync warning:", err.message);
+    return { success: false, message: err.message };
+  } finally {
+    isCloudSyncRunning = false;
+  }
+}
+
+app.get("/api/wifi/cloud-sync", async (req, res) => {
+  const cfg = await readWifiCloudSyncConfig();
+  return res.json({ success: true, config: cfg });
+});
+
+app.post("/api/wifi/cloud-sync", verifyAdmin, async (req, res) => {
+  try {
+    const { enabled, ticketId, subscriptionId, syncNow } = req.body || {};
+    const prev = await readWifiCloudSyncConfig();
+    const nextCfg = {
+      enabled: enabled !== undefined ? Boolean(enabled) : prev.enabled,
+      ticketId: ticketId !== undefined ? String(ticketId || "").trim().toUpperCase() : prev.ticketId,
+      subscriptionId: subscriptionId !== undefined ? String(subscriptionId || "").trim().toUpperCase() : prev.subscriptionId,
+      intervalMs: prev.intervalMs || 10000,
+      lastSyncedAt: prev.lastSyncedAt,
+      lastDeviceCount: prev.lastDeviceCount || 0
+    };
+    await saveWifiCloudSyncConfig(nextCfg);
+
+    let syncResult = null;
+    if (syncNow || (nextCfg.enabled && nextCfg.ticketId)) {
+      syncResult = await runWifiCloudSyncOnce(nextCfg.ticketId);
+    }
+
+    const latestCfg = await readWifiCloudSyncConfig();
+    return res.json({ success: true, config: latestCfg, syncResult });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// 2j. Speed Test Mini & Ping Probe Real-Time (Untuk Pelanggan di Menu WiFi & Lapor)
+app.get("/api/network/ping", (req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.json({ ok: true, serverTime: Date.now() });
+});
+
+app.get("/api/network/speedtest", (req, res) => {
+  const reqBytes = parseInt(req.query.bytes || "2097152", 10);
+  const size = Math.max(262144, Math.min(isNaN(reqBytes) ? 2097152 : reqBytes, 4194304));
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.setHeader("Content-Type", "application/octet-stream");
+  res.setHeader("Content-Length", String(size));
+  res.send(crypto.randomBytes(size));
+});
+
 // 3. Admin: Ambil Semua Registrasi (GET /api/admin/registrations)
 app.get("/api/admin/registrations", verifyAdmin, async (req, res) => {
   try {
@@ -829,6 +1076,27 @@ app.put("/api/admin/update-status/:ticketId", verifyAdmin, async (req, res) => {
   } catch (error) {
     console.error("API Update status error:", error);
     return res.status(500).json({ success: false, message: "Gagal memperbarui status." });
+  }
+});
+
+// 4b. Admin: Update Status Isolir Sementara Pelanggan (PUT /api/admin/isolation/:ticketId)
+app.put("/api/admin/isolation/:ticketId", verifyAdmin, async (req, res) => {
+  try {
+    const ticketId = req.params.ticketId;
+    const { isolated, isolationReason } = req.body || {};
+    const list = await readRegistrations();
+    const index = list.findIndex(d => d.ticketId === ticketId);
+    if (index === -1) {
+      return res.status(404).json({ success: false, message: "Pelanggan tidak ditemukan." });
+    }
+    list[index].isolated = Boolean(isolated);
+    list[index].isolationReason = isolationReason || (isolated ? "Tunggakan melewati jatuh tempo tanggal 15" : "");
+    list[index].isolationUpdatedAt = new Date().toISOString();
+    list[index].updatedAt = new Date().toISOString();
+    await saveRegistrations(list);
+    return res.json({ success: true, data: list[index] });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: "Gagal memperbarui status isolir." });
   }
 });
 
@@ -883,7 +1151,8 @@ app.post("/api/reports/submit", async (req, res) => {
       description,
       urgency,
       customSSID,
-      customPassword
+      customPassword,
+      speedTestResult
     } = req.body;
 
     if (!phone || !category) {
@@ -896,7 +1165,7 @@ app.post("/api/reports/submit", async (req, res) => {
     const yy = new Date().getFullYear().toString().slice(-2);
     const mm = (new Date().getMonth() + 1).toString().padStart(2, "0");
     const rand = Math.floor(1000 + Math.random() * 9000);
-    const reportId = `ASH-LPR-${yy}${mm}-${rand}`;
+    const reportId = req.body.reportId || `ASH-LPR-${yy}${mm}-${rand}`;
 
     const newReport = {
       reportId,
@@ -913,6 +1182,7 @@ app.post("/api/reports/submit", async (req, res) => {
       adminNotes: "",
       customSSID: customSSID || "",
       customPassword: customPassword || "",
+      speedTestResult: speedTestResult || null,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
@@ -920,6 +1190,9 @@ app.post("/api/reports/submit", async (req, res) => {
     const reports = await readReports();
     reports.unshift(newReport);
     await saveReports(reports);
+
+    // Kirim notifikasi email ke Admin via Resend secara non-blocking
+    sendNetworkReportEmail(newReport).catch(e => console.warn("Report email warn:", e.message));
 
     return res.status(201).json({
       success: true,
@@ -1271,6 +1544,181 @@ app.post("/api/payment/notify-email", async (req, res) => {
   }
 });
 
+// 6c-3. Admin: Kirim Email Pengingat Tagihan via Resend (POST /api/billing/send-reminder)
+app.post("/api/billing/send-reminder", verifyAdmin, async (req, res) => {
+  try {
+    const reminder = req.body || {};
+    if (!reminder.fullName) {
+      return res.status(400).json({ success: false, error: "Data pelanggan wajib diisi." });
+    }
+    const emailRes = await sendPaymentReminderEmail(reminder);
+    return res.status(emailRes.success ? 200 : 500).json(emailRes);
+  } catch (err) {
+    console.error("Billing reminder email error:", err);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6c-4. Fallback Email Notifikasi Pendaftaran Baru & Laporan Gangguan (Untuk Mode Cloud)
+app.post("/api/notify/registration", async (req, res) => {
+  try {
+    const reg = req.body || {};
+    if (!reg.ticketId) return res.status(400).json({ success: false, error: "ticketId wajib diisi." });
+    const emailRes = await sendNewRegistrationEmail(reg);
+    return res.status(emailRes.success ? 200 : 500).json(emailRes);
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post("/api/notify/report", async (req, res) => {
+  try {
+    const rep = req.body || {};
+    if (!rep.reportId) return res.status(400).json({ success: false, error: "reportId wajib diisi." });
+    const emailRes = await sendNetworkReportEmail(rep);
+    return res.status(emailRes.success ? 200 : 500).json(emailRes);
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ========================================================
+// FITUR #1, #3, #6, #7: STATUS JARINGAN, COVERAGE AREA, UPGRADE PAKET & REFERRAL
+// ========================================================
+const DEFAULT_NETWORK_STATUS = {
+  status: "normal",
+  title: "Semua Area Beroperasi Normal",
+  area: "Seluruh Area Ashtatic",
+  message: "Jaringan Wifi AirPro dalam kondisi optimal dan stabil.",
+  eta: "",
+  updatedAt: new Date().toISOString()
+};
+
+const DEFAULT_COVERAGE_AREAS = [
+  { id: "cov-mataram", areaName: "Mataram & Selaparang", status: "tersedia", note: "Sinyal Penuh AirPro • Pasang 1x24 Jam" },
+  { id: "cov-ampenan", areaName: "Ampenan & Sekarbela", status: "tersedia", note: "Tercover Pemancar Utama" },
+  { id: "cov-cakra", areaName: "Cakranegara & Sandubaya", status: "tersedia", note: "Tersedia Paket 100-200 Mbps" },
+  { id: "cov-batulayar", areaName: "Batu Layar & Senggigi", status: "terbatas", note: "Slot Pemancar Terbatas" },
+  { id: "cov-gerung", areaName: "Gerung & Kediri (Lobar)", status: "terbatas", note: "Survey Titik Lokasi Cepat" },
+  { id: "cov-prayalobar", areaName: "Praya & Sekitarnya", status: "segera", note: "Pemasangan Tower Baru Segera Hadir" }
+];
+
+async function readJsonSafe(filePath, defaultVal) {
+  try {
+    const raw = await fs.readFile(filePath, "utf-8");
+    return JSON.parse(raw);
+  } catch {
+    return defaultVal;
+  }
+}
+
+app.get("/api/network-status", async (req, res) => {
+  const data = await readJsonSafe(NETWORK_STATUS_FILE, DEFAULT_NETWORK_STATUS);
+  return res.json({ success: true, data });
+});
+
+app.post("/api/admin/network-status", verifyAdmin, async (req, res) => {
+  try {
+    const { status, title, area, message, eta } = req.body || {};
+    const payload = {
+      status: ["normal", "maintenance", "outage"].includes(status) ? status : "normal",
+      title: String(title || "Info Status Jaringan"),
+      area: String(area || "Seluruh Area"),
+      message: String(message || ""),
+      eta: String(eta || ""),
+      updatedAt: new Date().toISOString()
+    };
+    await fs.mkdir(path.dirname(NETWORK_STATUS_FILE), { recursive: true });
+    await fs.writeFile(NETWORK_STATUS_FILE, JSON.stringify(payload, null, 2), "utf-8");
+    return res.json({ success: true, data: payload });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get("/api/coverage", async (req, res) => {
+  const areas = await readJsonSafe(COVERAGE_AREAS_FILE, DEFAULT_COVERAGE_AREAS);
+  return res.json({ success: true, areas });
+});
+
+app.post("/api/admin/coverage", verifyAdmin, async (req, res) => {
+  try {
+    const { areas } = req.body || {};
+    if (!Array.isArray(areas)) return res.status(400).json({ success: false, message: "Array areas wajib diisi." });
+    await fs.mkdir(path.dirname(COVERAGE_AREAS_FILE), { recursive: true });
+    await fs.writeFile(COVERAGE_AREAS_FILE, JSON.stringify(areas, null, 2), "utf-8");
+    return res.json({ success: true, areas });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post("/api/account/upgrade-package", async (req, res) => {
+  try {
+    const { ticketId, upgradeRequest } = req.body || {};
+    if (!ticketId || !upgradeRequest) {
+      return res.status(400).json({ success: false, message: "ticketId dan upgradeRequest wajib diisi." });
+    }
+    const list = await readRegistrations();
+    const idx = list.findIndex(r => String(r.ticketId || "").toUpperCase() === String(ticketId).toUpperCase());
+    if (idx === -1) return res.status(404).json({ success: false, message: "Akun pelanggan tidak ditemukan." });
+    list[idx].pendingPackageChange = upgradeRequest;
+    list[idx].updatedAt = new Date().toISOString();
+    await saveRegistrations(list);
+    return res.json({ success: true, data: list[idx] });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.put("/api/admin/upgrades/:ticketId", verifyAdmin, async (req, res) => {
+  try {
+    const ticketId = String(req.params.ticketId || "").toUpperCase();
+    const { approve, adminNote } = req.body || {};
+    const list = await readRegistrations();
+    const idx = list.findIndex(r => String(r.ticketId || "").toUpperCase() === ticketId);
+    if (idx === -1) return res.status(404).json({ success: false, message: "Pelanggan tidak ditemukan." });
+    const reqObj = list[idx].pendingPackageChange || {};
+    if (approve && reqObj.targetPackageId) {
+      list[idx].packageId = reqObj.targetPackageId;
+      list[idx].packageName = reqObj.targetPackageName;
+      list[idx].packageSpeed = reqObj.targetPackageSpeed;
+      list[idx].packagePrice = Number(reqObj.targetPackagePrice || list[idx].packagePrice);
+    }
+    list[idx].pendingPackageChange = {
+      ...reqObj,
+      status: approve ? "approved" : "rejected",
+      resolvedAt: new Date().toISOString(),
+      adminNote: String(adminNote || "")
+    };
+    list[idx].updatedAt = new Date().toISOString();
+    await saveRegistrations(list);
+    return res.json({ success: true, data: list[idx] });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post("/api/admin/referral/grant", verifyAdmin, async (req, res) => {
+  try {
+    const { referredTicketId, referrerTicketId } = req.body || {};
+    const list = await readRegistrations();
+    const refIdx = list.findIndex(r => String(r.ticketId || "").toUpperCase() === String(referrerTicketId || "").toUpperCase());
+    const childIdx = list.findIndex(r => String(r.ticketId || "").toUpperCase() === String(referredTicketId || "").toUpperCase());
+    if (refIdx === -1) return res.status(404).json({ success: false, message: "Akun pengajak referral tidak ditemukan." });
+    list[refIdx].referralRewardCount = Number(list[refIdx].referralRewardCount || 0) + 1;
+    list[refIdx].updatedAt = new Date().toISOString();
+    if (childIdx !== -1) {
+      list[childIdx].referralRewardGrantedFor = true;
+      list[childIdx].updatedAt = new Date().toISOString();
+    }
+    await saveRegistrations(list);
+    return res.json({ success: true, referrer: list[refIdx] });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // 6d. Webhook BorderPay (POST /api/payment/webhook)
 app.post("/api/payment/webhook", async (req, res) => {
   try {
@@ -1460,4 +1908,16 @@ app.listen(PORT, () => {
   console.log(`🔒 Panel Admin   : http://localhost:${PORT}/admin (PIN: ${ADMIN_PIN})`);
   console.log(`⚡ Slogan        : Koneksi Cepat, Aktivitas Tanpa Batas!`);
   console.log(`=======================================================`);
+
+  // Jalankan Sinkronisasi WiFi Live ke Cloud Firestore setiap 10 detik jika diaktifkan admin
+  setInterval(async () => {
+    try {
+      const cfg = await readWifiCloudSyncConfig();
+      if (cfg.enabled && cfg.ticketId) {
+        await runWifiCloudSyncOnce(cfg.ticketId);
+      }
+    } catch {
+      // Abaikan error periodik agar server tetap stabil
+    }
+  }, 10000);
 });
