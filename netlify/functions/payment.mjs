@@ -166,8 +166,8 @@ export default async (req) => {
 
       const emailRes = await sendPaymentSuccessEmail(payment, {
         apiKey: process.env.RESEND_API_KEY || "",
-        fromEmail: process.env.RESEND_FROM_EMAIL || "Ashtatic Internet Solution <onboarding@resend.dev>",
-        toEmail: process.env.ADMIN_NOTIFY_EMAIL || "ridhosandhika18022022@gmail.com"
+        fromEmail: process.env.RESEND_FROM_EMAIL || "",
+        toEmail: process.env.ADMIN_NOTIFY_EMAIL || ""
       });
 
       return new Response(JSON.stringify(emailRes), {
@@ -198,8 +198,8 @@ export default async (req) => {
 
       const emailRes = await sendPaymentReminderEmail(reminder, {
         apiKey: process.env.RESEND_API_KEY || "",
-        fromEmail: process.env.RESEND_FROM_EMAIL || "Ashtatic Internet Solution <onboarding@resend.dev>",
-        adminEmail: process.env.ADMIN_NOTIFY_EMAIL || "ridhosandhika18022022@gmail.com"
+        fromEmail: process.env.RESEND_FROM_EMAIL || "",
+        adminEmail: process.env.ADMIN_NOTIFY_EMAIL || ""
       });
 
       return new Response(JSON.stringify(emailRes), {
@@ -216,8 +216,8 @@ export default async (req) => {
       }
       const emailRes = await sendNewRegistrationEmail(reg, {
         apiKey: process.env.RESEND_API_KEY || "",
-        fromEmail: process.env.RESEND_FROM_EMAIL || "Ashtatic Internet Solution <onboarding@resend.dev>",
-        toEmail: process.env.ADMIN_NOTIFY_EMAIL || "ridhosandhika18022022@gmail.com"
+        fromEmail: process.env.RESEND_FROM_EMAIL || "",
+        toEmail: process.env.ADMIN_NOTIFY_EMAIL || ""
       });
       return new Response(JSON.stringify(emailRes), { status: emailRes.success ? 200 : 500, headers: corsHeaders });
     }
@@ -230,8 +230,8 @@ export default async (req) => {
       }
       const emailRes = await sendNetworkReportEmail(rep, {
         apiKey: process.env.RESEND_API_KEY || "",
-        fromEmail: process.env.RESEND_FROM_EMAIL || "Ashtatic Internet Solution <onboarding@resend.dev>",
-        toEmail: process.env.ADMIN_NOTIFY_EMAIL || "ridhosandhika18022022@gmail.com"
+        fromEmail: process.env.RESEND_FROM_EMAIL || "",
+        toEmail: process.env.ADMIN_NOTIFY_EMAIL || ""
       });
       return new Response(JSON.stringify(emailRes), { status: emailRes.success ? 200 : 500, headers: corsHeaders });
     }
