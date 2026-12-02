@@ -1444,10 +1444,19 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
   }
 
   // Hitung sisa kredit kupon diskon referral Rp 20.000 yang dimiliki pelanggan
+  // Diskon bersifat 1x PAKAI per tetangga berhasil diajak (bukan berulang setiap bulan).
   const earnedRefCredits = Number(customer.referralRewardCount || 0);
-  const usedRefCredits = transactions.filter(
-    t => ["paid", "lunas", "settlement", "completed"].includes(String(t.status || "").toLowerCase()) && Number(t.referralDiscount || 0) > 0
-  ).length;
+  const usedRefCredits = transactions.filter(t => {
+    const st = String(t.status || "").toLowerCase();
+    const hasDisc = Number(t.referralDiscount || 0) > 0;
+    if (!hasDisc) return false;
+    if (["paid", "lunas", "settlement", "completed"].includes(st)) return true;
+    // Jangan izinkan 1 kupon yang sedang dipakai di QRIS pending aktif ikut terpakai di bulan lain
+    if (st === "pending") {
+      return !t.expiredAtISO || new Date(t.expiredAtISO).getTime() > now.getTime();
+    }
+    return false;
+  }).length;
   let availableRefCredits = Math.max(0, earnedRefCredits - usedRefCredits);
 
   const bills = months.map(({ year, monthIdx }) => {
@@ -1483,8 +1492,14 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
     // Lewat tanggal 15 -> otomatis denda Rp 5.000
     const isLate = now.getTime() > dueDate.getTime();
     const lateFee = isLate ? LATE_FEE_AMOUNT : 0;
-    const referralDiscount = availableRefCredits > 0 ? Math.min(REFERRAL_DISCOUNT_AMOUNT, baseAmount) : 0;
-    if (referralDiscount > 0) availableRefCredits -= 1;
+    let referralDiscount = 0;
+    if (pendingTx && Number(pendingTx.referralDiscount || 0) > 0) {
+      // Gunakan nilai diskon yang sudah terkunci pada transaksi QRIS pending ini (sudah dihitung di usedRefCredits)
+      referralDiscount = Number(pendingTx.referralDiscount);
+    } else if (!pendingTx && availableRefCredits > 0) {
+      referralDiscount = Math.min(REFERRAL_DISCOUNT_AMOUNT, baseAmount);
+      availableRefCredits -= 1;
+    }
     const totalAmount = Math.max(0, baseAmount + lateFee - referralDiscount);
 
     // Hitung selisih hari keterlambatan atau sisa hari sebelum jatuh tempo

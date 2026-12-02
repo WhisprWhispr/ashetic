@@ -334,62 +334,61 @@ function renderTable() {
       `\nAda yang dapat kami bantu lebih lanjut?`
     );
 
-    // Desktop Table Row
+    // Desktop Table Row (7 columns matching admin.html thead)
     desktopHtml += `
-      <tr class="border-b border-slate-800/80 hover:bg-slate-900/60 transition">
-        <td class="px-4 py-3 font-mono font-bold text-cyan-400 whitespace-nowrap">
-          ${item.ticketId}
+      <tr class="border-b border-slate-800/80 hover:bg-slate-900/60 transition align-top">
+        <td class="px-3.5 py-3 whitespace-nowrap">
+          <div class="font-mono font-bold text-cyan-400 text-xs">${item.ticketId}</div>
+          ${item.subscriptionId ? `<div class="text-[10px] font-mono text-emerald-400 mt-0.5">${item.subscriptionId}</div>` : ''}
+          <div class="text-[11px] text-slate-400 mt-1">${dateFormatted}</div>
         </td>
-        <td class="px-4 py-3">
-          <div class="font-bold text-white">${item.fullName}</div>
-          <div class="text-[11px] text-slate-400">${item.email || '-'}</div>
+        <td class="px-3.5 py-3 max-w-[230px]">
+          <div class="font-bold text-white text-xs truncate" title="${item.fullName}">${item.fullName}</div>
+          <div class="text-[11px] text-slate-400 truncate" title="${item.email || '-'}">${item.email || '-'}</div>
+          <div class="text-[11px] text-slate-300/90 truncate mt-0.5" title="${item.address || '-'}">
+            <i class="fa-solid fa-location-dot text-[10px] text-cyan-400 mr-1"></i>${item.address || '-'}
+          </div>
         </td>
-        <td class="px-4 py-3 whitespace-nowrap">
+        <td class="px-3.5 py-3 whitespace-nowrap">
           <a href="https://wa.me/${waPhone}?text=${waMessage}" target="_blank" class="inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 font-semibold bg-emerald-950/40 px-2.5 py-1 rounded-lg border border-emerald-500/30">
             <i class="fa-brands fa-whatsapp text-sm"></i> ${item.phone}
           </a>
         </td>
-        <td class="px-4 py-3 whitespace-nowrap">
-          <span class="inline-block px-2.5 py-0.5 rounded text-xs font-bold ${item.packageId === '150mbps' ? 'bg-purple-950/70 border border-purple-500/50 text-purple-300' : 'bg-cyan-950/70 border border-cyan-500/50 text-cyan-300'}">
+        <td class="px-3.5 py-3 whitespace-nowrap">
+          <span class="inline-block px-2 py-0.5 rounded text-[11px] font-bold ${item.packageId === '150mbps' ? 'bg-purple-950/70 border border-purple-500/50 text-purple-300' : 'bg-cyan-950/70 border border-cyan-500/50 text-cyan-300'}">
             ${item.packageName || 'Paket'}
           </span>
           <div class="text-[11px] text-slate-400 mt-0.5">Rp ${(item.packagePrice || 0).toLocaleString('id-ID')}/bln</div>
         </td>
-        <td class="px-4 py-3 max-w-xs truncate text-xs text-slate-300" title="${item.address}">
-          ${item.address}
-        </td>
-        <td class="px-4 py-3 whitespace-nowrap">
+        <td class="px-3.5 py-3 whitespace-nowrap">
           ${statusBadge}
         </td>
-        <td class="px-4 py-3 whitespace-nowrap">
+        <td class="px-3.5 py-3 max-w-[175px]">
           ${item.wifiSSID ? `
             <div class="space-y-0.5">
-              <div class="font-mono text-cyan-300 font-bold text-xs flex items-center gap-1.5">
-                <i class="fa-solid fa-wifi text-cyan-400 text-[10px]"></i> ${item.wifiSSID}
+              <div class="font-mono text-cyan-300 font-bold text-xs flex items-center gap-1.5 truncate" title="${item.wifiSSID}">
+                <i class="fa-solid fa-wifi text-cyan-400 text-[10px] shrink-0"></i> <span class="truncate">${item.wifiSSID}</span>
               </div>
-              <div class="font-mono text-amber-300 text-[11px] flex items-center gap-1">
-                <i class="fa-solid fa-key text-[9px] text-amber-400"></i> ${item.wifiPassword || '-'}
+              <div class="font-mono text-amber-300 text-[11px] flex items-center gap-1 truncate" title="${item.wifiPassword || '-'}">
+                <i class="fa-solid fa-key text-[9px] text-amber-400 shrink-0"></i> <span class="truncate">${item.wifiPassword || '-'}</span>
               </div>
             </div>
           ` : `
-            <span class="text-slate-500 text-[11px] italic flex items-center gap-1">
+            <span class="text-slate-500 text-[11px] italic flex items-center gap-1 whitespace-nowrap">
               <i class="fa-solid fa-clock text-[10px]"></i> Belum disetel
             </span>
           `}
         </td>
-        <td class="px-4 py-3 text-xs text-slate-400 whitespace-nowrap">
-          ${dateFormatted}
-        </td>
-        <td class="px-4 py-3 whitespace-nowrap text-right">
-          <div class="flex items-center justify-end gap-1.5">
+        <td class="px-3.5 py-3 whitespace-nowrap text-right">
+          <div class="flex items-center justify-end gap-1">
             <button class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-400 hover:text-cyan-300 transition text-xs btn-view-detail" data-ticket="${item.ticketId}" title="Lihat Detail Lengkap">
               <i class="fa-solid fa-eye"></i>
             </button>
-            <button class="p-1.5 rounded-lg bg-indigo-950/70 hover:bg-indigo-900 border border-indigo-500/40 text-indigo-300 hover:text-white transition text-xs font-semibold px-2 btn-manage-wifi" data-ticket="${item.ticketId}" title="Kelola Pengguna WiFi">
-              <i class="fa-solid fa-users-gear mr-1"></i> WiFi
+            <button class="px-2 py-1.5 rounded-lg bg-indigo-950/70 hover:bg-indigo-900 border border-indigo-500/40 text-indigo-300 hover:text-white transition text-xs font-semibold btn-manage-wifi" data-ticket="${item.ticketId}" title="Kelola Pengguna WiFi">
+              <i class="fa-solid fa-users-gear mr-1"></i>WiFi
             </button>
-            <button class="p-1.5 rounded-lg bg-cyan-950/60 hover:bg-cyan-900 border border-cyan-500/40 text-cyan-300 transition text-xs font-semibold px-2.5 btn-edit-status" data-ticket="${item.ticketId}" title="Update Status Pendaftaran">
-              <i class="fa-solid fa-pen-to-square mr-1"></i> Ubah
+            <button class="px-2 py-1.5 rounded-lg bg-cyan-950/60 hover:bg-cyan-900 border border-cyan-500/40 text-cyan-300 transition text-xs font-semibold btn-edit-status" data-ticket="${item.ticketId}" title="Update Status Pendaftaran">
+              <i class="fa-solid fa-pen-to-square mr-1"></i>Ubah
             </button>
             <button class="p-1.5 rounded-lg bg-red-950/40 hover:bg-red-900/60 border border-red-500/30 text-red-400 transition text-xs btn-delete-reg" data-ticket="${item.ticketId}" title="Hapus Data">
               <i class="fa-regular fa-trash-can"></i>
@@ -399,49 +398,56 @@ function renderTable() {
       </tr>
     `;
 
-    // Mobile Card Layout
+    // Mobile & Tablet Card Layout
     mobileHtml += `
-      <div class="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-3">
-        <div class="flex items-start justify-between gap-2">
-          <div>
-            <span class="font-mono font-bold text-cyan-400 text-xs">${item.ticketId}</span>
-            <div class="font-bold text-white text-sm">${item.fullName}</div>
-          </div>
-          <div>${statusBadge}</div>
-        </div>
-
-        <div class="text-xs text-slate-300 space-y-1 bg-slate-950/60 p-2.5 rounded-lg border border-slate-800/80">
-          <div class="flex items-center justify-between">
-            <span class="text-slate-400">Paket:</span>
-            <span class="font-semibold text-cyan-300">${item.packageName || 'Paket'} (Rp ${(item.packagePrice || 0).toLocaleString('id-ID')})</span>
-          </div>
-          <div class="text-slate-400 pt-0.5 truncate leading-snug">
-            <i class="fa-solid fa-location-dot text-[11px] text-cyan-400 mr-1"></i> ${item.address}
-          </div>
-        </div>
-
-        ${item.wifiSSID ? `
-          <div class="p-2.5 rounded-lg bg-cyan-950/60 border border-cyan-500/40 text-xs space-y-1">
-            <div class="text-[10px] uppercase font-bold text-cyan-400 flex items-center gap-1.5">
-              <i class="fa-solid fa-wifi"></i> WiFi Pelanggan (AirPro):
+      <div class="p-3.5 sm:p-4 rounded-xl bg-slate-900/80 border border-slate-800 flex flex-col justify-between gap-3 min-w-0">
+        <div class="space-y-2.5 min-w-0">
+          <div class="flex items-start justify-between gap-2 min-w-0">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-mono font-bold text-cyan-400 text-xs">${item.ticketId}</span>
+                <span class="text-[10px] text-slate-400">${dateFormatted}</span>
+              </div>
+              <div class="font-bold text-white text-sm truncate mt-0.5" title="${item.fullName}">${item.fullName}</div>
+              ${item.email ? `<div class="text-[11px] text-slate-400 truncate" title="${item.email}">${item.email}</div>` : ''}
             </div>
-            <div class="grid grid-cols-2 gap-2 text-[11px] font-mono pt-0.5">
-              <div><span class="text-slate-400 text-[10px] block">SSID:</span> <span class="text-white font-bold">${item.wifiSSID}</span></div>
-              <div><span class="text-slate-400 text-[10px] block">Sandi:</span> <span class="text-amber-300 font-bold">${item.wifiPassword || '-'}</span></div>
+            <div class="shrink-0">${statusBadge}</div>
+          </div>
+
+          <div class="text-xs text-slate-300 space-y-1.5 bg-slate-950/60 p-2.5 rounded-lg border border-slate-800/80 min-w-0">
+            <div class="flex items-center justify-between gap-2 min-w-0">
+              <span class="text-slate-400 shrink-0">Paket:</span>
+              <span class="font-semibold text-cyan-300 text-right truncate">${item.packageName || 'Paket'} (Rp ${(item.packagePrice || 0).toLocaleString('id-ID')})</span>
+            </div>
+            <div class="text-slate-300 text-[11px] flex items-start gap-1.5 leading-snug min-w-0">
+              <i class="fa-solid fa-location-dot text-[11px] text-cyan-400 mt-0.5 shrink-0"></i>
+              <span class="break-words min-w-0 line-clamp-2">${item.address || '-'}</span>
             </div>
           </div>
-        ` : `
-          <div class="text-[11px] text-slate-500 italic flex items-center gap-1 px-1">
-            <i class="fa-solid fa-wifi text-[10px] text-slate-600"></i> WiFi: Belum diatur pelanggan
-          </div>
-        `}
 
-        <div class="flex items-center justify-between pt-1 gap-2">
-          <a href="https://wa.me/${waPhone}?text=${waMessage}" target="_blank" class="inline-flex items-center gap-1.5 text-xs text-emerald-400 font-semibold bg-emerald-950/60 px-3 py-1.5 rounded-lg border border-emerald-500/30">
+          ${item.wifiSSID ? `
+            <div class="p-2.5 rounded-lg bg-cyan-950/60 border border-cyan-500/40 text-xs space-y-1 min-w-0">
+              <div class="text-[10px] uppercase font-bold text-cyan-400 flex items-center gap-1.5">
+                <i class="fa-solid fa-wifi"></i> WiFi Pelanggan (AirPro):
+              </div>
+              <div class="grid grid-cols-2 gap-2 text-[11px] font-mono pt-0.5 min-w-0">
+                <div class="min-w-0"><span class="text-slate-400 text-[10px] block">SSID:</span> <span class="text-white font-bold block truncate">${item.wifiSSID}</span></div>
+                <div class="min-w-0"><span class="text-slate-400 text-[10px] block">Sandi:</span> <span class="text-amber-300 font-bold block truncate">${item.wifiPassword || '-'}</span></div>
+              </div>
+            </div>
+          ` : `
+            <div class="text-[11px] text-slate-500 italic flex items-center gap-1.5 px-1">
+              <i class="fa-solid fa-wifi text-[10px] text-slate-600"></i> WiFi: Belum diatur pelanggan
+            </div>
+          `}
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between pt-2 border-t border-slate-800/70 gap-2">
+          <a href="https://wa.me/${waPhone}?text=${waMessage}" target="_blank" class="inline-flex items-center gap-1.5 text-xs text-emerald-400 font-semibold bg-emerald-950/60 px-2.5 py-1.5 rounded-lg border border-emerald-500/30 shrink-0">
             <i class="fa-brands fa-whatsapp text-sm"></i> Chat WA
           </a>
 
-          <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-1.5 shrink-0">
             <button class="p-2 rounded-lg bg-slate-800 text-cyan-400 text-xs btn-view-detail" data-ticket="${item.ticketId}" title="Detail">
               <i class="fa-solid fa-eye"></i>
             </button>
@@ -449,9 +455,9 @@ function renderTable() {
               <i class="fa-solid fa-users-gear"></i>
             </button>
             <button class="px-2.5 py-1.5 rounded-lg bg-cyan-950/80 border border-cyan-500/40 text-cyan-300 text-xs font-semibold btn-edit-status" data-ticket="${item.ticketId}" title="Ubah Status">
-              <i class="fa-solid fa-pen-to-square mr-1"></i> Ubah
+              <i class="fa-solid fa-pen-to-square mr-1"></i>Ubah
             </button>
-            <button class="p-2 rounded-lg bg-red-950/40 text-red-400 text-xs btn-delete-reg" data-ticket="${item.ticketId}" title="Hapus">
+            <button class="p-2 rounded-lg bg-red-950/40 border border-red-500/20 text-red-400 text-xs btn-delete-reg" data-ticket="${item.ticketId}" title="Hapus">
               <i class="fa-regular fa-trash-can"></i>
             </button>
           </div>
@@ -2460,22 +2466,22 @@ function renderOpsReferralsList() {
     const granted = Boolean(child.referralRewardGrantedFor);
 
     return `
-      <div class="p-4 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div class="space-y-1">
+      <div class="p-3.5 sm:p-4 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="space-y-1 min-w-0">
           <div class="flex items-center gap-2 flex-wrap">
             <span class="font-bold text-white">${child.fullName}</span>
             <span class="text-[10px] font-mono text-cyan-300">${child.ticketId}</span>
             <span class="px-2 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-500/40 font-mono text-[10px] font-bold">Kode: ${codeUpper}</span>
           </div>
-          <div class="text-[11px] text-slate-300">
+          <div class="text-[11px] text-slate-300 break-words">
             Pengajak: <strong class="text-emerald-300">${referrer ? `${referrer.fullName} (${referrer.subscriptionId || referrer.ticketId})` : "Kode pengajak tidak ditemukan"}</strong>
           </div>
         </div>
         <div class="shrink-0">
           ${granted
-            ? `<span class="px-3 py-1.5 rounded-lg bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 font-bold text-[11px]"><i class="fa-solid fa-check mr-1"></i>Bonus Rp 20.000 Diberikan</span>`
+            ? `<span class="inline-flex items-center px-3 py-1.5 rounded-lg bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 font-bold text-[11px]"><i class="fa-solid fa-check mr-1.5"></i>Diskon 1x Rp 20.000 Diberikan</span>`
             : referrer
-              ? `<button type="button" data-grant-ref="${child.ticketId}" data-referrer="${referrer.ticketId}" class="px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[11px] uppercase transition">Beri Diskon Rp 20.000 ke Pengajak</button>`
+              ? `<button type="button" data-grant-ref="${child.ticketId}" data-referrer="${referrer.ticketId}" class="w-full sm:w-auto px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[11px] uppercase transition">Beri Diskon 1x Rp 20.000 ke Pengajak</button>`
               : `<span class="text-[11px] text-rose-400">Pengajak invalid</span>`
           }
         </div>

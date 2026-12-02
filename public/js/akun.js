@@ -543,7 +543,7 @@ document.addEventListener("DOMContentLoaded", () => {
               </div>
               ${Number(bill.referralDiscount || 0) > 0 ? `
               <div class="flex justify-between text-emerald-400 font-bold">
-                <span>Diskon Referral Tetangga</span>
+                <span>Diskon Referral (1x Pakai)</span>
                 <span class="font-mono">- ${formatRp(bill.referralDiscount)}</span>
               </div>` : ""}
               <div class="pt-1.5 border-t border-slate-800 flex justify-between items-center">
@@ -788,6 +788,7 @@ document.addEventListener("DOMContentLoaded", () => {
       monthLabel: bill.monthLabel,
       baseAmount: bill.baseAmount,
       lateFee: bill.lateFee,
+      referralDiscount: bill.referralDiscount || 0,
       totalAmount: bill.totalAmount,
       isLoading: true
     });
@@ -876,6 +877,7 @@ document.addEventListener("DOMContentLoaded", () => {
       monthLabel: tx.monthLabel || tx.billingMonth,
       baseAmount: tx.baseAmount || tx.amount,
       lateFee: tx.lateFee || 0,
+      referralDiscount: tx.referralDiscount || 0,
       totalAmount: tx.amount,
       isLoading: false
     });
@@ -890,7 +892,7 @@ document.addEventListener("DOMContentLoaded", () => {
     startQrisPollingAndCountdown(tx);
   }
 
-  function openQrisModalShell({ referenceId, monthLabel, baseAmount, lateFee, totalAmount, isLoading }) {
+  function openQrisModalShell({ referenceId, monthLabel, baseAmount, lateFee, referralDiscount = 0, totalAmount, isLoading }) {
     stopPaymentTimers();
 
     document.getElementById("qrisPeriodLabel").innerText = monthLabel;
@@ -905,6 +907,17 @@ document.addEventListener("DOMContentLoaded", () => {
       lateFeeAmountEl.innerText = `+ ${formatRp(lateFee)}`;
     } else {
       lateFeeRow.classList.add("hidden");
+    }
+
+    const refDiscRow = document.getElementById("qrisRefDiscountRow");
+    const refDiscEl = document.getElementById("qrisRefDiscountAmount");
+    if (refDiscRow && refDiscEl) {
+      if (Number(referralDiscount) > 0) {
+        refDiscRow.classList.remove("hidden");
+        refDiscEl.innerText = `- ${formatRp(referralDiscount)}`;
+      } else {
+        refDiscRow.classList.add("hidden");
+      }
     }
 
     const openUrlBtn = document.getElementById("btnOpenPaymentUrl");
@@ -1163,6 +1176,17 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("rcpPeriod").innerText = tx.monthLabel || tx.billingMonth || "-";
     document.getElementById("rcpBaseAmount").innerText = formatRp(tx.baseAmount || tx.amount);
     document.getElementById("rcpLateFee").innerText = formatRp(tx.lateFee || 0);
+    const refDiscRow = document.getElementById("rcpRefDiscountRow");
+    const refDiscEl = document.getElementById("rcpRefDiscount");
+    if (refDiscRow && refDiscEl) {
+      const refDisc = Number(tx.referralDiscount || 0);
+      if (refDisc > 0) {
+        refDiscRow.classList.remove("hidden");
+        refDiscEl.innerText = `- ${formatRp(refDisc)}`;
+      } else {
+        refDiscRow.classList.add("hidden");
+      }
+    }
     const methodEl = document.getElementById("rcpMethod");
     if (methodEl) methodEl.innerText = cleanMethodLabel(tx.paymentMethod);
 

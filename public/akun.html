@@ -673,8 +673,8 @@
                 <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-black uppercase">
                   <i class="fa-solid fa-gift"></i> Ajak Tetangga Pasang WiFi
                 </span>
-                <h4 class="text-sm sm:text-base font-black text-white mt-1.5">Dapatkan Diskon Tagihan Rp 20.000 per Referral!</h4>
-                <p class="text-[11px] text-slate-300 mt-0.5">Bagikan kode atau link Anda ke tetangga. Saat tetangga aktif berlangganan, kupon potongan Rp 20.000 otomatis mengurangi tagihan bulan berikutnya.</p>
+                <h4 class="text-sm sm:text-base font-black text-white mt-1.5">Dapatkan Diskon Tagihan 1x Bayar Rp 20.000 per Referral!</h4>
+                <p class="text-[11px] text-slate-300 mt-0.5">Bagikan kode atau link Anda ke tetangga. Saat tetangga aktif berlangganan, Anda mendapat 1 kupon potongan <strong>Rp 20.000 sekali pakai</strong> untuk 1 bulan tagihan (tidak berlaku berulang setiap bulan).</p>
               </div>
               <div class="p-3 rounded-xl bg-slate-950/90 border border-emerald-500/40 text-center shrink-0">
                 <div class="text-[10px] uppercase text-slate-400 font-bold">Saldo Diskon Anda</div>
@@ -755,6 +755,10 @@
           <div id="qrisLateFeeRow" class="hidden flex items-center justify-between text-rose-400">
             <span>Denda Terlambat (&gt; Tgl 15)</span>
             <span id="qrisLateFeeAmount" class="font-mono font-bold">+ Rp 5.000</span>
+          </div>
+          <div id="qrisRefDiscountRow" class="hidden flex items-center justify-between text-emerald-400">
+            <span>Diskon Referral (1x Pakai)</span>
+            <span id="qrisRefDiscountAmount" class="font-mono font-bold">- Rp 20.000</span>
           </div>
           <div class="pt-2 border-t border-slate-800 flex items-center justify-between">
             <span class="font-bold text-slate-200">Total Bayar QRIS</span>
@@ -935,6 +939,10 @@
           <div class="flex justify-between gap-2">
             <span class="text-slate-500">Denda Telat (&gt; Tgl 15)</span>
             <span id="rcpLateFee" class="font-mono text-slate-800">Rp 0</span>
+          </div>
+          <div id="rcpRefDiscountRow" class="hidden flex justify-between gap-2 text-emerald-700 font-bold">
+            <span>Diskon Referral (1x Pakai)</span>
+            <span id="rcpRefDiscount" class="font-mono">- Rp 20.000</span>
           </div>
           <div class="flex justify-between gap-2">
             <span class="text-slate-500">Metode Bayar</span>

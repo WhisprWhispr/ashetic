@@ -22,8 +22,22 @@
   </script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   <link rel="stylesheet" href="/css/style.css">
+  <style>
+    @media screen and (max-width: 640px) {
+      input, select, textarea {
+        font-size: 16px !important;
+      }
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
 </head>
-<body class="bg-[#030714] text-slate-100 min-h-screen cyber-grid flex flex-col justify-between selection:bg-purple-500 selection:text-white">
+<body class="bg-[#030714] text-slate-100 min-h-screen cyber-grid overflow-x-hidden flex flex-col justify-between selection:bg-purple-500 selection:text-white">
 
   <!-- ======================================================== -->
   <!-- MODAL LOGIN ADMIN (AUTENTIKASI EMAIL & SANDI RESMI) -->
@@ -83,47 +97,57 @@
   <div id="adminMainContent" class="hidden flex-grow flex flex-col">
     
     <!-- TOP NAVBAR -->
-    <header class="bg-[#050b1d]/90 backdrop-blur-md border-b border-slate-800 sticky top-0 z-40">
-      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between">
+    <header class="bg-[#050b1d]/95 backdrop-blur-md border-b border-slate-800 sticky top-0 z-40">
+      <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3 space-y-2.5">
         
-        <div class="flex items-center gap-3">
-          <a href="/">
-            <img src="/images/logo.svg" alt="Ashtatic" class="h-8 sm:h-10 w-auto">
-          </a>
-          <span class="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-purple-400 bg-purple-950/60 px-2 py-0.5 rounded border border-purple-500/30">
-            Admin
-          </span>
+        <!-- Baris 1: Brand & Akun Admin -->
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <a href="/" class="shrink-0">
+              <img src="/images/logo.svg" alt="Ashtatic" class="h-7 sm:h-9 w-auto">
+            </a>
+            <span class="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-purple-300 bg-purple-950/70 px-2 py-0.5 rounded-lg border border-purple-500/35 whitespace-nowrap">
+              Admin Console
+            </span>
+          </div>
+
+          <div class="flex items-center gap-2 min-w-0">
+            <span id="adminLoggedEmail" class="text-[10px] sm:text-[11px] font-mono text-purple-300 bg-purple-950/50 border border-purple-500/30 px-2 sm:px-2.5 py-1 rounded-xl max-w-[130px] xs:max-w-[180px] sm:max-w-[220px] truncate" title="Akun Admin Aktif"></span>
+            <button id="btnLogoutAdmin" class="px-2.5 sm:px-3 py-1.5 rounded-xl bg-red-950/50 hover:bg-red-900/60 border border-red-500/35 text-red-300 text-[11px] sm:text-xs font-bold flex items-center gap-1.5 shrink-0 transition" title="Keluar">
+              <i class="fa-solid fa-arrow-right-from-bracket"></i>
+              <span class="hidden sm:inline">Keluar</span>
+            </button>
+          </div>
         </div>
 
-        <!-- Admin Actions -->
-        <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end">
-          <button id="btnOpenOperationsModal" class="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-amber-950/80 border border-amber-500/40 text-amber-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition relative" title="Kelola Status Jaringan, Upgrade Paket, Cakupan Area & Referral">
-            <i class="fa-solid fa-tower-broadcast text-amber-400 text-xs"></i>
-            <span class="hidden sm:inline">Status &amp; Layanan</span>
-            <span id="adminOpsBadgeCount" class="hidden px-1.5 py-0.5 rounded-full bg-amber-400 text-black font-black text-[10px] leading-none">0</span>
+        <!-- Baris 2: Toolbar Menu Admin (Rapi di HP, Tablet & Laptop) -->
+        <div class="grid grid-cols-3 sm:flex sm:flex-wrap lg:flex-nowrap items-center gap-1.5 sm:gap-2">
+          <button id="btnOpenOperationsModal" class="px-2 sm:px-3 py-2 rounded-xl bg-amber-950/80 border border-amber-500/40 text-amber-300 hover:text-white text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition relative whitespace-nowrap" title="Kelola Status Jaringan, Upgrade Paket, Cakupan Area & Referral">
+            <i class="fa-solid fa-tower-broadcast text-amber-400 text-xs shrink-0"></i>
+            <span class="truncate">Layanan</span>
+            <span id="adminOpsBadgeCount" class="hidden px-1.5 py-0.5 rounded-full bg-amber-400 text-black font-black text-[9px] leading-none shrink-0">0</span>
           </button>
-          <button id="btnOpenPaymentsModal" class="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition relative" title="Rekap Keuangan, Tagihan & Pengingat Email">
-            <i class="fa-solid fa-qrcode text-emerald-400 text-xs"></i>
-            <span class="hidden sm:inline">Keuangan</span>
-            <span id="adminPaymentBadgeCount" class="hidden px-1.5 py-0.5 rounded-full bg-emerald-400 text-black font-black text-[10px] leading-none">0</span>
+          <button id="btnOpenPaymentsModal" class="px-2 sm:px-3 py-2 rounded-xl bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 hover:text-white text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition relative whitespace-nowrap" title="Rekap Keuangan, Tagihan & Pengingat Email">
+            <i class="fa-solid fa-sack-dollar text-emerald-400 text-xs shrink-0"></i>
+            <span class="truncate">Keuangan</span>
+            <span id="adminPaymentBadgeCount" class="hidden px-1.5 py-0.5 rounded-full bg-emerald-400 text-black font-black text-[9px] leading-none shrink-0">0</span>
           </button>
-          <button id="btnOpenReportsModal" class="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-rose-950/80 border border-rose-500/40 text-rose-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition relative" title="Daftar Tiket Laporan Gangguan Pelanggan">
-            <i class="fa-solid fa-triangle-exclamation text-rose-400 text-xs"></i> 
-            <span class="hidden sm:inline">Laporan Gangguan</span>
-            <span id="adminReportBadgeCount" class="hidden px-1.5 py-0.5 rounded-full bg-rose-500 text-black font-black text-[10px] leading-none">0</span>
+          <button id="btnOpenReportsModal" class="px-2 sm:px-3 py-2 rounded-xl bg-rose-950/80 border border-rose-500/40 text-rose-300 hover:text-white text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition relative whitespace-nowrap" title="Daftar Tiket Laporan Gangguan Pelanggan">
+            <i class="fa-solid fa-triangle-exclamation text-rose-400 text-xs shrink-0"></i>
+            <span class="truncate">Laporan</span>
+            <span id="adminReportBadgeCount" class="hidden px-1.5 py-0.5 rounded-full bg-rose-500 text-black font-black text-[9px] leading-none shrink-0">0</span>
           </button>
-          <button id="btnOpenGlobalWifiModal" class="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-indigo-950/80 border border-indigo-500/40 text-indigo-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition" title="Kelola Pengguna WiFi Pelanggan">
-            <i class="fa-solid fa-users-gear text-indigo-400 text-xs"></i> <span class="hidden sm:inline">Pengguna WiFi</span>
+          <button id="btnOpenGlobalWifiModal" class="px-2 sm:px-3 py-2 rounded-xl bg-indigo-950/80 border border-indigo-500/40 text-indigo-300 hover:text-white text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap" title="Kelola Pengguna WiFi Pelanggan">
+            <i class="fa-solid fa-users-gear text-indigo-400 text-xs shrink-0"></i>
+            <span class="truncate">WiFi Live</span>
           </button>
-          <button id="btnOpenManualAdd" class="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-cyan-950/80 border border-cyan-500/40 text-cyan-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition">
-            <i class="fa-solid fa-plus text-xs"></i> <span class="hidden sm:inline">Tambah Manual</span>
+          <button id="btnOpenManualAdd" class="px-2 sm:px-3 py-2 rounded-xl bg-cyan-950/80 border border-cyan-500/40 text-cyan-300 hover:text-white text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap">
+            <i class="fa-solid fa-plus text-xs shrink-0"></i>
+            <span class="truncate">Tambah</span>
           </button>
-          <button id="btnExportCsv" class="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition">
-            <i class="fa-solid fa-file-excel text-emerald-400 text-xs"></i> <span class="hidden sm:inline">Export</span>
-          </button>
-          <span id="adminLoggedEmail" class="hidden md:inline-block text-[11px] font-mono text-purple-300 bg-purple-950/50 border border-purple-500/30 px-2.5 py-1.5 rounded-xl max-w-[190px] truncate" title="Akun Admin Aktif"></span>
-          <button id="btnLogoutAdmin" class="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-red-950/40 border border-red-500/30 text-red-400 hover:text-red-300 text-xs font-semibold" title="Keluar">
-            <i class="fa-solid fa-arrow-right-from-bracket"></i>
+          <button id="btnExportCsv" class="px-2 sm:px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap">
+            <i class="fa-solid fa-file-excel text-emerald-400 text-xs shrink-0"></i>
+            <span class="truncate">Export</span>
           </button>
         </div>
 
@@ -131,51 +155,51 @@
     </header>
 
     <!-- DASHBOARD BODY -->
-    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 w-full flex-grow space-y-6 sm:space-y-8">
+    <main class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-7 w-full flex-grow space-y-5 sm:space-y-7">
       
       <!-- KPI / SUMMARY CARDS -->
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+      <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-4">
         
         <!-- Total -->
-        <div class="p-3.5 sm:p-4 rounded-2xl glass-card border border-cyan-500/30">
-          <div class="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider">Total Pendaftar</div>
-          <div id="metricTotal" class="text-xl sm:text-3xl font-black text-white font-tech mt-0.5">0</div>
+        <div class="p-3 sm:p-4 rounded-2xl glass-card border border-cyan-500/30">
+          <div class="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider truncate">Total Pendaftar</div>
+          <div id="metricTotal" class="text-xl sm:text-2xl lg:text-3xl font-black text-white font-tech mt-0.5">0</div>
           <div class="text-[10px] sm:text-[11px] text-cyan-400 mt-0.5 flex items-center gap-1">
             <i class="fa-solid fa-database text-[10px]"></i> Seluruh Tiket
           </div>
         </div>
 
         <!-- Menunggu Verifikasi -->
-        <div class="p-3.5 sm:p-4 rounded-2xl glass-card border border-amber-500/30">
-          <div class="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider">Perlu Verifikasi</div>
-          <div id="metricPending" class="text-xl sm:text-3xl font-black text-amber-400 font-tech mt-0.5">0</div>
+        <div class="p-3 sm:p-4 rounded-2xl glass-card border border-amber-500/30">
+          <div class="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider truncate">Perlu Verifikasi</div>
+          <div id="metricPending" class="text-xl sm:text-2xl lg:text-3xl font-black text-amber-400 font-tech mt-0.5">0</div>
           <div class="text-[10px] sm:text-[11px] text-amber-300/80 mt-0.5 flex items-center gap-1">
             <i class="fa-solid fa-clock text-[10px]"></i> Antrian Baru
           </div>
         </div>
 
         <!-- Dalam Proses -->
-        <div class="p-3.5 sm:p-4 rounded-2xl glass-card border border-purple-500/30">
-          <div class="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider">Dalam Proses</div>
-          <div id="metricInProgress" class="text-xl sm:text-3xl font-black text-purple-400 font-tech mt-0.5">0</div>
+        <div class="p-3 sm:p-4 rounded-2xl glass-card border border-purple-500/30">
+          <div class="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider truncate">Dalam Proses</div>
+          <div id="metricInProgress" class="text-xl sm:text-2xl lg:text-3xl font-black text-purple-400 font-tech mt-0.5">0</div>
           <div class="text-[10px] sm:text-[11px] text-purple-300/80 mt-0.5 flex items-center gap-1">
             <i class="fa-solid fa-wrench text-[10px]"></i> Survey/Pasang
           </div>
         </div>
 
         <!-- Selesai / Aktif -->
-        <div class="p-3.5 sm:p-4 rounded-2xl glass-card border border-emerald-500/30">
-          <div class="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider">Internet Aktif</div>
-          <div id="metricCompleted" class="text-xl sm:text-3xl font-black text-emerald-400 font-tech mt-0.5">0</div>
+        <div class="p-3 sm:p-4 rounded-2xl glass-card border border-emerald-500/30">
+          <div class="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider truncate">Internet Aktif</div>
+          <div id="metricCompleted" class="text-xl sm:text-2xl lg:text-3xl font-black text-emerald-400 font-tech mt-0.5">0</div>
           <div class="text-[10px] sm:text-[11px] text-emerald-300/80 mt-0.5 flex items-center gap-1">
             <i class="fa-solid fa-circle-check text-[10px]"></i> Selesai
           </div>
         </div>
 
         <!-- Estimasi Pendapatan -->
-        <div class="col-span-2 sm:col-span-1 p-3.5 sm:p-4 rounded-2xl glass-card border border-blue-500/30">
-          <div class="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider">Est. Omzet Aktif</div>
-          <div id="metricOmzet" class="text-base sm:text-xl font-black text-blue-300 font-tech mt-0.5 truncate">Rp 0</div>
+        <div class="col-span-2 md:col-span-2 lg:col-span-1 p-3 sm:p-4 rounded-2xl glass-card border border-blue-500/30">
+          <div class="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider truncate">Est. Omzet Aktif</div>
+          <div id="metricOmzet" class="text-lg sm:text-xl lg:text-2xl font-black text-blue-300 font-tech mt-0.5 truncate">Rp 0</div>
           <div class="text-[10px] sm:text-[11px] text-blue-400 mt-0.5 flex items-center gap-1">
             <i class="fa-solid fa-money-bill-trend-up text-[10px]"></i> / Bulan
           </div>
@@ -184,12 +208,12 @@
       </div>
 
       <!-- FILTER TABS & SEARCH BAR -->
-      <div class="p-4 sm:p-5 rounded-2xl glass-card border border-slate-800 space-y-4">
+      <div class="p-3.5 sm:p-5 rounded-2xl glass-card border border-slate-800 space-y-4">
         
-        <div class="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+        <div class="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
           
-          <!-- Filter Tabs (Horizontal Scroll on Mobile) -->
-          <div class="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs font-semibold scrollbar-none">
+          <!-- Filter Tabs (Horizontal Scroll on Mobile/Tablet) -->
+          <div class="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs font-semibold no-scrollbar">
             <button class="filter-tab px-3 py-1.5 rounded-lg bg-cyan-500 text-black font-bold whitespace-nowrap transition shrink-0" data-filter="all">Semua</button>
             <button class="filter-tab px-3 py-1.5 rounded-lg text-slate-400 hover:text-white whitespace-nowrap transition shrink-0" data-filter="pending">Verifikasi Baru</button>
             <button class="filter-tab px-3 py-1.5 rounded-lg text-slate-400 hover:text-white whitespace-nowrap transition shrink-0" data-filter="terverifikasi">Terverifikasi</button>
@@ -201,8 +225,8 @@
           </div>
 
           <!-- Refresh & Search -->
-          <div class="flex items-center gap-2">
-            <div class="relative flex-grow md:w-64">
+          <div class="flex items-center gap-2 shrink-0">
+            <div class="relative flex-grow lg:w-64">
               <span class="absolute left-3 top-2.5 text-slate-500 text-xs">
                 <i class="fa-solid fa-magnifying-glass"></i>
               </span>
@@ -215,25 +239,23 @@
 
         </div>
 
-        <!-- MOBILE CARDS CONTAINER (Visible on small screens) -->
-        <div id="adminMobileCards" class="block md:hidden space-y-3">
+        <!-- MOBILE & TABLET CARDS CONTAINER (1 col on HP, 2 cols on Tablet) -->
+        <div id="adminMobileCards" class="grid grid-cols-1 md:grid-cols-2 lg:hidden gap-3">
           <!-- Mobile cards injected by admin.js -->
         </div>
 
-        <!-- DESKTOP REGISTRATIONS TABLE (Visible on md and up) -->
-        <div class="hidden md:block overflow-x-auto rounded-xl border border-slate-800/80">
+        <!-- DESKTOP REGISTRATIONS TABLE (Visible on lg and up, fit rapi di laptop) -->
+        <div class="hidden lg:block overflow-x-auto rounded-xl border border-slate-800/80">
           <table class="w-full text-left text-sm">
             <thead class="bg-slate-950/90 text-[11px] uppercase tracking-wider text-slate-400 border-b border-slate-800">
               <tr>
-                <th class="px-4 py-3">No. Tiket</th>
-                <th class="px-4 py-3">Pelanggan</th>
-                <th class="px-4 py-3">No. WhatsApp</th>
-                <th class="px-4 py-3">Paket</th>
-                <th class="px-4 py-3">Alamat</th>
-                <th class="px-4 py-3">Status</th>
-                <th class="px-4 py-3">WiFi (SSID &amp; Sandi)</th>
-                <th class="px-4 py-3">Tanggal</th>
-                <th class="px-4 py-3 text-right">Aksi</th>
+                <th class="px-3.5 py-3">Tiket &amp; Tanggal</th>
+                <th class="px-3.5 py-3">Pelanggan &amp; Lokasi</th>
+                <th class="px-3.5 py-3">WhatsApp</th>
+                <th class="px-3.5 py-3">Paket</th>
+                <th class="px-3.5 py-3">Status</th>
+                <th class="px-3.5 py-3">WiFi (SSID &amp; Sandi)</th>
+                <th class="px-3.5 py-3 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody id="adminTableBody" class="divide-y divide-slate-800/60 text-xs">
@@ -266,8 +288,8 @@
   <!-- ======================================================== -->
   <!-- MODAL DETAIL LENGKAP PENDAFTAR -->
   <!-- ======================================================== -->
-  <div id="detailModal" class="hidden fixed inset-0 z-50 items-center justify-center p-3 sm:p-4 modal-backdrop overflow-y-auto">
-    <div class="w-full max-w-lg bg-[#091129] border border-cyan-400/40 rounded-2xl sm:rounded-3xl p-5 sm:p-7 space-y-3.5 my-auto max-h-[92vh] overflow-y-auto">
+  <div id="detailModal" class="hidden fixed inset-0 z-50 items-start sm:items-center justify-center p-2.5 sm:p-4 modal-backdrop overflow-y-auto">
+    <div class="w-full max-w-lg bg-[#091129] border border-cyan-400/40 rounded-2xl sm:rounded-3xl p-4 sm:p-7 space-y-3.5 my-auto max-h-[92dvh] overflow-y-auto">
       <div class="flex items-center justify-between pb-3 border-b border-slate-800">
         <div>
           <span class="text-[10px] uppercase font-bold text-slate-400 tracking-wider">DETAIL REGISTRASI</span>
@@ -346,8 +368,8 @@
   <!-- ======================================================== -->
   <!-- MODAL EDIT STATUS PENDAFTARAN -->
   <!-- ======================================================== -->
-  <div id="editStatusModal" class="hidden fixed inset-0 z-50 items-center justify-center p-3 sm:p-4 modal-backdrop">
-    <div class="w-full max-w-md bg-[#091129] border border-cyan-400/50 rounded-2xl sm:rounded-3xl p-5 sm:p-7 space-y-3.5 my-auto max-h-[92vh] overflow-y-auto">
+  <div id="editStatusModal" class="hidden fixed inset-0 z-50 items-start sm:items-center justify-center p-2.5 sm:p-4 modal-backdrop overflow-y-auto">
+    <div class="w-full max-w-md bg-[#091129] border border-cyan-400/50 rounded-2xl sm:rounded-3xl p-4 sm:p-7 space-y-3.5 my-auto max-h-[92dvh] overflow-y-auto">
       <div class="flex items-center justify-between pb-3 border-b border-slate-800">
         <div>
           <span class="text-[10px] uppercase font-bold text-slate-400 tracking-wider">UPDATE STATUS TIKET</span>
@@ -428,8 +450,8 @@
   <!-- ======================================================== -->
   <!-- MODAL TAMBAH PENDAFTARAN MANUAL OLEH ADMIN -->
   <!-- ======================================================== -->
-  <div id="manualAddModal" class="hidden fixed inset-0 z-50 items-center justify-center p-3 sm:p-4 modal-backdrop overflow-y-auto">
-    <div class="w-full max-w-lg bg-[#091129] border border-cyan-400/50 rounded-2xl sm:rounded-3xl p-5 sm:p-7 space-y-3.5 my-auto max-h-[92vh] overflow-y-auto">
+  <div id="manualAddModal" class="hidden fixed inset-0 z-50 items-start sm:items-center justify-center p-2.5 sm:p-4 modal-backdrop overflow-y-auto">
+    <div class="w-full max-w-lg bg-[#091129] border border-cyan-400/50 rounded-2xl sm:rounded-3xl p-4 sm:p-7 space-y-3.5 my-auto max-h-[92dvh] overflow-y-auto">
       <div class="flex items-center justify-between pb-3 border-b border-slate-800">
         <h3 class="text-lg sm:text-xl font-bold text-white">Tambah Registrasi Manual</h3>
         <button id="btnCloseManualModal" class="text-slate-400 hover:text-white text-xl p-1">
@@ -493,8 +515,8 @@
   <!-- ======================================================== -->
   <!-- MODAL KELOLA PENGGUNA WIFI PELANGGAN OLEH ADMIN -->
   <!-- ======================================================== -->
-  <div id="adminWifiModal" class="hidden fixed inset-0 z-50 items-center justify-center p-3 sm:p-4 modal-backdrop overflow-y-auto">
-    <div class="w-full max-w-2xl bg-[#08102a] border border-cyan-400/50 rounded-2xl sm:rounded-3xl p-5 sm:p-7 space-y-4 my-auto max-h-[94vh] overflow-y-auto shadow-2xl">
+  <div id="adminWifiModal" class="hidden fixed inset-0 z-50 items-start sm:items-center justify-center p-2.5 sm:p-4 modal-backdrop overflow-y-auto">
+    <div class="w-full max-w-2xl bg-[#08102a] border border-cyan-400/50 rounded-2xl sm:rounded-3xl p-4 sm:p-7 space-y-4 my-auto max-h-[92dvh] overflow-y-auto shadow-2xl">
       <div class="flex items-center justify-between pb-3 border-b border-slate-800">
         <div class="flex items-center gap-3">
           <div class="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-400 border border-cyan-400/40 flex items-center justify-center text-lg shrink-0">
@@ -630,8 +652,8 @@
   <!-- ======================================================== -->
   <!-- MODAL LAPORAN GANGGUAN JARINGAN (ADMIN) -->
   <!-- ======================================================== -->
-  <div id="adminReportsModal" class="hidden fixed inset-0 z-50 items-center justify-center p-3 sm:p-4 modal-backdrop overflow-y-auto">
-    <div class="w-full max-w-5xl bg-[#091129] border border-rose-500/50 rounded-2xl sm:rounded-3xl p-5 sm:p-7 space-y-4 my-auto max-h-[94vh] overflow-y-auto">
+  <div id="adminReportsModal" class="hidden fixed inset-0 z-50 items-start sm:items-center justify-center p-2.5 sm:p-4 modal-backdrop overflow-y-auto">
+    <div class="w-full max-w-5xl bg-[#091129] border border-rose-500/50 rounded-2xl sm:rounded-3xl p-4 sm:p-7 space-y-4 my-auto max-h-[92dvh] overflow-y-auto">
       
       <!-- Header -->
       <div class="flex items-center justify-between pb-3 border-b border-slate-800">
@@ -669,7 +691,7 @@
 
       <!-- Table Container -->
       <div class="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/80 max-h-96 overflow-y-auto">
-        <table class="w-full text-left text-xs">
+        <table class="w-full min-w-[680px] text-left text-xs">
           <thead class="bg-slate-900/90 text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-800 sticky top-0 z-10">
             <tr>
               <th class="px-3.5 py-2.5">No. Tiket</th>
@@ -701,8 +723,8 @@
   </div>
 
   <!-- MODAL EDIT STATUS LAPORAN (SUB-MODAL) -->
-  <div id="editReportStatusModal" class="hidden fixed inset-0 z-50 items-center justify-center p-3 modal-backdrop">
-    <div class="w-full max-w-md bg-[#091129] border border-rose-500/60 rounded-2xl p-5 space-y-4 my-auto shadow-2xl">
+  <div id="editReportStatusModal" class="hidden fixed inset-0 z-50 items-start sm:items-center justify-center p-2.5 sm:p-4 modal-backdrop overflow-y-auto">
+    <div class="w-full max-w-md bg-[#091129] border border-rose-500/60 rounded-2xl p-4 sm:p-5 space-y-4 my-auto max-h-[92dvh] overflow-y-auto shadow-2xl">
       <div class="flex items-center justify-between pb-2 border-b border-slate-800">
         <div>
           <span class="text-[10px] uppercase font-bold text-slate-400">UPDATE STATUS PENANGANAN</span>
@@ -742,14 +764,12 @@
       </form>
     </div>
   </div>
-    </div>
-  </div>
 
   <!-- ======================================================== -->
   <!-- MODAL REKAP KEUANGAN, TAGIHAN BULANAN, PENGINGAT EMAIL & QRIS -->
   <!-- ======================================================== -->
-  <div id="adminPaymentsModal" class="hidden fixed inset-0 z-50 items-center justify-center p-3 sm:p-4 modal-backdrop overflow-y-auto">
-    <div class="w-full max-w-6xl bg-[#070f24] border-2 border-emerald-500/50 rounded-3xl p-5 sm:p-7 space-y-4 my-auto shadow-[0_0_50px_rgba(16,185,129,0.25)] max-h-[92vh] flex flex-col">
+  <div id="adminPaymentsModal" class="hidden fixed inset-0 z-50 items-start sm:items-center justify-center p-2.5 sm:p-4 modal-backdrop overflow-y-auto">
+    <div class="w-full max-w-6xl bg-[#070f24] border-2 border-emerald-500/50 rounded-2xl sm:rounded-3xl p-4 sm:p-7 space-y-4 my-auto shadow-[0_0_50px_rgba(16,185,129,0.25)] max-h-[92dvh] flex flex-col">
       <div class="flex items-center justify-between border-b border-slate-800 pb-3.5 gap-3">
         <div class="flex items-center gap-3">
           <div class="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-400 text-lg shrink-0">
@@ -791,38 +811,40 @@
 
       <!-- Kontrol Bulan, Tab View, Filter & Export / Kirim Email Massal -->
       <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 text-xs">
-        <div class="flex flex-wrap items-center gap-2">
-          <input type="month" id="adminFinanceMonth" class="px-3 py-1.5 rounded-xl bg-slate-950 border border-cyan-500/40 text-xs font-mono text-cyan-300 focus:outline-none">
-          <button type="button" class="fin-view-tab px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-black transition" data-fin-view="customers">
-            <i class="fa-solid fa-users mr-1"></i> Rekap Pelanggan
+        <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+          <input type="month" id="adminFinanceMonth" class="col-span-2 sm:col-span-1 px-3 py-1.5 rounded-xl bg-slate-950 border border-cyan-500/40 text-xs font-mono text-cyan-300 focus:outline-none">
+          <button type="button" class="fin-view-tab px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-black transition text-center" data-fin-view="customers">
+            <i class="fa-solid fa-users mr-1"></i> Pelanggan
           </button>
-          <button type="button" class="fin-view-tab px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold transition" data-fin-view="transactions">
-            <i class="fa-solid fa-receipt mr-1"></i> Transaksi QRIS
+          <button type="button" class="fin-view-tab px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold transition text-center" data-fin-view="transactions">
+            <i class="fa-solid fa-receipt mr-1"></i> QRIS
           </button>
-          <select id="adminPayStatusFilter" class="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200 focus:outline-none">
+          <select id="adminPayStatusFilter" class="col-span-2 sm:col-span-1 px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200 focus:outline-none">
             <option value="all">Semua Status</option>
             <option value="paid">Sudah Lunas</option>
             <option value="unpaid">Belum Bayar</option>
           </select>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2">
-          <input type="text" id="adminPaySearch" placeholder="Cari Nama / No. HP / ID..." class="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-400">
-          <button type="button" id="btnBulkEmailReminder" class="px-3 py-1.5 rounded-xl bg-amber-950/80 hover:bg-amber-900 border border-amber-500/40 text-amber-300 text-xs font-bold flex items-center gap-1.5 transition" title="Kirim pengingat email ke semua pelanggan belum bayar bulan ini">
-            <i class="fa-solid fa-envelope-open-text"></i> Email Pengingat Massal
+        <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+          <input type="text" id="adminPaySearch" placeholder="Cari Nama / No. HP / ID..." class="col-span-2 sm:col-span-1 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-400">
+          <button type="button" id="btnBulkEmailReminder" class="px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-950/80 hover:bg-amber-900 border border-amber-500/40 text-amber-300 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition" title="Kirim pengingat email ke semua pelanggan belum bayar bulan ini">
+            <i class="fa-solid fa-envelope-open-text"></i> <span>Email Massal</span>
           </button>
-          <button type="button" id="btnExportFinanceCsv" class="px-3 py-1.5 rounded-xl bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center gap-1.5 transition">
-            <i class="fa-solid fa-file-excel"></i> Export CSV/Excel
-          </button>
-          <button type="button" id="btnRefreshAdminPayments" class="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white text-xs font-bold flex items-center gap-1">
-            <i class="fa-solid fa-rotate"></i>
-          </button>
+          <div class="flex items-center gap-1.5">
+            <button type="button" id="btnExportFinanceCsv" class="flex-1 sm:flex-initial px-2.5 sm:px-3 py-1.5 rounded-xl bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition">
+              <i class="fa-solid fa-file-excel"></i> <span>Excel/CSV</span>
+            </button>
+            <button type="button" id="btnRefreshAdminPayments" class="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white text-xs font-bold flex items-center gap-1">
+              <i class="fa-solid fa-rotate"></i>
+            </button>
+          </div>
         </div>
       </div>
 
       <!-- Tabel 1: Rekap Tagihan Per Pelanggan Bulan Terpilih -->
-      <div id="adminFinanceCustomersPane" class="overflow-y-auto flex-grow rounded-2xl border border-slate-800 bg-slate-950/60">
-        <table class="w-full text-left text-xs">
+      <div id="adminFinanceCustomersPane" class="overflow-x-auto overflow-y-auto flex-grow rounded-2xl border border-slate-800 bg-slate-950/60">
+        <table class="w-full min-w-[680px] text-left text-xs">
           <thead class="bg-slate-900/90 text-slate-400 uppercase font-mono text-[10px] sticky top-0 z-10">
             <tr>
               <th class="px-3.5 py-3">Pelanggan &amp; Email</th>
@@ -841,8 +863,8 @@
       </div>
 
       <!-- Tabel 2: Riwayat Transaksi QRIS -->
-      <div id="adminFinanceTransactionsPane" class="hidden overflow-y-auto flex-grow rounded-2xl border border-slate-800 bg-slate-950/60">
-        <table class="w-full text-left text-xs">
+      <div id="adminFinanceTransactionsPane" class="hidden overflow-x-auto overflow-y-auto flex-grow rounded-2xl border border-slate-800 bg-slate-950/60">
+        <table class="w-full min-w-[680px] text-left text-xs">
           <thead class="bg-slate-900/90 text-slate-400 uppercase font-mono text-[10px] sticky top-0 z-10">
             <tr>
               <th class="px-3.5 py-3">Ref ID &amp; Tanggal</th>
@@ -865,8 +887,8 @@
   <!-- ======================================================== -->
   <!-- MODAL STATUS JARINGAN, UPGRADE PAKET, COVERAGE AREA & REFERRAL -->
   <!-- ======================================================== -->
-  <div id="adminOperationsModal" class="hidden fixed inset-0 z-50 items-center justify-center p-3 sm:p-4 modal-backdrop overflow-y-auto">
-    <div class="w-full max-w-5xl bg-[#070f24] border-2 border-amber-500/50 rounded-3xl p-5 sm:p-7 space-y-4 my-auto shadow-[0_0_50px_rgba(245,158,11,0.2)] max-h-[92vh] flex flex-col">
+  <div id="adminOperationsModal" class="hidden fixed inset-0 z-50 items-start sm:items-center justify-center p-2.5 sm:p-4 modal-backdrop overflow-y-auto">
+    <div class="w-full max-w-5xl bg-[#070f24] border-2 border-amber-500/50 rounded-2xl sm:rounded-3xl p-4 sm:p-7 space-y-4 my-auto shadow-[0_0_50px_rgba(245,158,11,0.2)] max-h-[92dvh] flex flex-col">
       <div class="flex items-center justify-between border-b border-slate-800 pb-3.5 gap-3">
         <div class="flex items-center gap-3">
           <div class="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-400 text-lg shrink-0">
@@ -883,7 +905,7 @@
       </div>
 
       <!-- Sub-tabs -->
-      <div class="flex flex-wrap items-center gap-2 text-xs">
+      <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs">
         <button type="button" class="ops-tab-btn px-3.5 py-2 rounded-xl bg-amber-500 text-slate-950 font-black transition" data-ops-tab="status">
           <i class="fa-solid fa-signal mr-1"></i> Status Jaringan
         </button>
