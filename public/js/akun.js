@@ -3199,8 +3199,8 @@ document.addEventListener("DOMContentLoaded", () => {
         renderAccountProfile();
         showToast(
           isFromEmail
-            ? `Konfirmasi email diterima: Perpanjangan ${chosenPlan.label} telah masuk ke panel Admin!`
-            : `Permintaan lanjutkan ${chosenPlan.label} berhasil dikirim dan menunggu aktivasi Admin!`,
+            ? `Konfirmasi diterima: Perpanjangan ${chosenPlan.label} telah tercatat & menunggu aktivasi!`
+            : `Permintaan lanjutkan ${chosenPlan.label} berhasil dikirim dan menunggu aktivasi!`,
           "success",
           5000
         );
