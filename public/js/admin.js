@@ -367,7 +367,9 @@ function renderTable() {
           </span>
           <div class="text-[11px] text-slate-400 mt-0.5">Rp ${(item.packagePrice || 0).toLocaleString('id-ID')}/bln</div>
           ${item.netflixBonus && item.netflixBonus.status === 'active' ? `<div class="text-[10px] font-bold text-rose-300 mt-0.5">+ ${item.netflixBonus.label}</div>` : ''}
+          ${item.netflixBonus && item.netflixBonus.status === 'cancelled' ? `<div class="text-[10px] font-semibold text-amber-300/90 mt-0.5"><i class="fa-solid fa-ban mr-1"></i>Stop: ${item.netflixBonus.label || 'Netflix'}</div>` : ''}
           ${item.extraAddon && item.extraAddon.status === 'active' ? `<div class="text-[10px] font-bold text-purple-300 mt-0.5">+ ${item.extraAddon.label}</div>` : ''}
+          ${item.extraAddon && item.extraAddon.status === 'cancelled' ? `<div class="text-[10px] font-semibold text-amber-300/90 mt-0.5"><i class="fa-solid fa-ban mr-1"></i>Stop: ${item.extraAddon.label || 'Add-on'}</div>` : ''}
         </td>
         <td class="px-3.5 py-3 whitespace-nowrap">
           ${statusBadge}
@@ -2505,10 +2507,27 @@ function renderAdminPaymentsTable() {
 // ========================================================
 let adminCoverageList = [];
 
+function getRecentStoppedAddonEvents(daysWindow = 7) {
+  const cutoff = Date.now() - Math.max(1, daysWindow) * 24 * 60 * 60 * 1000;
+  const events = [];
+  adminRegistrations.forEach(r => {
+    if (r.netflixBonus?.status === "cancelled") {
+      const ts = r.netflixBonus.cancelledAt ? new Date(r.netflixBonus.cancelledAt).getTime() : 0;
+      if (!cutoff || ts >= cutoff) events.push({ cust: r, addonType: "netflix", addon: r.netflixBonus, ts });
+    }
+    if (r.extraAddon?.status === "cancelled") {
+      const ts = r.extraAddon.cancelledAt ? new Date(r.extraAddon.cancelledAt).getTime() : 0;
+      if (!cutoff || ts >= cutoff) events.push({ cust: r, addonType: "extra", addon: r.extraAddon, ts });
+    }
+  });
+  return events;
+}
+
 function updateAdminOperationsBadges() {
   const pendingUpgrades = adminRegistrations.filter(r => r.pendingPackageChange?.status === "pending");
+  const recentStops = getRecentStoppedAddonEvents(7);
   const pendingReferrals = adminRegistrations.filter(r => Boolean(r.referredByCode) && !r.referralRewardGrantedFor);
-  const total = pendingUpgrades.length + pendingReferrals.length;
+  const total = pendingUpgrades.length + recentStops.length + pendingReferrals.length;
 
   const mainBadge = document.getElementById("adminOpsBadgeCount");
   const upgBadge = document.getElementById("opsUpgradeCount");
@@ -2518,7 +2537,7 @@ function updateAdminOperationsBadges() {
     mainBadge.innerText = total;
     mainBadge.classList.toggle("hidden", total === 0);
   }
-  if (upgBadge) upgBadge.innerText = pendingUpgrades.length;
+  if (upgBadge) upgBadge.innerText = pendingUpgrades.length + recentStops.length;
   if (refBadge) refBadge.innerText = pendingReferrals.length;
 }
 
@@ -2717,15 +2736,36 @@ function renderOpsUpgradesList() {
   if (!el) return;
 
   const list = adminRegistrations.filter(r => Boolean(r.pendingPackageChange));
-  if (list.length === 0) {
-    el.innerHTML = `<div class="p-6 rounded-xl bg-slate-950/70 border border-slate-800 text-center text-slate-400">Belum ada pengajuan ubah/upgrade paket dari pelanggan.</div>`;
+  const stoppedEvents = [];
+  adminRegistrations.forEach(cust => {
+    if (cust.netflixBonus?.status === "cancelled") {
+      stoppedEvents.push({
+        cust,
+        addonType: "netflix",
+        addon: cust.netflixBonus,
+        ts: cust.netflixBonus.cancelledAt ? new Date(cust.netflixBonus.cancelledAt).getTime() : 0
+      });
+    }
+    if (cust.extraAddon?.status === "cancelled") {
+      stoppedEvents.push({
+        cust,
+        addonType: "extra",
+        addon: cust.extraAddon,
+        ts: cust.extraAddon.cancelledAt ? new Date(cust.extraAddon.cancelledAt).getTime() : 0
+      });
+    }
+  });
+  stoppedEvents.sort((a, b) => b.ts - a.ts);
+
+  if (list.length === 0 && stoppedEvents.length === 0) {
+    el.innerHTML = `<div class="p-6 rounded-xl bg-slate-950/70 border border-slate-800 text-center text-slate-400">Belum ada pengajuan ubah/upgrade atau keputusan add-on H-3 dari pelanggan.</div>`;
     return;
   }
 
   // Pending di atas
   list.sort((a, b) => (a.pendingPackageChange.status === "pending" ? -1 : 1) - (b.pendingPackageChange.status === "pending" ? -1 : 1));
 
-  el.innerHTML = list.map(cust => {
+  const upgradesHtml = list.map(cust => {
     const req = cust.pendingPackageChange;
     const isPending = req.status === "pending";
     const isApproved = req.status === "approved";
@@ -2736,6 +2776,11 @@ function renderOpsUpgradesList() {
       : isApproved
         ? `<span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-black uppercase">Disetujui</span>`
         : `<span class="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold uppercase">Ditolak</span>`;
+    const sourceBadge = req.requestSource === "email_h3_button"
+      ? `<span class="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 text-[10px] font-bold"><i class="fa-solid fa-envelope mr-1"></i>Via Email H-3</span>`
+      : req.requestSource === "addon_expiry_popup"
+        ? `<span class="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-[10px] font-bold"><i class="fa-solid fa-window-restore mr-1"></i>Via Pop-up H-3</span>`
+        : "";
 
     return `
       <div class="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-3">
@@ -2745,6 +2790,7 @@ function renderOpsUpgradesList() {
               <span class="font-bold text-white">${cust.fullName}</span>
               <span class="text-[10px] font-mono text-cyan-300">${cust.subscriptionId || cust.ticketId}</span>
               ${badge}
+              ${sourceBadge}
             </div>
             <div class="text-slate-300">
               Dari <strong class="text-slate-200">${req.currentPackageName || cust.packageName}</strong>
@@ -2778,6 +2824,46 @@ function renderOpsUpgradesList() {
       </div>
     `;
   }).join("");
+
+  const stoppedHtml = stoppedEvents.length > 0 ? `
+    <div class="pt-3 border-t border-slate-800/80 space-y-2.5">
+      <div class="text-[11px] font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+        <i class="fa-solid fa-circle-stop"></i> Keputusan H-3 Pelanggan: Berhenti Netflix / YouTube (${stoppedEvents.length})
+      </div>
+      ${stoppedEvents.map(({ cust, addonType, addon }) => {
+        const isEmail = addon.cancelledVia === "email_h3_button" || String(addon.cancelReason || "").includes("email");
+        const viaLabel = isEmail ? "Tombol Email H-3" : "Pop-up Akun H-3";
+        const cancelledAtStr = addon.cancelledAt
+          ? new Date(addon.cancelledAt).toLocaleString("id-ID", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
+          : "-";
+        const cleanPhone = String(cust.phone || "").replace(/^0/, "62");
+        return `
+          <div class="p-3.5 rounded-xl bg-amber-950/20 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-bold text-white text-xs">${cust.fullName || "Pelanggan"}</span>
+                <span class="text-[10px] font-mono text-cyan-300">${cust.subscriptionId || cust.ticketId}</span>
+                <span class="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold uppercase">Berhenti (${addonType === "extra" ? "YouTube / Add-on" : "Netflix"})</span>
+                <span class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 text-[10px] font-semibold">${viaLabel}</span>
+              </div>
+              <div class="text-xs text-slate-300">
+                Paket: <strong class="text-amber-300">${addon.label || (addonType === "extra" ? "Add-on YouTube" : "Bonus Netflix")}</strong>
+                ${addon.price ? `<span class="text-slate-400"> (Rp ${Number(addon.price).toLocaleString("id-ID")})</span>` : ""}
+              </div>
+              <div class="text-[11px] text-slate-400">Dihentikan otomatis pada: ${cancelledAtStr} • Status layanan: <strong class="text-emerald-300">Tidak Ditagih Lagi</strong></div>
+            </div>
+            ${cleanPhone ? `
+              <a href="https://wa.me/${cleanPhone}" target="_blank" class="inline-flex items-center gap-1.5 text-[11px] text-emerald-300 hover:text-emerald-200 font-semibold bg-emerald-950/60 px-2.5 py-1.5 rounded-lg border border-emerald-500/30 shrink-0">
+                <i class="fa-brands fa-whatsapp"></i> Hubungi
+              </a>
+            ` : ""}
+          </div>
+        `;
+      }).join("")}
+    </div>
+  ` : "";
+
+  el.innerHTML = (upgradesHtml || `<div class="p-4 rounded-xl bg-slate-950/70 border border-slate-800 text-center text-slate-400 text-xs">Belum ada pengajuan perpanjangan / upgrade paket aktif.</div>`) + stoppedHtml;
 
   const readNetflixLockerInputs = (ticketId) => {
     const getVal = (field) => el.querySelector(`[data-nf-field="${ticketId}:${field}"]`)?.value?.trim() || "";

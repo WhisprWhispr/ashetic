@@ -5,7 +5,9 @@ import {
   sendNewRegistrationEmail,
   sendNetworkReportEmail,
   sendReportStatusCustomerEmail,
-  sendPackageUpgradeCustomerEmail
+  sendPackageUpgradeCustomerEmail,
+  sendAddonExpiryH3CustomerEmail,
+  sendAddonDecisionAdminEmail
 } from "../../lib/resend-mailer.js";
 import { verifyFirebaseIdToken } from "../../lib/firebase-auth.js";
 
@@ -263,6 +265,42 @@ export default async (req) => {
         return new Response(JSON.stringify({ success: false, error: "Tipe notifikasi tidak dikenal." }), { status: 400, headers: corsHeaders });
       }
 
+      return new Response(JSON.stringify(emailRes), { status: emailRes.success ? 200 : 500, headers: corsHeaders });
+    }
+
+    // 8. POST /api/notify/addon-expiry-h3 (Kirim Email H-3 Netflix / YouTube dgn Tombol Lanjutkan/Berhenti)
+    if (req.method === "POST" && path.endsWith("/addon-expiry-h3")) {
+      const payload = await req.json();
+      if (!payload || !payload.ticketId) {
+        return new Response(JSON.stringify({ success: false, error: "ticketId wajib diisi." }), { status: 400, headers: corsHeaders });
+      }
+      const mailerOpts = {
+        apiKey: process.env.RESEND_API_KEY || "",
+        fromEmail: process.env.RESEND_FROM_EMAIL || "",
+        adminEmail: process.env.ADMIN_NOTIFY_EMAIL || ""
+      };
+      const emailRes = await sendAddonExpiryH3CustomerEmail({
+        ...payload,
+        baseSiteUrl: payload.baseSiteUrl || process.env.URL || url.origin || "https://ashtatic.netlify.app"
+      }, mailerOpts);
+      return new Response(JSON.stringify(emailRes), { status: emailRes.success ? 200 : 500, headers: corsHeaders });
+    }
+
+    // 9. POST /api/notify/addon-decision (Notifikasi ke Admin saat Pelanggan Klik Lanjutkan / Berhenti H-3)
+    if (req.method === "POST" && path.endsWith("/addon-decision")) {
+      const payload = await req.json();
+      if (!payload || !payload.ticketId || !payload.decision) {
+        return new Response(JSON.stringify({ success: false, error: "ticketId dan decision wajib diisi." }), { status: 400, headers: corsHeaders });
+      }
+      const mailerOpts = {
+        apiKey: process.env.RESEND_API_KEY || "",
+        fromEmail: process.env.RESEND_FROM_EMAIL || "",
+        adminEmail: process.env.ADMIN_NOTIFY_EMAIL || ""
+      };
+      const emailRes = await sendAddonDecisionAdminEmail({
+        ...payload,
+        baseSiteUrl: payload.baseSiteUrl || process.env.URL || url.origin || "https://ashtatic.netlify.app"
+      }, mailerOpts);
       return new Response(JSON.stringify(emailRes), { status: emailRes.success ? 200 : 500, headers: corsHeaders });
     }
 

@@ -16,7 +16,9 @@ import {
   sendNewRegistrationEmail,
   sendNetworkReportEmail,
   sendReportStatusCustomerEmail,
-  sendPackageUpgradeCustomerEmail
+  sendPackageUpgradeCustomerEmail,
+  sendAddonExpiryH3CustomerEmail,
+  sendAddonDecisionAdminEmail
 } from "./lib/resend-mailer.js";
 import { verifyFirebaseIdToken } from "./lib/firebase-auth.js";
 
@@ -1731,6 +1733,37 @@ app.post("/api/notify/customer-update", verifyAdmin, async (req, res) => {
   }
 });
 
+// 6c-5b. Kirim Email H-3 Add-on (Netflix / YouTube) + Notif Keputusan ke Admin
+app.post("/api/notify/addon-expiry-h3", async (req, res) => {
+  try {
+    const body = req.body || {};
+    if (!body.ticketId) return res.status(400).json({ success: false, error: "ticketId wajib diisi." });
+    const reqOrigin = `${req.protocol}://${req.get("host")}`;
+    const emailRes = await sendAddonExpiryH3CustomerEmail({
+      ...body,
+      baseSiteUrl: body.baseSiteUrl || reqOrigin
+    });
+    return res.status(emailRes.success ? 200 : 500).json(emailRes);
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post("/api/notify/addon-decision", async (req, res) => {
+  try {
+    const body = req.body || {};
+    if (!body.ticketId || !body.decision) return res.status(400).json({ success: false, error: "ticketId dan decision wajib diisi." });
+    const reqOrigin = `${req.protocol}://${req.get("host")}`;
+    const emailRes = await sendAddonDecisionAdminEmail({
+      ...body,
+      baseSiteUrl: body.baseSiteUrl || reqOrigin
+    });
+    return res.status(emailRes.success ? 200 : 500).json(emailRes);
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // 6c-6. Admin: Jalankan Auto-Reminder Tagihan Sebelum Tanggal 15 (H-3 tgl 12 / H-1 tgl 14 atau manual run)
 app.post("/api/billing/auto-reminder-run", verifyAdmin, async (req, res) => {
   try {
@@ -1738,13 +1771,60 @@ app.post("/api/billing/auto-reminder-run", verifyAdmin, async (req, res) => {
     const jakartaNow = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Jakarta" }));
     const dayOfMonth = jakartaNow.getDate();
     const force = Boolean(req.body?.force);
+    const shouldRunBilling = force || dayOfMonth === 12 || dayOfMonth === 14;
+    const reqOrigin = `${req.protocol}://${req.get("host")}`;
 
-    if (!force && dayOfMonth !== 12 && dayOfMonth !== 14) {
+    const [regs, payments] = await Promise.all([readRegistrations(), readPayments()]);
+    const activeCustomers = regs.filter(r => {
+      const st = String(r.status || "").toLowerCase();
+      return st === "aktif" || st === "selesai";
+    });
+
+    // Scan H-3 Add-on Netflix / YouTube
+    let addonH3Sent = 0;
+    let addonH3Failed = 0;
+    const nowDayUtc = Date.UTC(jakartaNow.getFullYear(), jakartaNow.getMonth(), jakartaNow.getDate());
+    for (const cust of activeCustomers) {
+      const ticketId = String(cust.ticketId || "").toUpperCase();
+      for (const [addonType, addonObj] of [["netflix", cust.netflixBonus], ["extra", cust.extraAddon]]) {
+        if (!addonObj || !addonObj.key || addonObj.key === "none" || addonObj.status !== "active") continue;
+        const baseDate = addonObj.activatedAt ? new Date(addonObj.activatedAt) : null;
+        const expDate = addonObj.expiresAt
+          ? new Date(addonObj.expiresAt)
+          : (baseDate ? new Date(baseDate.getTime() + Math.max(1, Number(addonObj.durationMonths || 1)) * 30 * 86400000) : null);
+        if (!expDate || Number.isNaN(expDate.getTime())) continue;
+        const expJakarta = new Date(expDate.toLocaleString("en-US", { timeZone: "Asia/Jakarta" }));
+        const expDayUtc = Date.UTC(expJakarta.getFullYear(), expJakarta.getMonth(), expJakarta.getDate());
+        const remDays = Math.round((expDayUtc - nowDayUtc) / 86400000);
+        const shouldSendAddon = force ? (remDays <= 3 && remDays >= 0) : (remDays === 3 || remDays === 1);
+        if (!shouldSendAddon) continue;
+
+        const mRes = await sendAddonExpiryH3CustomerEmail({
+          ticketId,
+          subscriptionId: cust.subscriptionId || ticketId,
+          customerName: cust.fullName || "Pelanggan",
+          toEmail: cust.email || "",
+          addonType,
+          addonKey: addonObj.key,
+          addonLabel: addonObj.label || (addonType === "extra" ? "Add-on YouTube / Hiburan" : "Bonus Netflix"),
+          addonPrice: Number(addonObj.price || 0),
+          expiresAt: expDate.toISOString(),
+          remainingDays: Math.max(0, remDays),
+          baseSiteUrl: reqOrigin
+        });
+        if (mRes.success) addonH3Sent += 1;
+        else addonH3Failed += 1;
+      }
+    }
+
+    if (!shouldRunBilling) {
       return res.json({
         success: true,
         skipped: true,
         dayOfMonth,
-        message: `Auto-reminder dijadwalkan untuk H-3 (tgl 12) dan H-1 (tgl 14) sebelum jatuh tempo tgl 15. Hari ini tgl ${dayOfMonth}.`
+        addonH3Sent,
+        addonH3Failed,
+        message: `Cek H-3 add-on selesai (${addonH3Sent} terkirim). Pengingat tagihan dijadwalkan tgl 12 & 14.`
       });
     }
 
@@ -1753,17 +1833,16 @@ app.post("/api/billing/auto-reminder-run", verifyAdmin, async (req, res) => {
     const monthLabel = `${MONTH_NAMES[jakartaNow.getMonth()]} ${jakartaNow.getFullYear()}`;
     const dueDateReadable = `15 ${monthLabel}`;
 
-    const [regs, payments] = await Promise.all([readRegistrations(), readPayments()]);
     const paidKeys = new Set(
       payments
-        .filter(p => p.billingMonth === currYM && ["paid", "lunas", "settlement", "completed"].includes(String(p.status || "").toLowerCase()))
+        .filter(p => {
+          const covered = Array.isArray(p.coveredBillingMonths) && p.coveredBillingMonths.includes(currYM);
+          return (covered || p.billingMonth === currYM) && ["paid", "lunas", "settlement", "completed"].includes(String(p.status || "").toLowerCase());
+        })
         .map(p => String(p.ticketId || "").toUpperCase())
     );
 
-    const targets = regs.filter(r => {
-      const st = String(r.status || "").toLowerCase();
-      return (st === "aktif" || st === "selesai") && !paidKeys.has(String(r.ticketId || "").toUpperCase());
-    });
+    const targets = activeCustomers.filter(r => !paidKeys.has(String(r.ticketId || "").toUpperCase()));
 
     let sent = 0;
     let failed = 0;
@@ -2025,7 +2104,7 @@ app.post("/api/account/update-email", async (req, res) => {
 
 async function handleCustomerAddonStopDecision(req, res, forcedAddonType = "") {
   try {
-    const { ticketId, action, reason, addonType } = req.body || {};
+    const { ticketId, action, reason, addonType, via } = req.body || {};
     const cleanTicket = String(ticketId || "").trim().toUpperCase();
     const resolvedType = (forcedAddonType || addonType || "netflix") === "extra" ? "extra" : "netflix";
     if (!cleanTicket || action !== "stop") {
@@ -2039,17 +2118,20 @@ async function handleCustomerAddonStopDecision(req, res, forcedAddonType = "") {
     const nowIso = new Date().toISOString();
     const fieldName = resolvedType === "extra" ? "extraAddon" : "netflixBonus";
     const prevAddon = list[idx][fieldName] || {};
+    const resolvedVia = String(via || (reason && reason.includes("email") ? "email_h3_button" : "account_popup"));
     list[idx][fieldName] = {
       ...prevAddon,
       status: "cancelled",
       cancelledAt: nowIso,
+      lastDecisionAt: nowIso,
+      cancelledVia: resolvedVia,
       cancelReason: String(reason || "customer_stopped_before_expiry")
     };
     list[idx].updatedAt = nowIso;
     appendActivityLog(list[idx], {
       action: resolvedType === "extra" ? "extra_addon_stopped" : "netflix_addon_stopped",
       label: resolvedType === "extra" ? "Paket Add-on Dihentikan Pelanggan" : "Paket Netflix Dihentikan Pelanggan",
-      detail: `${prevAddon.label || (resolvedType === "extra" ? "Add-on Hiburan / YouTube" : "Bonus Netflix")} dihentikan melalui konfirmasi masa aktif akun`,
+      detail: `${prevAddon.label || (resolvedType === "extra" ? "Add-on Hiburan / YouTube" : "Bonus Netflix")} dihentikan melalui ${resolvedVia === "email_h3_button" ? "tombol Email H-3" : "notifikasi masa aktif akun"}`,
       actor: "Pelanggan",
       timestamp: nowIso
     });

@@ -29,6 +29,8 @@ import {
   submitPackageChangeRequest,
   updateCustomerAccountEmail,
   stopCustomerAddon,
+  notifyAddonExpiryH3Email,
+  notifyAdminAddonDecisionEmail,
   getMultiMonthPromoConfig,
   buildMultiMonthPromoBundle,
   updateCustomerBackupPhone,
@@ -131,6 +133,35 @@ document.addEventListener("DOMContentLoaded", () => {
   // ==========================================================
   const urlParams = new URLSearchParams(window.location.search);
   const paramPhone = urlParams.get("phone") || urlParams.get("hp");
+  const paramAddonDecision = String(urlParams.get("addonDecision") || "").trim().toLowerCase();
+  const paramAddonType = urlParams.get("addonType") === "extra" ? "extra" : "netflix";
+  const paramAddonTicket = String(urlParams.get("ticket") || "").trim().toUpperCase();
+  const paramAddonKey = String(urlParams.get("addonKey") || "").trim();
+  let pendingEmailAddonAction = (
+    (paramAddonDecision === "continue" || paramAddonDecision === "stop") &&
+    paramAddonTicket
+  )
+    ? {
+        decision: paramAddonDecision,
+        addonType: paramAddonType,
+        ticketId: paramAddonTicket,
+        addonKey: paramAddonKey,
+        source: "email_h3_button"
+      }
+    : null;
+
+  if (pendingEmailAddonAction) {
+    try {
+      localStorage.setItem(SESSION_TICKET_KEY, pendingEmailAddonAction.ticketId);
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete("addonDecision");
+      cleanUrl.searchParams.delete("addonType");
+      cleanUrl.searchParams.delete("ticket");
+      cleanUrl.searchParams.delete("addonKey");
+      window.history.replaceState({}, document.title, cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+    } catch {}
+  }
+
   const savedPhone = paramPhone || localStorage.getItem(SESSION_PHONE_KEY);
 
   if (savedPhone) {
@@ -138,7 +169,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Cek cache akun terlebih dahulu agar langsung masuk tanpa tunggu/tampil form login
     let restoredFromCache = false;
-    if (!paramPhone) {
+    if (!paramPhone && !pendingEmailAddonAction) {
       try {
         const cachedRaw = localStorage.getItem(SESSION_ACCOUNTS_CACHE_KEY);
         if (cachedRaw) {
@@ -164,6 +195,33 @@ document.addEventListener("DOMContentLoaded", () => {
     } else {
       performLogin(savedPhone, true);
     }
+  } else if (pendingEmailAddonAction) {
+    (async () => {
+      try {
+        showToast("Membuka akun Anda & memproses konfirmasi paket H-3...", "info", 3500);
+        const regRes = await trackRegistration(pendingEmailAddonAction.ticketId);
+        if (regRes?.success && regRes?.data) {
+          const reg = regRes.data;
+          if (reg.phone) {
+            localStorage.setItem(SESSION_TICKET_KEY, reg.ticketId || pendingEmailAddonAction.ticketId);
+            await performLogin(reg.phone, true);
+            return;
+          }
+          allAccounts = [reg];
+          activeAccount = reg;
+          setupMultiAccountSelector();
+          showDashboard();
+          await refreshBillingAndHistory();
+          checkAccountEntryModals();
+        } else {
+          showToast("Akun tidak ditemukan. Silakan masuk dengan nomor HP terdaftar Anda.", "error", 5000);
+          pendingEmailAddonAction = null;
+        }
+      } catch {
+        showToast("Gagal memuat akun otomatis. Silakan login manual.", "error");
+        pendingEmailAddonAction = null;
+      }
+    })();
   }
 
   async function syncSessionInBackground(phone) {
@@ -2773,6 +2831,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function checkAccountEntryModals() {
+    if (maybeHandlePendingEmailAddonAction()) return;
     const emailOpened = maybePromptEmailConfirmation();
     if (emailOpened) return;
     const addonOpened = maybePromptAddonExpiryModal();
@@ -2931,7 +2990,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (
         pendingReq &&
         pendingReq.status === "pending" &&
-        pendingReq.requestSource === "addon_expiry_popup" &&
+        (pendingReq.requestSource === "addon_expiry_popup" || pendingReq.requestSource === "email_h3_button") &&
         pendingReq.renewalAddonType === item.addonType
       ) {
         continue;
@@ -3019,6 +3078,237 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  function dispatchAddonExpiryH3EmailOnce(account, ctx) {
+    if (!account?.ticketId || !ctx || !isValidCustomerEmail(account.email)) return;
+    const emailSentKey = `ashtatic_h3_email_sent_v1_${account.ticketId}_${ctx.addonType}`;
+    try {
+      if (localStorage.getItem(emailSentKey) === ctx.cycleSig) return;
+    } catch {}
+
+    const addonObj = ctx.addonObj || {};
+    notifyAddonExpiryH3Email({
+      toEmail: account.email,
+      customerName: account.fullName || "Pelanggan Ashtatic",
+      subscriptionId: account.subscriptionId || account.ticketId,
+      ticketId: account.ticketId,
+      addonType: ctx.addonType,
+      addonKey: addonObj.key || (ctx.addonType === "netflix" ? "p1u_1m" : "yt_1m"),
+      addonLabel: addonObj.label || (ctx.addonType === "netflix" ? "Bonus Netflix" : "Add-on YouTube Premium"),
+      addonPrice: Number(addonObj.price || 0),
+      remainingDays: ctx.remDays,
+      expiresAt: ctx.expDate ? ctx.expDate.toISOString() : ""
+    }).then(res => {
+      if (res?.success) {
+        try { localStorage.setItem(emailSentKey, ctx.cycleSig); } catch {}
+      }
+    }).catch(() => {});
+  }
+
+  async function executeAddonDecision(account, opts = {}) {
+    if (!account?.ticketId) return { success: false };
+    const addonType = opts.addonType === "extra" ? "extra" : "netflix";
+    const fieldName = addonType === "extra" ? "extraAddon" : "netflixBonus";
+    const addonObj = opts.addonObj || account[fieldName] || {};
+    const decision = opts.decision === "stop" ? "stop" : "continue";
+    const source = opts.source === "email_h3_button" ? "email_h3_button" : "account_popup";
+    const cycleSig = opts.cycleSig || getAddonCycleSignature(addonObj);
+    const storageKey = opts.storageKey || `${ADDON_EXPIRY_DECISION_PREFIX}${account.ticketId}_${addonType}`;
+    const isFromEmail = source === "email_h3_button";
+
+    if (decision === "continue") {
+      const chosenKey = opts.addonKey || addonObj.key || (addonType === "netflix" ? "p1u_1m" : "yt_1m");
+      const rawPlan = addonType === "netflix"
+        ? getNetflixBonusPlan(chosenKey)
+        : getExtraAddonPlan(chosenKey);
+      const chosenPlan = (rawPlan && rawPlan.key !== "none")
+        ? rawPlan
+        : {
+            key: chosenKey,
+            label: addonObj.label || (addonType === "netflix" ? "Bonus Netflix" : "Add-on YouTube Premium"),
+            categoryLabel: addonObj.categoryLabel || "",
+            durationMonths: Number(addonObj.durationMonths || 1),
+            durationLabel: addonObj.durationLabel || "1 Bulan",
+            price: Number(addonObj.price || 0)
+          };
+
+      const baseWifiPrice = Number(account.basePackagePrice || account.packagePrice || 180000);
+      const nfPayloadPrice = addonType === "netflix" ? Number(chosenPlan.price || 0) : 0;
+      const exPayloadPrice = addonType === "extra" ? Number(chosenPlan.price || 0) : 0;
+      const totalFirst = baseWifiPrice + nfPayloadPrice + exPayloadPrice;
+
+      const reqPayload = {
+        currentPackageId: account.packageId || "",
+        currentPackageName: account.packageName || "Paket Wifi AirPro",
+        currentPackageSpeed: account.packageSpeed || "",
+        currentPackagePrice: baseWifiPrice,
+        targetPackageId: account.packageId || "150mbps",
+        targetPackageName: account.packageName || "Paket Wifi AirPro",
+        targetPackageSpeed: account.packageSpeed || "",
+        baseTargetPrice: baseWifiPrice,
+        targetPackagePrice: baseWifiPrice,
+        totalNewPrice: totalFirst,
+        requestSource: source,
+        renewalAddonType: addonType,
+        note: isFromEmail
+          ? `Konfirmasi Email H-3: Pelanggan klik tombol LANJUTKAN ${chosenPlan.label}`
+          : `Konfirmasi H-3: Pelanggan memilih LANJUTKAN ${chosenPlan.label}`
+      };
+
+      if (addonType === "netflix") {
+        reqPayload.netflixBonus = {
+          key: chosenPlan.key,
+          label: chosenPlan.label,
+          categoryLabel: chosenPlan.categoryLabel || "",
+          durationMonths: Number(chosenPlan.durationMonths || 1),
+          durationLabel: chosenPlan.durationLabel || "",
+          price: Number(chosenPlan.price || 0)
+        };
+      } else {
+        reqPayload.extraAddon = {
+          key: chosenPlan.key,
+          label: chosenPlan.label,
+          categoryLabel: chosenPlan.categoryLabel || "",
+          durationMonths: Number(chosenPlan.durationMonths || 1),
+          durationLabel: chosenPlan.durationLabel || "",
+          price: Number(chosenPlan.price || 0)
+        };
+      }
+
+      const res = await submitPackageChangeRequest(account.ticketId, reqPayload);
+      if (res.success) {
+        account.pendingPackageChange = res.upgradeRequest;
+        const matchIdx = allAccounts.findIndex(a => a.ticketId === account.ticketId);
+        if (matchIdx !== -1) allAccounts[matchIdx].pendingPackageChange = res.upgradeRequest;
+        try {
+          localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts));
+          localStorage.setItem(storageKey, cycleSig);
+        } catch {}
+
+        notifyAdminAddonDecisionEmail({
+          customerName: account.fullName || "Pelanggan",
+          subscriptionId: account.subscriptionId || account.ticketId,
+          ticketId: account.ticketId,
+          phone: account.phone || "",
+          addonType,
+          addonLabel: chosenPlan.label,
+          addonPrice: Number(chosenPlan.price || 0),
+          decision: "continue",
+          source
+        }).catch(() => {});
+
+        renderAccountProfile();
+        showToast(
+          isFromEmail
+            ? `Konfirmasi email diterima: Perpanjangan ${chosenPlan.label} telah masuk ke panel Admin!`
+            : `Permintaan lanjutkan ${chosenPlan.label} berhasil dikirim dan menunggu aktivasi Admin!`,
+          "success",
+          5000
+        );
+        return { success: true, decision: "continue" };
+      }
+      showToast("Gagal mengirim permintaan perpanjangan paket.", "error");
+      return { success: false };
+    }
+
+    if (addonObj?.status === "cancelled") {
+      try { localStorage.setItem(storageKey, cycleSig); } catch {}
+      showToast(`Layanan ${addonObj.label || "tambahan"} pada akun ini sudah dihentikan sebelumnya.`, "info", 4500);
+      return { success: true, alreadyStopped: true };
+    }
+
+    const res = await stopCustomerAddon(account.ticketId, addonType, addonObj, {
+      reason: isFromEmail ? "customer_stopped_via_email_h3" : "customer_stopped_before_expiry",
+      via: source
+    });
+    if (res.success) {
+      account[fieldName] = res[fieldName];
+      const matchIdx = allAccounts.findIndex(a => a.ticketId === account.ticketId);
+      if (matchIdx !== -1) {
+        allAccounts[matchIdx][fieldName] = res[fieldName];
+      }
+      try {
+        localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts));
+        localStorage.setItem(storageKey, cycleSig);
+      } catch {}
+
+      notifyAdminAddonDecisionEmail({
+        customerName: account.fullName || "Pelanggan",
+        subscriptionId: account.subscriptionId || account.ticketId,
+        ticketId: account.ticketId,
+        phone: account.phone || "",
+        addonType,
+        addonLabel: addonObj.label || (addonType === "netflix" ? "Bonus Netflix" : "Add-on YouTube Premium"),
+        addonPrice: Number(addonObj.price || 0),
+        decision: "stop",
+        source
+      }).catch(() => {});
+
+      renderAccountProfile();
+      await refreshBillingAndHistory();
+      showToast(
+        isFromEmail
+          ? `Konfirmasi email diterima: Layanan ${addonObj.label || "tambahan"} berhasil dihentikan & diteruskan ke Admin.`
+          : `Layanan ${addonObj.label || "tambahan"} telah dihentikan.`,
+        "success",
+        5000
+      );
+      return { success: true, decision: "stop" };
+    }
+
+    showToast("Gagal menghentikan paket tambahan. Silakan coba lagi.", "error");
+    return { success: false };
+  }
+
+  function maybeHandlePendingEmailAddonAction() {
+    if (!pendingEmailAddonAction) return false;
+    const actionObj = pendingEmailAddonAction;
+    pendingEmailAddonAction = null;
+
+    (async () => {
+      try {
+        let targetAcc = allAccounts.find(a => a.ticketId === actionObj.ticketId) || null;
+        if (!targetAcc && activeAccount?.ticketId === actionObj.ticketId) {
+          targetAcc = activeAccount;
+        }
+        if (!targetAcc) {
+          const regRes = await trackRegistration(actionObj.ticketId);
+          if (regRes?.success && regRes?.data) {
+            targetAcc = regRes.data;
+          }
+        }
+        if (!targetAcc) {
+          showToast(`Data akun ${actionObj.ticketId} tidak ditemukan.`, "error", 4500);
+          return;
+        }
+
+        if (activeAccount?.ticketId !== targetAcc.ticketId) {
+          activeAccount = targetAcc;
+          if (multiAccountSelect && allAccounts.some(a => a.ticketId === targetAcc.ticketId)) {
+            multiAccountSelect.value = targetAcc.ticketId;
+          }
+          try { localStorage.setItem(SESSION_TICKET_KEY, targetAcc.ticketId); } catch {}
+          renderAccountProfile();
+          await refreshBillingAndHistory();
+        }
+
+        const fieldName = actionObj.addonType === "extra" ? "extraAddon" : "netflixBonus";
+        await executeAddonDecision(targetAcc, {
+          addonType: actionObj.addonType,
+          addonObj: targetAcc[fieldName] || {},
+          addonKey: actionObj.addonKey,
+          decision: actionObj.decision,
+          source: "email_h3_button"
+        });
+      } finally {
+        setTimeout(() => {
+          checkAccountEntryModals();
+        }, 300);
+      }
+    })();
+
+    return true;
+  }
+
   function maybePromptAddonExpiryModal() {
     if (!activeAccount || !activeAccount.ticketId) return false;
     if (emailConfirmModal && !emailConfirmModal.classList.contains("hidden")) return false;
@@ -3027,6 +3317,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const candidate = findExpiringAddonCandidate(activeAccount);
     if (!candidate) return false;
 
+    dispatchAddonExpiryH3EmailOnce(activeAccount, candidate);
     addonExpiryPromptShownSessionKeys.add(candidate.sessionKey);
     openAddonExpiryModal(candidate);
     return true;
@@ -3040,75 +3331,28 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!activeAccount?.ticketId || !currentExpiringAddonContext) return;
       const ctx = currentExpiringAddonContext;
       const chosenKey = addonExpiryPlanSelect?.value || ctx.addonObj.key;
-      const chosenPlan = ctx.addonType === "netflix"
-        ? getNetflixBonusPlan(chosenKey)
-        : getExtraAddonPlan(chosenKey);
-      if (!chosenPlan || chosenPlan.key === "none") return;
 
       const origHtml = btnAddonExpiryContinue.innerHTML;
       btnAddonExpiryContinue.disabled = true;
       btnAddonExpiryContinue.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Mengirim perpanjangan...`;
 
       try {
-        const baseWifiPrice = Number(activeAccount.basePackagePrice || activeAccount.packagePrice || 180000);
-        const nfPayloadPrice = ctx.addonType === "netflix" ? Number(chosenPlan.price || 0) : 0;
-        const exPayloadPrice = ctx.addonType === "extra" ? Number(chosenPlan.price || 0) : 0;
-        const totalFirst = baseWifiPrice + nfPayloadPrice + exPayloadPrice;
-
-        const reqPayload = {
-          currentPackageId: activeAccount.packageId || "",
-          currentPackageName: activeAccount.packageName || "Paket Wifi AirPro",
-          currentPackageSpeed: activeAccount.packageSpeed || "",
-          currentPackagePrice: baseWifiPrice,
-          targetPackageId: activeAccount.packageId || "150mbps",
-          targetPackageName: activeAccount.packageName || "Paket Wifi AirPro",
-          targetPackageSpeed: activeAccount.packageSpeed || "",
-          baseTargetPrice: baseWifiPrice,
-          targetPackagePrice: baseWifiPrice,
-          totalNewPrice: totalFirst,
-          requestSource: "addon_expiry_popup",
-          renewalAddonType: ctx.addonType,
-          note: `Konfirmasi H-3: Pelanggan memilih LANJUTKAN ${chosenPlan.label}`
-        };
-
-        if (ctx.addonType === "netflix") {
-          reqPayload.netflixBonus = {
-            key: chosenPlan.key,
-            label: chosenPlan.label,
-            categoryLabel: chosenPlan.categoryLabel || "",
-            durationMonths: Number(chosenPlan.durationMonths || 1),
-            durationLabel: chosenPlan.durationLabel || "",
-            price: Number(chosenPlan.price || 0)
-          };
-        } else {
-          reqPayload.extraAddon = {
-            key: chosenPlan.key,
-            label: chosenPlan.label,
-            categoryLabel: chosenPlan.categoryLabel || "",
-            durationMonths: Number(chosenPlan.durationMonths || 1),
-            durationLabel: chosenPlan.durationLabel || "",
-            price: Number(chosenPlan.price || 0)
-          };
-        }
-
-        const res = await submitPackageChangeRequest(activeAccount.ticketId, reqPayload);
-
+        const res = await executeAddonDecision(activeAccount, {
+          addonType: ctx.addonType,
+          addonObj: ctx.addonObj,
+          addonKey: chosenKey,
+          decision: "continue",
+          source: "account_popup",
+          storageKey: ctx.storageKey,
+          cycleSig: ctx.cycleSig
+        });
         if (res.success) {
-          activeAccount.pendingPackageChange = res.upgradeRequest;
-          try {
-            localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts));
-            localStorage.setItem(ctx.storageKey, ctx.cycleSig);
-          } catch {}
-          renderAccountProfile();
           closeAddonExpiryModal(false);
-          showToast(`Permintaan lanjutkan ${chosenPlan.label} berhasil dikirim dan menunggu aktivasi Admin!`, "success", 4500);
           setTimeout(() => {
             if (!maybePromptAddonExpiryModal() && !maybePromptBillDueReminderModal()) {
               maybePromptBackupPhoneModal();
             }
           }, 200);
-        } else {
-          showToast("Gagal mengirim permintaan perpanjangan paket.", "error");
         }
       } finally {
         btnAddonExpiryContinue.disabled = false;
@@ -3126,31 +3370,21 @@ document.addEventListener("DOMContentLoaded", () => {
       btnAddonExpiryStop.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Memproses penghentian...`;
 
       try {
-        const res = await stopCustomerAddon(activeAccount.ticketId, ctx.addonType, ctx.addonObj, {
-          reason: "customer_stopped_before_expiry"
+        const res = await executeAddonDecision(activeAccount, {
+          addonType: ctx.addonType,
+          addonObj: ctx.addonObj,
+          decision: "stop",
+          source: "account_popup",
+          storageKey: ctx.storageKey,
+          cycleSig: ctx.cycleSig
         });
         if (res.success) {
-          const fieldName = ctx.addonType === "extra" ? "extraAddon" : "netflixBonus";
-          activeAccount[fieldName] = res[fieldName];
-          const matchIdx = allAccounts.findIndex(a => a.ticketId === activeAccount.ticketId);
-          if (matchIdx !== -1) {
-            allAccounts[matchIdx][fieldName] = res[fieldName];
-          }
-          try {
-            localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts));
-            localStorage.setItem(ctx.storageKey, ctx.cycleSig);
-          } catch {}
-          renderAccountProfile();
-          await refreshBillingAndHistory();
           closeAddonExpiryModal(false);
-          showToast(`Layanan ${ctx.addonObj.label || "tambahan"} telah dihentikan.`, "success", 4500);
           setTimeout(() => {
             if (!maybePromptAddonExpiryModal() && !maybePromptBillDueReminderModal()) {
               maybePromptBackupPhoneModal();
             }
           }, 200);
-        } else {
-          showToast("Gagal menghentikan paket tambahan. Silakan coba lagi.", "error");
         }
       } finally {
         btnAddonExpiryStop.disabled = false;

@@ -3047,10 +3047,13 @@ export async function stopCustomerAddon(ticketId, addonType = "netflix", current
 
   const nowIso = new Date().toISOString();
   const fieldName = resolvedType === "extra" ? "extraAddon" : "netflixBonus";
+  const resolvedVia = String(options?.via || "account_popup");
   const nextAddon = {
     ...(currentAddonObj || {}),
     status: "cancelled",
     cancelledAt: nowIso,
+    lastDecisionAt: nowIso,
+    cancelledVia: resolvedVia,
     cancelReason: String(options?.reason || "customer_stopped_before_expiry")
   };
 
@@ -3075,6 +3078,7 @@ export async function stopCustomerAddon(ticketId, addonType = "netflix", current
         ticketId: cleanTicket,
         addonType: resolvedType,
         action: "stop",
+        via: resolvedVia,
         reason: nextAddon.cancelReason
       })
     });
@@ -3085,13 +3089,45 @@ export async function stopCustomerAddon(ticketId, addonType = "netflix", current
     appendCustomerActivityLog(cleanTicket, {
       action: resolvedType === "extra" ? "extra_addon_stopped" : "netflix_addon_stopped",
       label: resolvedType === "extra" ? "Paket Add-on Dihentikan Pelanggan" : "Paket Netflix Dihentikan Pelanggan",
-      detail: `${nextAddon.label || (resolvedType === "extra" ? "Add-on Hiburan / YouTube" : "Bonus Netflix")} dihentikan melalui notifikasi H-3`,
+      detail: `${nextAddon.label || (resolvedType === "extra" ? "Add-on Hiburan / YouTube" : "Bonus Netflix")} dihentikan melalui ${resolvedVia === "email_h3_button" ? "tombol Email H-3" : "notifikasi H-3"}`,
       actor: "Pelanggan",
       timestamp: nowIso
     });
   }
 
   return { success: fsOk || srvOk, addonType: resolvedType, [fieldName]: nextAddon };
+}
+
+export async function notifyAddonExpiryH3Email(payload = {}) {
+  try {
+    const res = await fetch("/api/notify/addon-expiry-h3", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...payload,
+        baseSiteUrl: payload.baseSiteUrl || (typeof window !== "undefined" ? window.location.origin : "")
+      })
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, error: err?.message || "network_error" };
+  }
+}
+
+export async function notifyAdminAddonDecisionEmail(payload = {}) {
+  try {
+    const res = await fetch("/api/notify/addon-decision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...payload,
+        baseSiteUrl: payload.baseSiteUrl || (typeof window !== "undefined" ? window.location.origin : "")
+      })
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, error: err?.message || "network_error" };
+  }
 }
 
 export async function resolvePackageChangeRequest(ticketId, upgradeObj, approve, adminNote = "", adminToken = "", options = {}) {

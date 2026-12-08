@@ -1,5 +1,5 @@
-// Netlify Scheduled Function: Auto-Reminder Tagihan Sebelum Tanggal 15 (H-3 tgl 12 & H-1 tgl 14 WIB)
-import { sendPaymentReminderEmail } from "../../lib/resend-mailer.js";
+// Netlify Scheduled Function: Auto-Reminder Tagihan (H-3 tgl 12 & H-1 tgl 14) + H-3 Add-on Netflix/YouTube WIB
+import { sendPaymentReminderEmail, sendAddonExpiryH3CustomerEmail } from "../../lib/resend-mailer.js";
 
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || "ashetic-93d32";
 const MONTH_NAMES = [
@@ -62,14 +62,86 @@ export default async (req) => {
     const now = new Date();
     const jakartaNow = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Jakarta" }));
     const dayOfMonth = jakartaNow.getDate();
+    const shouldRunBillingReminder = force || dayOfMonth === 12 || dayOfMonth === 14;
 
-    // Jalan otomatis khusus H-3 (tgl 12) dan H-1 (tgl 14) sebelum jatuh tempo tanggal 15
-    if (!force && dayOfMonth !== 12 && dayOfMonth !== 14) {
+    const [regs, payments] = await Promise.all([
+      fetchFirestoreCollection("registrations"),
+      fetchFirestoreCollection("payments")
+    ]);
+
+    const activeCustomers = regs.filter(r => {
+      const st = String(r.status || "").toLowerCase();
+      return st === "aktif" || st === "selesai";
+    });
+
+    const mailerConfig = {
+      apiKey: process.env.RESEND_API_KEY || "",
+      fromEmail: process.env.RESEND_FROM_EMAIL || "",
+      adminEmail: process.env.ADMIN_NOTIFY_EMAIL || ""
+    };
+    const baseSiteUrl = process.env.URL || url.origin || "https://ashtatic.netlify.app";
+
+    // 1. Cek H-3 Masa Aktif Add-on Netflix & YouTube (berjalan setiap hari pukul 09:00 WIB)
+    let addonH3Sent = 0;
+    let addonH3Failed = 0;
+    const nowDayUtc = Date.UTC(jakartaNow.getFullYear(), jakartaNow.getMonth(), jakartaNow.getDate());
+    for (const cust of activeCustomers) {
+      const ticketId = String(cust.ticketId || cust._id || "").toUpperCase();
+      const candidates = [
+        { addonType: "netflix", addonObj: cust.netflixBonus },
+        { addonType: "extra", addonObj: cust.extraAddon }
+      ];
+      for (const { addonType, addonObj } of candidates) {
+        if (!addonObj || !addonObj.key || addonObj.key === "none" || addonObj.status !== "active") continue;
+        const baseDate = addonObj.activatedAt ? new Date(addonObj.activatedAt) : null;
+        const expDate = addonObj.expiresAt
+          ? new Date(addonObj.expiresAt)
+          : (baseDate ? new Date(baseDate.getTime() + Math.max(1, Number(addonObj.durationMonths || 1)) * 30 * 86400000) : null);
+        if (!expDate || Number.isNaN(expDate.getTime())) continue;
+
+        const expJakarta = new Date(expDate.toLocaleString("en-US", { timeZone: "Asia/Jakarta" }));
+        const expDayUtc = Date.UTC(expJakarta.getFullYear(), expJakarta.getMonth(), expJakarta.getDate());
+        const remDays = Math.round((expDayUtc - nowDayUtc) / 86400000);
+        const shouldSendAddon = force ? (remDays <= 3 && remDays >= 0) : (remDays === 3 || remDays === 1);
+        if (!shouldSendAddon) continue;
+
+        const pendingReq = cust.pendingPackageChange;
+        if (
+          pendingReq &&
+          pendingReq.status === "pending" &&
+          (pendingReq.requestSource === "addon_expiry_popup" || pendingReq.requestSource === "email_h3_button") &&
+          pendingReq.renewalAddonType === addonType
+        ) {
+          continue;
+        }
+
+        const mailRes = await sendAddonExpiryH3CustomerEmail({
+          ticketId,
+          subscriptionId: cust.subscriptionId || ticketId,
+          customerName: cust.fullName || "Pelanggan",
+          toEmail: cust.email || "",
+          addonType,
+          addonKey: addonObj.key,
+          addonLabel: addonObj.label || (addonType === "extra" ? "Add-on YouTube / Hiburan" : "Bonus Netflix"),
+          addonPrice: Number(addonObj.price || 0),
+          expiresAt: expDate.toISOString(),
+          remainingDays: Math.max(0, remDays),
+          baseSiteUrl
+        }, mailerConfig);
+        if (mailRes.success) addonH3Sent += 1;
+        else addonH3Failed += 1;
+      }
+    }
+
+    // 2. Pengingat Tagihan Bulanan khusus H-3 (tgl 12) dan H-1 (tgl 14) sebelum jatuh tempo tgl 15
+    if (!shouldRunBillingReminder) {
       return new Response(JSON.stringify({
         success: true,
-        skipped: true,
+        skippedBilling: true,
         dayOfMonth,
-        reason: "Bukan jadwal H-3 (tgl 12) atau H-1 (tgl 14)."
+        addonH3Sent,
+        addonH3Failed,
+        reason: "Cek H-3 add-on selesai; pengingat tagihan bulanan hanya berjalan pada tgl 12 & 14."
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
 
@@ -77,21 +149,16 @@ export default async (req) => {
     const monthLabel = `${MONTH_NAMES[jakartaNow.getMonth()]} ${jakartaNow.getFullYear()}`;
     const dueDateReadable = `15 ${monthLabel}`;
 
-    const [regs, payments] = await Promise.all([
-      fetchFirestoreCollection("registrations"),
-      fetchFirestoreCollection("payments")
-    ]);
-
     const paidTickets = new Set(
       payments
-        .filter(p => p.billingMonth === currYM && ["paid", "lunas", "settlement", "completed"].includes(String(p.status || "").toLowerCase()))
+        .filter(p => {
+          const covered = Array.isArray(p.coveredBillingMonths) && p.coveredBillingMonths.includes(currYM);
+          return (covered || p.billingMonth === currYM) && ["paid", "lunas", "settlement", "completed"].includes(String(p.status || "").toLowerCase());
+        })
         .map(p => String(p.ticketId || "").toUpperCase())
     );
 
-    const targets = regs.filter(r => {
-      const st = String(r.status || "").toLowerCase();
-      return (st === "aktif" || st === "selesai") && !paidTickets.has(String(r.ticketId || r._id || "").toUpperCase());
-    });
+    const targets = activeCustomers.filter(r => !paidTickets.has(String(r.ticketId || r._id || "").toUpperCase()));
 
     let sent = 0;
     let failed = 0;
@@ -122,24 +189,22 @@ export default async (req) => {
         totalAmount: baseAmount + netflixAmount + extraAddonAmount,
         isLate: false,
         isolated: Boolean(cust.isolated)
-      }, {
-        apiKey: process.env.RESEND_API_KEY || "",
-        fromEmail: process.env.RESEND_FROM_EMAIL || "",
-        adminEmail: process.env.ADMIN_NOTIFY_EMAIL || ""
-      });
+      }, mailerConfig);
       if (emailRes.success) sent += 1;
       else failed += 1;
     }
 
-    console.log(`[AUTO-REMINDER] ${currYM} (Tgl ${dayOfMonth}): sent=${sent}, failed=${failed}`);
+    console.log(`[AUTO-REMINDER] ${currYM} (Tgl ${dayOfMonth}): billsSent=${sent}, addonH3Sent=${addonH3Sent}`);
     return new Response(JSON.stringify({
       success: true,
-      skipped: false,
+      skippedBilling: false,
       dayOfMonth,
       billingMonth: currYM,
       totalTargets: targets.length,
       sent,
-      failed
+      failed,
+      addonH3Sent,
+      addonH3Failed
     }), { status: 200, headers: { "Content-Type": "application/json" } });
   } catch (err) {
     console.error("Scheduled billing-reminder error:", err);
