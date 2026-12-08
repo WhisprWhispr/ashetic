@@ -31,7 +31,8 @@ import {
   grantReferralReward,
   getCustomerReferralCode,
   LATE_FEE_AMOUNT,
-  DUE_DAY_OF_MONTH
+  DUE_DAY_OF_MONTH,
+  calculateDailyLateFee
 } from "./firebase-config.js";
 import { showToast, showCustomConfirm } from "./toast.js";
 
@@ -1885,9 +1886,9 @@ function buildMonthlyFinanceRows(monthKey) {
   const parts = String(monthKey || getDefaultFinanceMonth()).split("-");
   const yr = parseInt(parts[0], 10) || new Date().getFullYear();
   const mo = (parseInt(parts[1], 10) || (new Date().getMonth() + 1)) - 1;
-  const dueDate = new Date(yr, mo, DUE_DAY_OF_MONTH, 23, 59, 59, 999);
   const now = new Date();
-  const isMonthPastDue = now.getTime() > dueDate.getTime();
+  const lateInfo = calculateDailyLateFee(yr, mo, now);
+  const isMonthPastDue = lateInfo.isLate;
   const isBillingLive = monthKey >= "2027-03" && now.getTime() >= new Date(2027, 2, 1).getTime();
 
   return activeCusts.map(cust => {
@@ -1918,7 +1919,7 @@ function buildMonthlyFinanceRows(monthKey) {
       : Number(ex.extraAddonAmount || 0);
     const lateFee = isPaid
       ? Number(paidTx.lateFee || 0)
-      : (isMonthPastDue ? LATE_FEE_AMOUNT : 0);
+      : lateInfo.lateFee;
     const totalAmount = isPaid
       ? Number(paidTx.amount || (baseAmount + netflixAmount + extraAddonAmount + lateFee))
       : (baseAmount + netflixAmount + extraAddonAmount + lateFee);

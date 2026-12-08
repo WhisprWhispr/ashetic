@@ -174,7 +174,7 @@
           </div>
           <div class="flex items-start gap-2">
             <i class="fa-solid fa-calendar-check text-amber-400 mt-0.5 shrink-0"></i>
-            <span>Mulai Maret 2027, tagihan muncul otomatis setiap bulan dengan jatuh tempo <strong>tanggal 15</strong> (terlambat dikenakan denda Rp 5.000).</span>
+            <span>Mulai Maret 2027, tagihan muncul otomatis setiap bulan dengan jatuh tempo <strong>tanggal 15</strong> (mulai tgl 16, 17, dst. dikenakan denda harian Rp 5.000/hari hingga lunas).</span>
           </div>
         </div>
       </div>
@@ -287,7 +287,7 @@
             <i class="fa-solid fa-triangle-exclamation text-rose-400"></i>
           </div>
           <div id="kpiLateFeeTotal" class="text-2xl sm:text-3xl font-black text-rose-400 font-mono mt-1">Rp 0</div>
-          <div class="text-[11px] text-slate-400 mt-1">Denda +Rp 5.000 jika lewat tgl 15</div>
+          <div class="text-[11px] text-slate-400 mt-1">Denda +Rp 5.000/hari mulai tgl 16, 17, dst.</div>
         </div>
 
         <div class="p-4 rounded-2xl glass-card border border-emerald-500/30">
@@ -308,13 +308,28 @@
         <div class="space-y-0.5 leading-relaxed">
           <div id="billingNoticeTitle" class="font-bold text-amber-300">Ketentuan Tagihan Bulanan &amp; Denda Keterlambatan</div>
           <p id="billingNoticeBody" class="text-slate-300">
-            Pembayaran QRIS mulai aktif pada bulan <strong>Maret 2027</strong>. Setelah aktif, tagihan muncul otomatis setiap bulan dengan jatuh tempo setiap <strong>tanggal 15</strong> (denda <strong class="text-rose-400 font-mono">Rp 5.000</strong> jika melewati tanggal 15).
+            Pembayaran QRIS mulai aktif pada bulan <strong>Maret 2027</strong>. Setelah aktif, tagihan muncul otomatis setiap bulan dengan jatuh tempo setiap <strong>tanggal 15</strong> (mulai tgl 16, 17, dst. dikenakan denda <strong class="text-rose-400 font-mono">Rp 5.000/hari</strong> hingga lunas).
           </p>
         </div>
       </div>
 
       <!-- 2C. TABS MENU AKUN PELANGGAN -->
-      <div class="flex items-center gap-2 overflow-x-auto pb-3 border-b border-slate-800 no-scrollbar">
+      <div class="space-y-1.5 border-b border-slate-800 pb-3">
+        <div id="accTabsSwipeHint" class="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-cyan-950/40 border border-cyan-500/25 text-[11px] text-cyan-200">
+          <span class="inline-flex items-center gap-1.5 font-semibold min-w-0">
+            <i class="fa-solid fa-arrows-left-right text-cyan-400 shrink-0"></i>
+            <span class="truncate">Geser kiri / kanan untuk menu lainnya (Riwayat, Lapor, WiFi, Profil)</span>
+          </span>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" id="btnTabScrollLeft" class="w-7 h-7 rounded-lg bg-slate-900 border border-slate-700 hover:border-cyan-400 text-slate-300 hover:text-cyan-300 flex items-center justify-center transition" title="Geser menu ke kiri">
+              <i class="fa-solid fa-chevron-left text-[10px]"></i>
+            </button>
+            <button type="button" id="btnTabScrollRight" class="w-7 h-7 rounded-lg bg-slate-900 border border-slate-700 hover:border-cyan-400 text-slate-300 hover:text-cyan-300 flex items-center justify-center transition" title="Geser menu ke kanan">
+              <i class="fa-solid fa-chevron-right text-[10px]"></i>
+            </button>
+          </div>
+        </div>
+        <div id="accTabScroller" class="flex items-center gap-2 overflow-x-auto no-scrollbar scroll-smooth pt-0.5">
         <button type="button" id="tabBtnBills" data-tab="bills" class="acc-tab-btn px-3.5 sm:px-4 py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-[0_0_15px_rgba(0,240,255,0.4)] transition shrink-0">
           <i class="fa-solid fa-receipt"></i>
           <span>Tagihan Bulanan</span>
@@ -339,6 +354,7 @@
           <i class="fa-solid fa-file-contract text-emerald-400"></i>
           <span>Profil &amp; Kontrak</span>
         </button>
+        </div>
       </div>
 
       <!-- TAB CONTENT 1: DAFTAR TAGIHAN BULANAN -->

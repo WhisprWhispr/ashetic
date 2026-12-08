@@ -1387,6 +1387,20 @@ export const QRIS_ACTIVE_START_MONTH = "2027-03";
 export const QRIS_ACTIVE_START_DATE = new Date(2027, 2, 1, 0, 0, 0, 0); // 1 Maret 2027
 
 /**
+ * Hitung denda harian keterlambatan: jatuh tempo tgl 15, mulai tgl 16 (+Rp 5.000), tgl 17 (+Rp 10.000), dst.
+ */
+export function calculateDailyLateFee(dueYear, dueMonthIdx, now = new Date()) {
+  const dueDayUtc = Date.UTC(dueYear, dueMonthIdx, DUE_DAY_OF_MONTH);
+  const nowDayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const daysOverdue = Math.max(0, Math.round((nowDayUtc - dueDayUtc) / (1000 * 60 * 60 * 24)));
+  return {
+    daysOverdue,
+    isLate: daysOverdue > 0,
+    lateFee: daysOverdue * LATE_FEE_AMOUNT
+  };
+}
+
+/**
  * Cek apakah fitur pembayaran QRIS sudah dibuka (Mulai aktif Maret 2027)
  */
 export function getQrisActivationStatus(now = new Date()) {
@@ -1874,9 +1888,8 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
       };
     }
 
-    // Lewat tanggal 15 -> otomatis denda Rp 5.000
-    const isLate = now.getTime() > dueDate.getTime();
-    const lateFee = isLate ? LATE_FEE_AMOUNT : 0;
+    // Lewat tanggal 15 -> otomatis denda Rp 5.000 per hari keterlambatan (tgl 16 = Rp 5.000, tgl 17 = Rp 10.000, dst.)
+    const { daysOverdue, isLate, lateFee } = calculateDailyLateFee(year, monthIdx, now);
     const netflixAmount = Number(pendingTx?.netflixAmount ?? nf.netflixAmount ?? 0);
     const extraAddonAmount = Number(pendingTx?.extraAddonAmount ?? ex.extraAddonAmount ?? 0);
     const grossSubtotal = baseAmount + netflixAmount + extraAddonAmount;
@@ -1890,14 +1903,10 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
     }
     const totalAmount = Math.max(0, grossSubtotal + lateFee - referralDiscount);
 
-    // Hitung selisih hari keterlambatan atau sisa hari sebelum jatuh tempo
-    let daysOverdue = 0;
-    let daysRemaining = 0;
-    if (isLate) {
-      daysOverdue = Math.max(1, Math.ceil((now.getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24)));
-    } else {
-      daysRemaining = Math.max(0, Math.ceil((dueDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
-    }
+    // Hitung sisa hari sebelum jatuh tempo jika belum terlambat
+    const daysRemaining = isLate
+      ? 0
+      : Math.max(0, Math.ceil((dueDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
 
     return {
       billingMonth: ymKey,

@@ -286,9 +286,45 @@ document.addEventListener("DOMContentLoaded", () => {
     if (loginSection) loginSection.classList.add("hidden");
     if (dashboardSection) dashboardSection.classList.remove("hidden");
     renderAccountProfile();
+    updateAccTabSwipeHint();
     if (activeAccount && activeAccount.ticketId) {
       startAccWifiRealtimeMonitoring(activeAccount.ticketId);
     }
+  }
+
+  const accTabScroller = document.getElementById("accTabScroller");
+  const accTabsSwipeHint = document.getElementById("accTabsSwipeHint");
+  const btnTabScrollLeft = document.getElementById("btnTabScrollLeft");
+  const btnTabScrollRight = document.getElementById("btnTabScrollRight");
+
+  function updateAccTabSwipeHint() {
+    if (!accTabScroller || !accTabsSwipeHint) return;
+    const hasOverflow = accTabScroller.scrollWidth > accTabScroller.clientWidth + 4;
+    accTabsSwipeHint.classList.toggle("hidden", !hasOverflow);
+    if (btnTabScrollLeft) {
+      btnTabScrollLeft.disabled = accTabScroller.scrollLeft <= 2;
+      btnTabScrollLeft.classList.toggle("opacity-40", accTabScroller.scrollLeft <= 2);
+    }
+    if (btnTabScrollRight) {
+      const atEnd = accTabScroller.scrollLeft + accTabScroller.clientWidth >= accTabScroller.scrollWidth - 2;
+      btnTabScrollRight.disabled = atEnd;
+      btnTabScrollRight.classList.toggle("opacity-40", atEnd);
+    }
+  }
+
+  if (btnTabScrollLeft && accTabScroller) {
+    btnTabScrollLeft.addEventListener("click", () => {
+      accTabScroller.scrollBy({ left: -180, behavior: "smooth" });
+    });
+  }
+  if (btnTabScrollRight && accTabScroller) {
+    btnTabScrollRight.addEventListener("click", () => {
+      accTabScroller.scrollBy({ left: 180, behavior: "smooth" });
+    });
+  }
+  if (accTabScroller) {
+    accTabScroller.addEventListener("scroll", updateAccTabSwipeHint, { passive: true });
+    window.addEventListener("resize", updateAccTabSwipeHint);
   }
 
   function renderAccountProfile() {
@@ -479,13 +515,13 @@ document.addEventListener("DOMContentLoaded", () => {
         if (noticeIcon) noticeIcon.className = "fa-solid fa-lock text-cyan-300";
         noticeTitle.className = "font-bold text-cyan-300";
         noticeTitle.innerText = `Pembayaran QRIS Mulai Aktif Maret 2027 (${qrisStatus.daysUntilActive} Hari Lagi)`;
-        noticeBody.innerHTML = `Fitur pembayaran tagihan WiFi menggunakan QRIS akan otomatis terbuka mulai <strong>${qrisStatus.activeDateReadable}</strong>. Saat fitur aktif, jatuh tempo berada di setiap <strong>tanggal 15</strong> dengan denda <strong class="text-rose-400 font-mono">Rp 5.000</strong> bila terlambat.`;
+        noticeBody.innerHTML = `Fitur pembayaran tagihan WiFi menggunakan QRIS akan otomatis terbuka mulai <strong>${qrisStatus.activeDateReadable}</strong>. Saat fitur aktif, jatuh tempo berada di setiap <strong>tanggal 15</strong> dengan denda keterlambatan <strong class="text-rose-400 font-mono">Rp 5.000/hari</strong> mulai tgl 16, 17, dst. hingga lunas.`;
       } else {
         noticeBox.className = "p-3.5 sm:p-4 rounded-2xl bg-amber-950/30 border border-amber-500/40 flex items-start gap-3 text-xs text-amber-200";
         if (noticeIcon) noticeIcon.className = "fa-solid fa-circle-info";
         noticeTitle.className = "font-bold text-amber-300";
         noticeTitle.innerText = "Ketentuan Tagihan Bulanan & Denda Keterlambatan";
-        noticeBody.innerHTML = `Tagihan WiFi muncul otomatis setiap bulan dengan batas jatuh tempo setiap <strong>tanggal 15</strong>. Jika pembayaran dilakukan melewati tanggal 15 bulan tagihan, sistem otomatis menambahkan biaya denda keterlambatan sebesar <strong class="text-rose-400 font-mono">Rp 5.000</strong>.`;
+        noticeBody.innerHTML = `Tagihan WiFi muncul otomatis setiap bulan dengan batas jatuh tempo setiap <strong>tanggal 15</strong>. Mulai tanggal 16, 17, dan seterusnya apabila belum lunas, sistem otomatis menambahkan denda keterlambatan harian <strong class="text-rose-400 font-mono">Rp 5.000/hari</strong> (tgl 16 +Rp 5.000, tgl 17 +Rp 10.000, dst.).`;
       }
     }
   }
@@ -531,7 +567,7 @@ document.addEventListener("DOMContentLoaded", () => {
         : isPaid
           ? `<span class="text-emerald-400"><i class="fa-solid fa-circle-check mr-1"></i>Dibayar Lunas</span>`
           : isLate
-            ? `<span class="text-rose-400 font-semibold"><i class="fa-solid fa-clock mr-1"></i>Lewat jatuh tempo ${bill.daysOverdue} hari (+Denda ${formatRp(LATE_FEE_AMOUNT)})</span>`
+            ? `<span class="text-rose-400 font-semibold"><i class="fa-solid fa-clock mr-1"></i>Lewat jatuh tempo ${bill.daysOverdue} hari (+Denda ${formatRp(bill.lateFee)} • ${formatRp(LATE_FEE_AMOUNT)}/hari)</span>`
             : `<span class="text-cyan-300"><i class="fa-regular fa-calendar mr-1"></i>Jatuh tempo ${bill.dueDateReadable}</span>`;
 
       let actionBtnHtml = "";
@@ -614,7 +650,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 <span class="font-mono text-emerald-300">${bill.extraAddonStatusNote}</span>
               </div>` : ""}
               <div class="flex justify-between ${bill.lateFee > 0 ? "text-rose-400 font-bold" : "text-slate-400"}">
-                <span>Denda Keterlambatan (Tgl 15)</span>
+                <span>Denda Keterlambatan ${bill.daysOverdue > 0 ? `(${bill.daysOverdue} hr × ${formatRp(LATE_FEE_AMOUNT)})` : "(Tgl 16+ • 5rb/hr)"}</span>
                 <span class="font-mono">${bill.lateFee > 0 ? "+ " + formatRp(bill.lateFee) : "Rp 0"}</span>
               </div>
               ${Number(bill.referralDiscount || 0) > 0 ? `
