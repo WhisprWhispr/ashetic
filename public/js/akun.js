@@ -29,6 +29,9 @@ import {
   submitPackageChangeRequest,
   updateCustomerAccountEmail,
   stopCustomerAddon,
+  getMultiMonthPromoConfig,
+  buildMultiMonthPromoBundle,
+  updateCustomerBackupPhone,
   getCustomerReferralCode,
   getCustomerReferralCredits,
   REFERRAL_DISCOUNT_AMOUNT,
@@ -101,6 +104,7 @@ document.addEventListener("DOMContentLoaded", () => {
   let activeCountdownInterval = null;
   let currentActiveTx = null;
   let currentBillForModal = null;
+  let currentMultiMonthPromo = null;
 
   // Helpers
   const formatRp = (num) => `Rp ${Number(num || 0).toLocaleString("id-ID")}`;
@@ -473,10 +477,16 @@ document.addEventListener("DOMContentLoaded", () => {
       // Tetap lanjutkan pakai data cache jika jaringan sedang melambat
     }
 
-    allTransactions = await getPaymentHistory(activeAccount);
+    const [txList, promoCfg] = await Promise.all([
+      getPaymentHistory(activeAccount),
+      getMultiMonthPromoConfig().catch(() => null)
+    ]);
+    allTransactions = txList;
+    currentMultiMonthPromo = promoCfg;
     monthlyBills = generateMonthlyBills(activeAccount, allTransactions, new Date());
 
     renderKpiSummary();
+    renderMultiMonthPromoBanner();
     renderMonthlyBills();
     renderTransactionHistory();
     renderFullProfileSection();
@@ -526,6 +536,83 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  function renderMultiMonthPromoBanner() {
+    const box = document.getElementById("multiMonthPromoContainer");
+    if (!box) return;
+    if (!activeAccount || !currentMultiMonthPromo || !currentMultiMonthPromo.enabled) {
+      box.classList.add("hidden");
+      box.innerHTML = "";
+      return;
+    }
+
+    const qrisStatus = getQrisActivationStatus(new Date());
+    const bundle = buildMultiMonthPromoBundle(activeAccount, monthlyBills, currentMultiMonthPromo, new Date());
+    if (!bundle) {
+      box.classList.add("hidden");
+      box.innerHTML = "";
+      return;
+    }
+
+    const pendingBundleTx = allTransactions.find(t =>
+      String(t.status || "").toLowerCase() === "pending" &&
+      !isTxExpired(t) &&
+      Array.isArray(t.coveredBillingMonths) &&
+      t.coveredBillingMonths.length > 1
+    );
+
+    const savingsBadge = bundle.freeMonthsCount > 0
+      ? `<span class="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-black text-[10px] uppercase">+ GRATIS ${bundle.freeMonthsCount} BULAN (${formatRp(bundle.freeBonusSavings)})</span>`
+      : "";
+
+    const actionHtml = !qrisStatus.isActive
+      ? `<button type="button" disabled class="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-slate-400 font-bold text-xs cursor-not-allowed">
+           <i class="fa-solid fa-lock text-amber-400 mr-1.5"></i> Aktif Mulai 1 Maret 2027
+         </button>`
+      : pendingBundleTx
+        ? `<button type="button" id="btnPayMultiMonthPromo" class="w-full sm:w-auto px-5 py-2.5 rounded-xl btn-neon-cyan text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition">
+             <i class="fa-solid fa-qrcode"></i> Scan QRIS Bayar Sekaligus Aktif
+           </button>`
+        : `<button type="button" id="btnPayMultiMonthPromo" class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg transition">
+             <i class="fa-solid fa-bolt"></i> Bayar ${bundle.paidMonthsCount} Bln Sekaligus (${formatRp(bundle.totalAmount)})
+           </button>`;
+
+    box.innerHTML = `
+      <div class="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-emerald-950/60 via-slate-900 to-cyan-950/50 border-2 border-emerald-400/50 shadow-[0_0_25px_rgba(16,185,129,0.2)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="space-y-1.5 min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-black text-[10px] uppercase">
+              <i class="fa-solid fa-calendar-check mr-1"></i> ${bundle.promoTitle}
+            </span>
+            ${savingsBadge}
+          </div>
+          <h4 class="text-sm sm:text-base font-black text-white">
+            Bayar ${bundle.paidMonthsCount} Bulan Sekaligus${bundle.freeMonthsCount > 0 ? `, Gratis Tambahan ${bundle.freeMonthsCount} Bulan!` : "!"}
+          </h4>
+          <p class="text-xs text-slate-300 leading-relaxed">
+            Cakupan lunas langsung <strong class="text-cyan-300">${bundle.monthLabel}</strong>.
+            ${bundle.freeMonthsRangeLabel ? `Bulan gratis Anda: <strong class="text-amber-300">${bundle.freeMonthsRangeLabel}</strong>.` : ""}
+            Total bayar hanya <strong class="text-emerald-300 font-mono">${formatRp(bundle.totalAmount)}</strong> (bebas denda harian selama masa lunas).
+          </p>
+        </div>
+        <div class="shrink-0">
+          ${actionHtml}
+        </div>
+      </div>
+    `;
+    box.classList.remove("hidden");
+
+    const btnPromo = document.getElementById("btnPayMultiMonthPromo");
+    if (btnPromo && qrisStatus.isActive) {
+      btnPromo.addEventListener("click", () => {
+        if (pendingBundleTx) {
+          openExistingQrisModal(pendingBundleTx);
+        } else {
+          startQrisPayment(bundle);
+        }
+      });
+    }
+  }
+
   function renderMonthlyBills() {
     const container = document.getElementById("monthlyBillsList");
     if (!container) return;
@@ -552,8 +639,14 @@ document.addEventListener("DOMContentLoaded", () => {
         cardBorder = "border-slate-700/80 bg-slate-900/40";
         statusBadge = `<span class="px-2.5 py-1 rounded-full bg-slate-800 border border-cyan-500/40 text-cyan-300 font-bold text-[10px] uppercase"><i class="fa-solid fa-lock mr-1"></i>Dibuka Maret 2027</span>`;
       } else if (isPaid) {
-        cardBorder = "border-emerald-500/40 bg-emerald-950/15";
-        statusBadge = `<span class="px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-black text-[10px] uppercase"><i class="fa-solid fa-check mr-1"></i>LUNAS</span>`;
+        cardBorder = bill.isFreePromoMonth
+          ? "border-amber-400/50 bg-amber-950/15"
+          : "border-emerald-500/40 bg-emerald-950/15";
+        statusBadge = bill.isFreePromoMonth
+          ? `<span class="px-2.5 py-1 rounded-full bg-amber-500/25 border border-amber-400/60 text-amber-300 font-black text-[10px] uppercase"><i class="fa-solid fa-gift mr-1"></i>LUNAS (GRATIS PROMO)</span>`
+          : bill.isBundleMonth
+            ? `<span class="px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-black text-[10px] uppercase"><i class="fa-solid fa-check-double mr-1"></i>LUNAS SEKALIGUS</span>`
+            : `<span class="px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-black text-[10px] uppercase"><i class="fa-solid fa-check mr-1"></i>LUNAS</span>`;
       } else if (isLate) {
         cardBorder = "border-rose-500/60 bg-rose-950/15";
         statusBadge = `<span class="px-2.5 py-1 rounded-full bg-rose-500/25 border border-rose-400/60 text-rose-300 font-black text-[10px] uppercase animate-pulse"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Terlambat (&gt; Tgl 15)</span>`;
@@ -565,7 +658,9 @@ document.addEventListener("DOMContentLoaded", () => {
       const dueNotice = isLocked
         ? `<span class="text-cyan-300"><i class="fa-regular fa-clock mr-1"></i>Pembayaran QRIS baru dibuka mulai <strong>1 Maret 2027</strong> (${bill.daysUntilActive} hari lagi)</span>`
         : isPaid
-          ? `<span class="text-emerald-400"><i class="fa-solid fa-circle-check mr-1"></i>Dibayar Lunas</span>`
+          ? (bill.isFreePromoMonth
+              ? `<span class="text-amber-300 font-semibold"><i class="fa-solid fa-gift mr-1"></i>Bonus Gratis Promo Bayar Sekaligus (${bill.promoBundleLabel || "Gratis Bulan"})</span>`
+              : `<span class="text-emerald-400"><i class="fa-solid fa-circle-check mr-1"></i>Dibayar Lunas</span>`)
           : isLate
             ? `<span class="text-rose-400 font-semibold"><i class="fa-solid fa-clock mr-1"></i>Lewat jatuh tempo ${bill.daysOverdue} hari (+Denda ${formatRp(bill.lateFee)} • ${formatRp(LATE_FEE_AMOUNT)}/hari)</span>`
             : `<span class="text-cyan-300"><i class="fa-regular fa-calendar mr-1"></i>Jatuh tempo ${bill.dueDateReadable}</span>`;
@@ -939,7 +1034,9 @@ document.addEventListener("DOMContentLoaded", () => {
     currentBillForModal = bill;
     const randomCode = Math.random().toString(36).substring(2, 7).toUpperCase();
     const ymClean = bill.billingMonth.replace("-", "");
-    const referenceId = `ASH-PAY-${ymClean}-${randomCode}`;
+    const referenceId = bill.isMultiMonthBundle
+      ? `ASH-BND-${ymClean}-${randomCode}`
+      : `ASH-PAY-${ymClean}-${randomCode}`;
 
     openQrisModalShell({
       referenceId,
@@ -988,6 +1085,13 @@ document.addEventListener("DOMContentLoaded", () => {
         packageSpeed: activeAccount.packageSpeed || "150 Mbps",
         billingMonth: bill.billingMonth,
         monthLabel: bill.monthLabel,
+        ...(bill.isMultiMonthBundle ? {
+          isMultiMonthBundle: true,
+          coveredBillingMonths: bill.coveredBillingMonths,
+          paidMonthsCount: bill.paidMonthsCount,
+          freeMonthsCount: bill.freeMonthsCount,
+          promoBundleLabel: bill.promoBundleLabel
+        } : {}),
         baseAmount: bill.baseAmount,
         netflixAmount: bill.netflixAmount || 0,
         netflixLabel: bill.netflixLabel || "",
@@ -1485,6 +1589,82 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
+  // Lapor Cepat 1-Klik + Panduan Cek Awal Router (#2)
+  const QUICK_REPORT_PRESETS = {
+    mati_los: {
+      cat: "mati_los",
+      urgency: "darurat",
+      defaultDesc: "Lampu modem berkedip merah (LOS) dan koneksi internet mati total.",
+      checklist: [
+        "1. Periksa kabel fiber optik berwarna kuning/biru di belakang modem, pastikan tidak kendor atau tertekuk patah.",
+        "2. Cabut adaptor listrik modem selama 30 detik lalu colok kembali, tunggu 2 menit hingga lampu indikator menyala stabil.",
+        "3. Jika lampu LOS masih berkedip merah, langsung klik Kirim Laporan di bawah agar teknisi kami datang."
+      ]
+    },
+    lemot_lag: {
+      cat: "lemot_lag",
+      urgency: "tinggi",
+      defaultDesc: "Koneksi internet terasa sangat lambat, video buffering, atau ping game tinggi.",
+      checklist: [
+        "1. Restart router 1 kali (matikan 20 detik lalu nyalakan ulang) untuk menyegarkan jalur koneksi.",
+        "2. Cek menu Kelola WiFi apakah ada perangkat asing atau unduhan besar yang menyedot bandwidth.",
+        "3. Tekan tombol 'Tes & Lampirkan' Speed Test di bawah sebelum mengirim laporan agar teknisi mudah mendiagnosis."
+      ]
+    },
+    ganti_wifi: {
+      cat: "ganti_wifi",
+      urgency: "sedang",
+      defaultDesc: "Mohon bantuannya untuk mengganti Nama WiFi (SSID) dan Kata Sandi sesuai data baru di atas.",
+      checklist: [
+        "1. Pastikan Nama WiFi baru minimal 3 karakter dan Kata Sandi baru minimal 8 karakter tanpa spasi berlebihan.",
+        "2. Anda juga dapat langsung mengubah sendiri lewat menu Kelola WiFi jika sedang tersambung.",
+        "3. Setelah Admin menyetujui permintaan ini, Nama & Sandi WiFi baru otomatis muncul di Profil akun Anda."
+      ]
+    },
+    hiburan: {
+      cat: "lainnya",
+      urgency: "sedang",
+      defaultDesc: "Terdapat kendala akses atau login pada layanan tambahan YouTube / Netflix di jaringan WiFi.",
+      checklist: [
+        "1. Untuk Bonus Netflix, pastikan Anda memakai email, sandi, profile & PIN sesuai Brankas Akun Netflix di tab Profil.",
+        "2. Pastikan koneksi utama WiFi berjalan lancar terlebih dahulu lewat uji Speed Test di bawah.",
+        "3. Jelaskan pesan error atau screenshot kendala di kolom detail agar tim support cepat membantu."
+      ]
+    }
+  };
+  const accRepQuickChecklistBox = document.getElementById("accRepQuickChecklistBox");
+  let lastQuickPresetDesc = "";
+  document.querySelectorAll(".acc-quick-rep-btn").forEach(qBtn => {
+    qBtn.addEventListener("click", () => {
+      const presetKey = qBtn.getAttribute("data-quick-preset") || qBtn.getAttribute("data-quick-cat") || "";
+      const preset = QUICK_REPORT_PRESETS[presetKey];
+      if (!preset) return;
+
+      const targetCatBtn = Array.from(accCatBtns).find(b => b.getAttribute("data-cat") === preset.cat);
+      if (targetCatBtn) targetCatBtn.click();
+
+      const urgSel = document.getElementById("accRepUrgency");
+      if (urgSel) urgSel.value = preset.urgency;
+
+      const descEl = document.getElementById("accRepDesc");
+      if (descEl && (!descEl.value.trim() || descEl.value.trim() === lastQuickPresetDesc)) {
+        descEl.value = preset.defaultDesc;
+        lastQuickPresetDesc = preset.defaultDesc;
+      }
+
+      if (accRepQuickChecklistBox) {
+        accRepQuickChecklistBox.innerHTML = `
+          <div class="font-bold text-cyan-300 flex items-center gap-1.5">
+            <i class="fa-solid fa-list-check"></i> Cek Awal Sebelum Lapor:
+          </div>
+          ${preset.checklist.map(step => `<div>${step}</div>`).join("")}
+        `;
+        accRepQuickChecklistBox.classList.remove("hidden");
+      }
+      showToast("Kategori & panduan cek awal terisi otomatis!", "info", 2200);
+    });
+  });
+
   if (accReportForm) {
     accReportForm.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -1582,6 +1762,8 @@ document.addEventListener("DOMContentLoaded", () => {
           attachedSpeedTest = null;
           if (accRepSpeedSummary) accRepSpeedSummary.innerText = "Opsional: lampirkan hasil tes jaringan ke laporan teknisi.";
           if (accReportWifiBox) accReportWifiBox.classList.add("hidden");
+          if (accRepQuickChecklistBox) accRepQuickChecklistBox.classList.add("hidden");
+          lastQuickPresetDesc = "";
 
           await loadAccountReports();
         } else {
@@ -1937,6 +2119,40 @@ document.addEventListener("DOMContentLoaded", () => {
     if (countText) countText.innerText = `${devices.length} Perangkat`;
     renderWifiQrToElement(document.getElementById("accWifiQrContainer"), ssid, pass, 94);
 
+    // Info terakhir diubah & pengingat ganti sandi berkala (#7)
+    const lastWifiEl = document.getElementById("accWifiLastUpdatedText");
+    const passReminderEl = document.getElementById("accWifiPasswordReminderBadge");
+    const passReminderTextEl = document.getElementById("accWifiPasswordReminderText");
+    const lastWifiTs = activeAccount.wifiConfiguredAt || activeAccount.createdAt || activeAccount.updatedAt || "";
+    const lastWifiDate = lastWifiTs ? new Date(lastWifiTs) : null;
+    const isValidLastDate = Boolean(lastWifiDate && !Number.isNaN(lastWifiDate.getTime()));
+
+    if (lastWifiEl) {
+      const dateTxt = isValidLastDate
+        ? lastWifiDate.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" })
+        : "Belum pernah diperbarui";
+      const sourceTxt = activeAccount.wifiConfiguredAt ? "Tersinkron ke profil" : "Pengaturan awal";
+      lastWifiEl.innerHTML = `<i class="fa-regular fa-clock text-cyan-400"></i><span>Terakhir diubah: <strong class="text-slate-200">${dateTxt}</strong> (${sourceTxt})</span>`;
+    }
+
+    if (passReminderEl) {
+      const isDefaultPass = pass === "ashtatic2026" || pass.length < 8;
+      const ageDays = isValidLastDate ? Math.floor((Date.now() - lastWifiDate.getTime()) / (1000 * 60 * 60 * 24)) : 0;
+      if (isDefaultPass) {
+        if (passReminderTextEl) {
+          passReminderTextEl.innerText = "Sandi WiFi masih menggunakan sandi bawaan. Segera ubah demi keamanan agar tetangga tidak ikut menumpang.";
+        }
+        passReminderEl.classList.remove("hidden");
+      } else if (ageDays > 90) {
+        if (passReminderTextEl) {
+          passReminderTextEl.innerText = `Sandi WiFi belum diganti selama ${ageDays} hari (> 90 hari). Disarankan perbarui sandi secara berkala.`;
+        }
+        passReminderEl.classList.remove("hidden");
+      } else {
+        passReminderEl.classList.add("hidden");
+      }
+    }
+
     if (devListEl) {
       if (devices.length === 0) {
         const isCloudOffline = !accLiveModeSupported && !isCloudWifiSyncFresh(activeAccount);
@@ -2097,6 +2313,7 @@ document.addEventListener("DOMContentLoaded", () => {
     setEl("profTicketId", activeAccount.ticketId || "-");
     setEl("profSubId", subId);
     setEl("profEmail", activeAccount.email || "-");
+    setEl("profBackupPhone", activeAccount.backupPhone || "Belum diatur");
     setEl("profStartDate", dur.startReadable || activeAccount.createdAtReadable || "-");
     setEl("profDurationLive", dur.label);
     setEl("profContractRem", `${dur.days} hari berjalan • ${remainingDays} hari tersisa`);
@@ -3104,6 +3321,138 @@ document.addEventListener("DOMContentLoaded", () => {
       } else {
         startQrisPayment(target);
       }
+    });
+  }
+
+  // ==========================================================
+  // 15. SALIN & BAGIKAN INFO WIFI KE WHATSAPP KELUARGA (#3)
+  // ==========================================================
+  function copyWifiCredentials() {
+    if (!activeAccount) return;
+    const ssid = activeAccount.wifiSSID || "Ashtatic-AirPro";
+    const pass = activeAccount.wifiPassword || "ashtatic2026";
+    const text = `Nama WiFi: ${ssid}\nKata Sandi: ${pass}`;
+    navigator.clipboard.writeText(text).then(() => {
+      showToast(`Nama WiFi "${ssid}" & kata sandi berhasil disalin!`, "success", 3200);
+    }).catch(() => {
+      showToast("Gagal menyalin otomatis. Silakan salin manual.", "warning");
+    });
+  }
+
+  function shareWifiCredentialsToWa() {
+    if (!activeAccount) return;
+    const ssid = activeAccount.wifiSSID || "Ashtatic-AirPro";
+    const pass = activeAccount.wifiPassword || "ashtatic2026";
+    const msg =
+      `Halo! Berikut info akses WiFi rumah kita (Ashtatic WiFi AirPro):\n\n` +
+      `*Nama WiFi (SSID):* ${ssid}\n` +
+      `*Kata Sandi:* ${pass}\n\n` +
+      `Silakan pilih nama WiFi di atas lalu masukkan kata sandinya.`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
+  }
+
+  document.getElementById("btnAccCopyWifiCreds")?.addEventListener("click", copyWifiCredentials);
+  document.getElementById("btnAccShareWifiWa")?.addEventListener("click", shareWifiCredentialsToWa);
+  document.getElementById("btnProfCopyWifiCreds")?.addEventListener("click", copyWifiCredentials);
+  document.getElementById("btnProfShareWifiWa")?.addEventListener("click", shareWifiCredentialsToWa);
+
+  // ==========================================================
+  // 16. NOMOR WHATSAPP CADANGAN / KELUARGA (#6)
+  // ==========================================================
+  const backupPhoneModal = document.getElementById("backupPhoneModal");
+  const backupPhoneForm = document.getElementById("backupPhoneForm");
+  const backupPhoneInput = document.getElementById("backupPhoneInput");
+  const backupPhoneErrorMsg = document.getElementById("backupPhoneErrorMsg");
+  const btnProfileEditBackupPhone = document.getElementById("btnProfileEditBackupPhone");
+  const btnCloseBackupPhoneModalX = document.getElementById("btnCloseBackupPhoneModalX");
+  const btnClearBackupPhone = document.getElementById("btnClearBackupPhone");
+  const btnSaveBackupPhone = document.getElementById("btnSaveBackupPhone");
+
+  function openBackupPhoneModal() {
+    if (!backupPhoneModal || !activeAccount) return;
+    if (backupPhoneErrorMsg) {
+      backupPhoneErrorMsg.classList.add("hidden");
+      backupPhoneErrorMsg.innerText = "";
+    }
+    if (backupPhoneInput) {
+      backupPhoneInput.value = activeAccount.backupPhone || "";
+      setTimeout(() => backupPhoneInput.focus(), 40);
+    }
+    backupPhoneModal.classList.remove("hidden");
+  }
+
+  function closeBackupPhoneModal() {
+    if (backupPhoneModal) backupPhoneModal.classList.add("hidden");
+  }
+
+  async function saveBackupPhoneValue(rawPhone) {
+    if (!activeAccount?.ticketId) return;
+    const cleanPhone = String(rawPhone || "").trim();
+    const digits = cleanPhone.replace(/[^0-9]/g, "");
+    if (cleanPhone && (digits.length < 9 || digits.length > 16)) {
+      if (backupPhoneErrorMsg) {
+        backupPhoneErrorMsg.innerText = "Format nomor WhatsApp belum valid (minimal 9 digit angka, contoh: 081234567890).";
+        backupPhoneErrorMsg.classList.remove("hidden");
+      }
+      backupPhoneInput?.focus();
+      return;
+    }
+    if (backupPhoneErrorMsg) backupPhoneErrorMsg.classList.add("hidden");
+
+    const origHtml = btnSaveBackupPhone ? btnSaveBackupPhone.innerHTML : "";
+    if (btnSaveBackupPhone) {
+      btnSaveBackupPhone.disabled = true;
+      btnSaveBackupPhone.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Menyimpan...`;
+    }
+    try {
+      const res = await updateCustomerBackupPhone(
+        activeAccount.ticketId,
+        cleanPhone,
+        activeAccount.backupPhone || ""
+      );
+      if (res.success) {
+        activeAccount.backupPhone = res.backupPhone;
+        const matchIdx = allAccounts.findIndex(a => a.ticketId === activeAccount.ticketId);
+        if (matchIdx !== -1) allAccounts[matchIdx].backupPhone = res.backupPhone;
+        try {
+          localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts));
+        } catch {}
+        renderFullProfileSection();
+        closeBackupPhoneModal();
+        showToast(
+          res.backupPhone
+            ? `No. WA cadangan (${res.backupPhone}) tersimpan & bisa dipakai login akun keluarga.`
+            : "Nomor WA cadangan berhasil dihapus.",
+          "success",
+          4000
+        );
+      } else {
+        if (backupPhoneErrorMsg) {
+          backupPhoneErrorMsg.innerText = res.message || "Gagal menyimpan nomor WA cadangan.";
+          backupPhoneErrorMsg.classList.remove("hidden");
+        }
+        showToast(res.message || "Gagal menyimpan nomor WA cadangan.", "error");
+      }
+    } finally {
+      if (btnSaveBackupPhone) {
+        btnSaveBackupPhone.disabled = false;
+        btnSaveBackupPhone.innerHTML = origHtml;
+      }
+    }
+  }
+
+  if (btnProfileEditBackupPhone) btnProfileEditBackupPhone.addEventListener("click", openBackupPhoneModal);
+  if (btnCloseBackupPhoneModalX) btnCloseBackupPhoneModalX.addEventListener("click", closeBackupPhoneModal);
+  if (btnClearBackupPhone) {
+    btnClearBackupPhone.addEventListener("click", () => {
+      if (backupPhoneInput) backupPhoneInput.value = "";
+      saveBackupPhoneValue("");
+    });
+  }
+  if (backupPhoneForm) {
+    backupPhoneForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      saveBackupPhoneValue(backupPhoneInput?.value || "");
     });
   }
 });

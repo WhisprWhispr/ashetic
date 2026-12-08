@@ -1456,7 +1456,10 @@ export async function loginCustomerByPhone(phoneInput) {
       const allSnap = await getDocs(regCol);
       allSnap.forEach(d => {
         const item = d.data();
-        if (normalizePhone(item.phone) === normTarget) {
+        if (
+          normalizePhone(item.phone) === normTarget ||
+          (item.backupPhone && normalizePhone(item.backupPhone) === normTarget)
+        ) {
           if (!item.subscriptionId && item.ticketId) {
             item.subscriptionId = `ASH-SUB-${item.ticketId.replace(/[^0-9]/g, "")}`;
           }
@@ -1818,20 +1821,55 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
     guard += 1;
   }
 
-  // Map transaksi by billingMonth
+  // Map transaksi by billingMonth (termasuk transaksi promo bayar sekaligus multi-bulan)
   const paidByMonth = new Map();
   const pendingByMonth = new Map();
+  let maxCoveredPaidYm = "";
   for (const tx of transactions) {
     if (!tx.billingMonth) continue;
     const st = String(tx.status || "").toLowerCase();
-    if (st === "paid" || st === "lunas" || st === "settlement" || st === "completed") {
-      if (!paidByMonth.has(tx.billingMonth)) paidByMonth.set(tx.billingMonth, tx);
-    } else if (st === "pending") {
-      // Cek belum kadaluarsa
-      const notExpired = !tx.expiredAtISO || new Date(tx.expiredAtISO).getTime() > now.getTime();
-      if (notExpired && !pendingByMonth.has(tx.billingMonth)) {
-        pendingByMonth.set(tx.billingMonth, tx);
+    const isPaidTx = st === "paid" || st === "lunas" || st === "settlement" || st === "completed";
+    const notExpired = !tx.expiredAtISO || new Date(tx.expiredAtISO).getTime() > now.getTime();
+    const isPendingTx = st === "pending" && notExpired;
+    if (!isPaidTx && !isPendingTx) continue;
+
+    const coveredList = Array.isArray(tx.coveredBillingMonths) && tx.coveredBillingMonths.length > 0
+      ? tx.coveredBillingMonths
+      : [tx.billingMonth];
+
+    for (let i = 0; i < coveredList.length; i += 1) {
+      const mKey = String(coveredList[i] || "").trim();
+      if (!mKey) continue;
+      const taggedTx = coveredList.length > 1
+        ? {
+            ...tx,
+            _isBundleMonth: true,
+            _bundleIndex: i,
+            _isFreePromoMonth: i >= Math.max(1, Number(tx.paidMonthsCount || 1))
+          }
+        : tx;
+      if (isPaidTx) {
+        if (!paidByMonth.has(mKey)) paidByMonth.set(mKey, taggedTx);
+        if (mKey > maxCoveredPaidYm) maxCoveredPaidYm = mKey;
+      } else if (isPendingTx) {
+        if (!pendingByMonth.has(mKey)) pendingByMonth.set(mKey, taggedTx);
       }
+    }
+  }
+
+  // Jika ada pembayaran sekaligus ke bulan depan, sertakan bulan lunas tersebut ke daftar bulan
+  if (maxCoveredPaidYm) {
+    const [maxYStr, maxMStr] = maxCoveredPaidYm.split("-");
+    const maxY = parseInt(maxYStr, 10);
+    const maxMIdx = parseInt(maxMStr, 10) - 1;
+    while ((y < maxY || (y === maxY && m <= maxMIdx)) && guard < 36) {
+      months.push({ year: y, monthIdx: m });
+      m += 1;
+      if (m > 11) {
+        m = 0;
+        y += 1;
+      }
+      guard += 1;
     }
   }
 
@@ -1866,27 +1904,36 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
     if (paidTx) {
       const paidLateFee = Number(paidTx.lateFee || 0);
       const paidRefDisc = Number(paidTx.referralDiscount || 0);
-      const paidNfAmt = Number(paidTx.netflixAmount ?? nf.netflixAmount ?? 0);
-      const paidExAmt = Number(paidTx.extraAddonAmount ?? ex.extraAddonAmount ?? 0);
-      const paidTotal = Number(paidTx.amount || Math.max(0, baseAmount + paidNfAmt + paidExAmt + paidLateFee - paidRefDisc));
+      const isBundleMonth = Boolean(paidTx._isBundleMonth);
+      const isFreePromoMonth = Boolean(paidTx._isFreePromoMonth);
+      const paidNfAmt = isBundleMonth && paidTx._bundleIndex > 0 ? 0 : Number(paidTx.netflixAmount ?? nf.netflixAmount ?? 0);
+      const paidExAmt = isBundleMonth && paidTx._bundleIndex > 0 ? 0 : Number(paidTx.extraAddonAmount ?? ex.extraAddonAmount ?? 0);
+      const paidTotal = isFreePromoMonth
+        ? 0
+        : isBundleMonth
+          ? (paidTx._bundleIndex === 0 ? Number(paidTx.amount || baseAmount) : Number(customer.basePackagePrice || customer.packagePrice || baseAmount))
+          : Number(paidTx.amount || Math.max(0, baseAmount + paidNfAmt + paidExAmt + paidLateFee - paidRefDisc));
       return {
         billingMonth: ymKey,
         monthLabel,
         dueDateReadable,
         dueDateISO: dueDate.toISOString(),
-        baseAmount: Number(paidTx.baseAmount || baseAmount),
+        baseAmount: isFreePromoMonth ? 0 : Number(customer.basePackagePrice || paidTx.baseAmount || baseAmount),
         netflixAmount: paidNfAmt,
         netflixLabel: paidTx.netflixLabel || nf.netflixLabel || "",
         netflixStatusNote: nf.netflixStatusNote || "",
         extraAddonAmount: paidExAmt,
         extraAddonLabel: paidTx.extraAddonLabel || ex.extraAddonLabel || "",
         extraAddonStatusNote: ex.extraAddonStatusNote || "",
-        lateFee: paidLateFee,
-        referralDiscount: paidRefDisc,
+        lateFee: isBundleMonth && paidTx._bundleIndex > 0 ? 0 : paidLateFee,
+        referralDiscount: isBundleMonth && paidTx._bundleIndex > 0 ? 0 : paidRefDisc,
         totalAmount: paidTotal,
-        isLate: paidLateFee > 0,
+        isLate: isBundleMonth && paidTx._bundleIndex > 0 ? false : paidLateFee > 0,
+        isBundleMonth,
+        isFreePromoMonth,
+        promoBundleLabel: paidTx.promoBundleLabel || "",
         status: "paid",
-        statusLabel: "LUNAS",
+        statusLabel: isFreePromoMonth ? "LUNAS (GRATIS PROMO)" : isBundleMonth ? "LUNAS (Bayar Sekaligus)" : "LUNAS",
         transaction: paidTx
       };
     }
@@ -2636,6 +2683,196 @@ export async function saveCoverageAreas(areas, adminToken = "") {
     if (res.ok) srvOk = true;
   } catch {}
   return { success: fsOk || srvOk, areas: cleanAreas };
+}
+
+export const DEFAULT_MULTI_MONTH_PROMO = {
+  enabled: false,
+  title: "Promo Bayar Sekaligus Hemat",
+  payMonths: 2,
+  freeMonths: 1,
+  updatedAt: null
+};
+
+export async function getMultiMonthPromoConfig() {
+  if (isFirestoreAvailable && db) {
+    try {
+      const snap = await getDoc(doc(db, "settings", "multi_month_promo"));
+      if (snap.exists()) {
+        return { ...DEFAULT_MULTI_MONTH_PROMO, ...snap.data() };
+      }
+    } catch {}
+  }
+  try {
+    const res = await fetch("/api/promo/multi-month");
+    if (res.ok && (res.headers.get("content-type") || "").includes("application/json")) {
+      const json = await res.json();
+      if (json?.success && json.promo) {
+        return { ...DEFAULT_MULTI_MONTH_PROMO, ...json.promo };
+      }
+    }
+  } catch {}
+  return { ...DEFAULT_MULTI_MONTH_PROMO };
+}
+
+export async function saveMultiMonthPromoConfig(promoObj = {}, adminToken = "") {
+  const payload = {
+    enabled: Boolean(promoObj.enabled),
+    title: String(promoObj.title || "Promo Bayar Sekaligus Hemat").trim().slice(0, 80) || "Promo Bayar Sekaligus Hemat",
+    payMonths: Math.max(1, Math.min(24, Math.round(Number(promoObj.payMonths) || 2))),
+    freeMonths: Math.max(0, Math.min(12, Math.round(Number(promoObj.freeMonths) || 0))),
+    updatedAt: new Date().toISOString()
+  };
+  let fsOk = false;
+  let srvOk = false;
+  if (isFirestoreAvailable && db) {
+    try {
+      await setDoc(doc(db, "settings", "multi_month_promo"), payload, { merge: true });
+      fsOk = true;
+    } catch {}
+  }
+  try {
+    const res = await fetch("/api/admin/promo/multi-month", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${adminToken}`
+      },
+      body: JSON.stringify(payload)
+    });
+    if (res.ok) srvOk = true;
+  } catch {}
+  return { success: fsOk || srvOk, promo: payload };
+}
+
+export function buildMultiMonthPromoBundle(customer, bills = [], promoConfig = {}, now = new Date()) {
+  if (!customer || !promoConfig || !promoConfig.enabled) return null;
+  const MONTH_NAMES_SHORT = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  const payMonths = Math.max(1, Math.round(Number(promoConfig.payMonths || 2)));
+  const freeMonths = Math.max(0, Math.round(Number(promoConfig.freeMonths || 0)));
+  const totalCovered = payMonths + freeMonths;
+
+  const basePerMonth = Number(customer.basePackagePrice || customer.packagePrice || 180000);
+  const openBill = bills.find(b => b.status === "unpaid" || b.status === "pending");
+  const fallbackYm = `${Math.max(2027, now.getFullYear())}-${String((now.getFullYear() < 2027 || (now.getFullYear() === 2027 && now.getMonth() < 2)) ? 3 : (now.getMonth() + 1)).padStart(2, "0")}`;
+  const startYm = openBill?.billingMonth || fallbackYm;
+  const parts = startYm.split("-");
+  let y = parseInt(parts[0], 10) || 2027;
+  let mIdx = Math.max(0, (parseInt(parts[1], 10) || 3) - 1);
+
+  const paidSet = new Set(bills.filter(b => b.status === "paid").map(b => b.billingMonth));
+  const coveredBillingMonths = [];
+  let safety = 0;
+  while (coveredBillingMonths.length < totalCovered && safety < 48) {
+    const ym = `${y}-${String(mIdx + 1).padStart(2, "0")}`;
+    if (!paidSet.has(ym)) {
+      coveredBillingMonths.push(ym);
+    }
+    mIdx += 1;
+    if (mIdx > 11) {
+      mIdx = 0;
+      y += 1;
+    }
+    safety += 1;
+  }
+
+  const fmtYmShort = (ym) => {
+    const [yy, mm] = String(ym || "").split("-");
+    const idx = Math.max(0, Math.min(11, (parseInt(mm, 10) || 1) - 1));
+    return `${MONTH_NAMES_SHORT[idx]} ${yy}`;
+  };
+
+  const firstLateFee = Number(openBill?.lateFee || 0);
+  const firstNetflix = Number(openBill?.netflixAmount || 0);
+  const firstExtra = Number(openBill?.extraAddonAmount || 0);
+  const firstRefDisc = Number(openBill?.referralDiscount || 0);
+
+  const paidMonthsBaseTotal = payMonths * basePerMonth;
+  const freeBonusSavings = freeMonths * basePerMonth;
+  const totalAmount = Math.max(0, paidMonthsBaseTotal + firstLateFee + firstNetflix + firstExtra - firstRefDisc);
+
+  const startLabel = fmtYmShort(coveredBillingMonths[0]);
+  const endLabel = fmtYmShort(coveredBillingMonths[coveredBillingMonths.length - 1]);
+  const firstFreeYm = freeMonths > 0 ? coveredBillingMonths[payMonths] : "";
+  const lastFreeYm = freeMonths > 0 ? coveredBillingMonths[coveredBillingMonths.length - 1] : "";
+  const freeMonthsRangeLabel = freeMonths > 0
+    ? (firstFreeYm === lastFreeYm ? fmtYmShort(firstFreeYm) : `${fmtYmShort(firstFreeYm)} – ${fmtYmShort(lastFreeYm)}`)
+    : "";
+
+  return {
+    isMultiMonthBundle: true,
+    billingMonth: coveredBillingMonths[0],
+    coveredBillingMonths,
+    paidMonthsCount: payMonths,
+    freeMonthsCount: freeMonths,
+    totalMonthsCovered: totalCovered,
+    promoTitle: promoConfig.title || "Promo Bayar Sekaligus Hemat",
+    promoBundleLabel: freeMonths > 0
+      ? `Bayar ${payMonths} Bln + Gratis ${freeMonths} Bln`
+      : `Bayar ${payMonths} Bulan Sekaligus`,
+    monthLabel: `${startLabel} – ${endLabel} (${totalCovered} Bln)`,
+    freeMonthsRangeLabel,
+    baseAmount: paidMonthsBaseTotal,
+    netflixAmount: firstNetflix,
+    netflixLabel: openBill?.netflixLabel || "",
+    extraAddonAmount: firstExtra,
+    extraAddonLabel: openBill?.extraAddonLabel || "",
+    lateFee: firstLateFee,
+    referralDiscount: firstRefDisc,
+    freeBonusSavings,
+    totalAmount,
+    dueDateReadable: openBill?.dueDateReadable || `15 ${startLabel}`
+  };
+}
+
+export async function updateCustomerBackupPhone(ticketId, backupPhone, previousBackupPhone = "") {
+  const cleanTicket = String(ticketId || "").trim().toUpperCase();
+  const cleanPhone = String(backupPhone || "").trim();
+  const digits = cleanPhone.replace(/[^0-9]/g, "");
+  if (!cleanTicket) {
+    return { success: false, message: "ID tiket tidak ditemukan." };
+  }
+  if (cleanPhone && (digits.length < 9 || digits.length > 16)) {
+    return { success: false, message: "Nomor WA cadangan tidak valid (minimal 9 digit angka)." };
+  }
+
+  const nowIso = new Date().toISOString();
+  let fsOk = false;
+  let srvOk = false;
+
+  if (isFirestoreAvailable && db) {
+    try {
+      await updateDoc(doc(db, "registrations", cleanTicket), {
+        backupPhone: cleanPhone,
+        updatedAt: nowIso
+      });
+      fsOk = true;
+    } catch {}
+  }
+
+  try {
+    const res = await fetch("/api/account/update-backup-phone", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ticketId: cleanTicket, backupPhone: cleanPhone })
+    });
+    if (res.ok) srvOk = true;
+  } catch {}
+
+  if ((fsOk || srvOk) && cleanPhone !== String(previousBackupPhone || "").trim()) {
+    appendCustomerActivityLog(cleanTicket, {
+      action: "customer_backup_phone_updated",
+      label: "Nomor WA Cadangan Diperbarui",
+      detail: cleanPhone ? `No. WA cadangan: ${cleanPhone}` : "No. WA cadangan dihapus",
+      actor: "Pelanggan",
+      timestamp: nowIso
+    });
+  }
+
+  return {
+    success: fsOk || srvOk,
+    backupPhone: cleanPhone,
+    updatedAt: nowIso
+  };
 }
 
 export async function submitPackageChangeRequest(ticketId, upgradeObj) {

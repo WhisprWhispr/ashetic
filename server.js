@@ -41,6 +41,14 @@ const PAYMENTS_FILE = path.join(__dirname, "data", "payments.json");
 const WIFI_SYNC_CONFIG_FILE = path.join(__dirname, "data", "wifi-cloud-sync.json");
 const NETWORK_STATUS_FILE = path.join(__dirname, "data", "network-status.json");
 const COVERAGE_AREAS_FILE = path.join(__dirname, "data", "coverage-areas.json");
+const MULTI_MONTH_PROMO_FILE = path.join(__dirname, "data", "multi-month-promo.json");
+const DEFAULT_MULTI_MONTH_PROMO = {
+  enabled: false,
+  title: "Promo Bayar Sekaligus Hemat",
+  payMonths: 2,
+  freeMonths: 1,
+  updatedAt: null
+};
 
 // Middlewares
 app.use(cors());
@@ -1433,7 +1441,10 @@ app.get("/api/account/login/:phone", async (req, res) => {
     }
 
     const list = await readRegistrations();
-    const matches = list.filter(item => normalizePhoneDigits(item.phone) === inputNorm);
+    const matches = list.filter(item =>
+      normalizePhoneDigits(item.phone) === inputNorm ||
+      (item.backupPhone && normalizePhoneDigits(item.backupPhone) === inputNorm)
+    );
 
     if (matches.length === 0) {
       return res.status(404).json({
@@ -1868,6 +1879,71 @@ app.post("/api/admin/coverage", verifyAdmin, async (req, res) => {
     await fs.mkdir(path.dirname(COVERAGE_AREAS_FILE), { recursive: true });
     await fs.writeFile(COVERAGE_AREAS_FILE, JSON.stringify(areas, null, 2), "utf-8");
     return res.json({ success: true, areas });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get("/api/promo/multi-month", async (req, res) => {
+  const promo = await readJsonSafe(MULTI_MONTH_PROMO_FILE, DEFAULT_MULTI_MONTH_PROMO);
+  return res.json({ success: true, promo });
+});
+
+app.post("/api/admin/promo/multi-month", verifyAdmin, async (req, res) => {
+  try {
+    const { enabled, title, payMonths, freeMonths } = req.body || {};
+    const cleanPay = Math.max(1, Math.min(24, Math.round(Number(payMonths) || 2)));
+    const cleanFree = Math.max(0, Math.min(12, Math.round(Number(freeMonths) || 0)));
+    const payload = {
+      enabled: Boolean(enabled),
+      title: String(title || "Promo Bayar Sekaligus Hemat").trim().slice(0, 80) || "Promo Bayar Sekaligus Hemat",
+      payMonths: cleanPay,
+      freeMonths: cleanFree,
+      updatedAt: new Date().toISOString()
+    };
+    await fs.mkdir(path.dirname(MULTI_MONTH_PROMO_FILE), { recursive: true });
+    await fs.writeFile(MULTI_MONTH_PROMO_FILE, JSON.stringify(payload, null, 2), "utf-8");
+    return res.json({ success: true, promo: payload });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post("/api/account/update-backup-phone", async (req, res) => {
+  try {
+    const { ticketId, backupPhone } = req.body || {};
+    const cleanTicket = String(ticketId || "").trim().toUpperCase();
+    if (!cleanTicket) {
+      return res.status(400).json({ success: false, message: "ID tiket pelanggan wajib diisi." });
+    }
+    const cleanPhone = String(backupPhone || "").trim();
+    const digits = cleanPhone.replace(/[^0-9]/g, "");
+    if (cleanPhone && (digits.length < 9 || digits.length > 16)) {
+      return res.status(400).json({ success: false, message: "Nomor WA cadangan tidak valid (minimal 9 digit angka)." });
+    }
+    const list = await readRegistrations();
+    const idx = list.findIndex(r => String(r.ticketId || "").toUpperCase() === cleanTicket);
+    if (idx === -1) {
+      return res.status(404).json({ success: false, message: "Akun pelanggan tidak ditemukan." });
+    }
+    const nowIso = new Date().toISOString();
+    const prevBackup = String(list[idx].backupPhone || "").trim();
+    list[idx].backupPhone = cleanPhone;
+    list[idx].updatedAt = nowIso;
+    if (cleanPhone !== prevBackup) {
+      appendActivityLog(list[idx], {
+        action: "customer_backup_phone_updated",
+        label: "Nomor WA Cadangan Diperbarui",
+        detail: cleanPhone ? `No. WA cadangan: ${cleanPhone}` : "No. WA cadangan dihapus",
+        actor: "Pelanggan",
+        timestamp: nowIso
+      });
+    }
+    await saveRegistrations(list);
+    return res.json({
+      success: true,
+      data: { ticketId: cleanTicket, backupPhone: cleanPhone, updatedAt: nowIso }
+    });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }

@@ -32,7 +32,9 @@ import {
   getCustomerReferralCode,
   LATE_FEE_AMOUNT,
   DUE_DAY_OF_MONTH,
-  calculateDailyLateFee
+  calculateDailyLateFee,
+  getMultiMonthPromoConfig,
+  saveMultiMonthPromoConfig
 } from "./firebase-config.js";
 import { showToast, showCustomConfirm } from "./toast.js";
 
@@ -573,6 +575,8 @@ function showDetailModal(item) {
   document.getElementById("modalDetName").innerText = item.fullName;
   document.getElementById("modalDetPhone").innerText = item.phone;
   document.getElementById("modalDetEmail").innerText = item.email || "-";
+  const backupPhoneEl = document.getElementById("modalDetBackupPhone");
+  if (backupPhoneEl) backupPhoneEl.innerText = item.backupPhone || "Belum ditambahkan";
   const nfDetail = item.netflixBonus && item.netflixBonus.status === "active"
     ? ` + ${item.netflixBonus.label} (+Rp ${Number(item.netflixBonus.price || 0).toLocaleString("id-ID")})`
     : "";
@@ -1897,7 +1901,8 @@ function buildMonthlyFinanceRows(monthKey) {
     const ph = normalizePhoneMatch(cust.phone);
 
     const monthTxs = adminPaymentsList.filter(p => {
-      if (String(p.billingMonth || "") !== monthKey) return false;
+      const covered = Array.isArray(p.coveredBillingMonths) && p.coveredBillingMonths.includes(monthKey);
+      if (!covered && String(p.billingMonth || "") !== monthKey) return false;
       const pT = String(p.ticketId || "").toUpperCase();
       const pS = String(p.subscriptionId || "").toUpperCase();
       const pPh = normalizePhoneMatch(p.phone);
@@ -2553,8 +2558,80 @@ function setupAdminOperationsEvents() {
       document.getElementById("opsPaneUpgrades")?.classList.toggle("hidden", target !== "upgrades");
       document.getElementById("opsPaneCoverage")?.classList.toggle("hidden", target !== "coverage");
       document.getElementById("opsPaneReferrals")?.classList.toggle("hidden", target !== "referrals");
+      document.getElementById("opsPanePromo")?.classList.toggle("hidden", target !== "promo");
     });
   });
+
+  const promoForm = document.getElementById("adminMultiMonthPromoForm");
+  const promoEnabledEl = document.getElementById("opsPromoEnabled");
+  const promoPayEl = document.getElementById("opsPromoPayMonths");
+  const promoFreeEl = document.getElementById("opsPromoFreeMonths");
+  const promoPreviewEl = document.getElementById("opsPromoPreviewBox");
+
+  function refreshOpsPromoPreview() {
+    if (!promoPreviewEl) return;
+    const enabled = Boolean(promoEnabledEl?.checked);
+    const payM = Math.max(1, Math.round(Number(promoPayEl?.value || 2)));
+    const freeM = Math.max(0, Math.round(Number(promoFreeEl?.value || 0)));
+    const totalM = payM + freeM;
+    const sampleRate = 180000;
+    const totalBayar = (payM * sampleRate).toLocaleString("id-ID");
+    const totalHemat = (freeM * sampleRate).toLocaleString("id-ID");
+    promoPreviewEl.innerHTML = enabled
+      ? `<strong class="text-emerald-300">PROMO AKTIF:</strong> Pelanggan bayar <strong>${payM} bulan</strong>, langsung dapat <strong>+${freeM} bulan GRATIS</strong> (Total <strong>${totalM} bulan</strong> lunas).<br><span class="text-[11px] text-slate-300">Simulasi Paket 150 Mbps (Rp 180.000/bln): Bayar Rp ${totalBayar} &rarr; Hemat gratis senilai <strong class="text-amber-300">Rp ${totalHemat}</strong>.</span>`
+      : `<span class="text-slate-400">Promo sedang <strong>NONAKTIF</strong>. Centang kotak di atas untuk menampilkan penawaran <strong>Bayar ${payM} Bulan + Gratis ${freeM} Bulan</strong> di akun pelanggan.</span>`;
+    const badge = document.getElementById("opsPromoStatusBadge");
+    if (badge) {
+      badge.innerText = enabled ? `${payM}+${freeM}` : "OFF";
+      badge.className = enabled
+        ? "ml-1 px-1.5 py-0.2 rounded-full bg-emerald-950 text-emerald-300 font-mono text-[10px]"
+        : "ml-1 px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-400 font-mono text-[10px]";
+    }
+  }
+
+  [promoEnabledEl, promoPayEl, promoFreeEl].forEach(el => {
+    if (el) el.addEventListener("input", refreshOpsPromoPreview);
+    if (el) el.addEventListener("change", refreshOpsPromoPreview);
+  });
+
+  if (promoForm) {
+    promoForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const token = await getAdminAuthToken();
+      const saveBtn = document.getElementById("btnSaveMultiMonthPromo");
+      const orig = saveBtn ? saveBtn.innerHTML : "";
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Menyimpan...`;
+      }
+      try {
+        const payload = {
+          enabled: Boolean(promoEnabledEl?.checked),
+          title: document.getElementById("opsPromoTitle")?.value?.trim() || "Promo Bayar Sekaligus Hemat",
+          payMonths: Math.max(1, Math.round(Number(promoPayEl?.value || 2))),
+          freeMonths: Math.max(0, Math.round(Number(promoFreeEl?.value || 0)))
+        };
+        const res = await saveMultiMonthPromoConfig(payload, token);
+        if (res.success) {
+          refreshOpsPromoPreview();
+          showToast(
+            res.promo.enabled
+              ? `Promo aktif! Pelanggan bayar ${res.promo.payMonths} bln gratis ${res.promo.freeMonths} bln.`
+              : "Promo bayar sekaligus dinonaktifkan.",
+            "success",
+            4000
+          );
+        } else {
+          showToast("Gagal menyimpan promo bayar sekaligus.", "error");
+        }
+      } finally {
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.innerHTML = orig;
+        }
+      }
+    });
+  }
 
   if (netForm) {
     netForm.addEventListener("submit", async (e) => {
@@ -2618,6 +2695,17 @@ async function loadOperationsModalData() {
   if (msg) msg.value = net.message || "";
 
   adminCoverageList = await getCoverageAreas();
+  const promo = await getMultiMonthPromoConfig();
+  const pEn = document.getElementById("opsPromoEnabled");
+  const pTitle = document.getElementById("opsPromoTitle");
+  const pPay = document.getElementById("opsPromoPayMonths");
+  const pFree = document.getElementById("opsPromoFreeMonths");
+  if (pEn) pEn.checked = Boolean(promo.enabled);
+  if (pTitle) pTitle.value = promo.title || "Promo Bayar Sekaligus Hemat";
+  if (pPay) pPay.value = Number(promo.payMonths || 2);
+  if (pFree) pFree.value = Number(promo.freeMonths ?? 1);
+  if (pEn) pEn.dispatchEvent(new Event("change"));
+
   renderOpsUpgradesList();
   renderOpsCoverageList();
   renderOpsReferralsList();

@@ -359,6 +359,7 @@
 
       <!-- TAB CONTENT 1: DAFTAR TAGIHAN BULANAN -->
       <div id="panelMonthlyBills" class="acc-tab-panel space-y-4">
+        <div id="multiMonthPromoContainer" class="hidden"></div>
         <div id="monthlyBillsList" class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <!-- Diisi dinamis oleh akun.js -->
         </div>
@@ -401,6 +402,20 @@
             </div>
 
             <form id="accReportForm" class="space-y-4">
+              <!-- Lapor Cepat 1-Klik + Panduan Cek Awal -->
+              <div class="p-3 rounded-xl bg-slate-950/75 border border-cyan-500/25 space-y-2">
+                <div class="text-[11px] font-bold text-cyan-300 flex items-center gap-1.5">
+                  <i class="fa-solid fa-bolt"></i> Lapor Cepat 1-Klik (Isi Otomatis + Tips Cek Awal):
+                </div>
+                <div id="accQuickReportGrid" class="flex flex-wrap gap-1.5 text-[11px]">
+                  <button type="button" data-quick-cat="mati_los" class="acc-quick-rep-btn px-2.5 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/80 border border-rose-500/40 text-rose-200 font-semibold transition">Lampu Modem Merah / LOS</button>
+                  <button type="button" data-quick-cat="lemot_lag" class="acc-quick-rep-btn px-2.5 py-1.5 rounded-lg bg-amber-950/60 hover:bg-amber-900/80 border border-amber-500/40 text-amber-200 font-semibold transition">WiFi Lambat / Buffering</button>
+                  <button type="button" data-quick-cat="ganti_wifi" class="acc-quick-rep-btn px-2.5 py-1.5 rounded-lg bg-purple-950/60 hover:bg-purple-900/80 border border-purple-500/40 text-purple-200 font-semibold transition">Ganti Nama / Sandi WiFi</button>
+                  <button type="button" data-quick-cat="lainnya" data-quick-preset="hiburan" class="acc-quick-rep-btn px-2.5 py-1.5 rounded-lg bg-cyan-950/60 hover:bg-cyan-900/80 border border-cyan-500/40 text-cyan-200 font-semibold transition">Kendala YouTube / Netflix</button>
+                </div>
+                <div id="accRepQuickChecklistBox" class="hidden p-2.5 rounded-lg bg-slate-900/90 border border-cyan-500/30 text-[11px] text-slate-200 space-y-1 leading-relaxed"></div>
+              </div>
+
               <div class="space-y-2">
                 <label class="block text-xs font-bold text-slate-300">Pilih Kategori Kendala <span class="text-rose-400">*</span></label>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5" id="accReportCategoryGrid">
@@ -567,6 +582,24 @@
                   </button>
                 </div>
               </div>
+              <div id="accWifiSecurityInfoBox" class="pt-2 border-t border-slate-800/80 space-y-1.5">
+                <div id="accWifiLastUpdatedText" class="text-[11px] text-slate-400 flex items-center gap-1.5">
+                  <i class="fa-regular fa-clock text-cyan-400"></i>
+                  <span>Terakhir diperbarui: -</span>
+                </div>
+                <div id="accWifiPasswordReminderBadge" class="hidden p-2 rounded-lg bg-amber-950/50 border border-amber-500/40 text-[11px] text-amber-200 flex items-start gap-1.5 leading-snug">
+                  <i class="fa-solid fa-shield-halved text-amber-400 mt-0.5 shrink-0"></i>
+                  <span id="accWifiPasswordReminderText">Disarankan mengganti sandi WiFi secara berkala setiap 90 hari agar koneksi tetap aman.</span>
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2 pt-1">
+                <button type="button" id="btnAccCopyWifiCreds" class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-cyan-500/35 text-cyan-300 font-bold text-[11px] flex items-center justify-center gap-1.5 transition">
+                  <i class="fa-regular fa-copy"></i> Salin WiFi &amp; Sandi
+                </button>
+                <button type="button" id="btnAccShareWifiWa" class="px-3 py-2 rounded-xl bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 font-bold text-[11px] flex items-center justify-center gap-1.5 transition">
+                  <i class="fa-brands fa-whatsapp text-sm"></i> Kirim ke WhatsApp
+                </button>
+              </div>
             </div>
 
             <form id="accWifiUpdateForm" class="space-y-3">
@@ -700,6 +733,15 @@
                 <i class="fa-solid fa-pen mr-1"></i>Ubah
               </button>
             </div>
+            <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <span class="text-slate-400 block text-[11px] mb-0.5">No. WA Cadangan / Keluarga:</span>
+                <span id="profBackupPhone" class="font-mono font-bold text-cyan-300 text-sm break-all">Belum diatur</span>
+              </div>
+              <button type="button" id="btnProfileEditBackupPhone" class="shrink-0 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[11px] font-bold transition" title="Atur Nomor WhatsApp Cadangan / Keluarga">
+                <i class="fa-solid fa-pen mr-1"></i>Atur
+              </button>
+            </div>
             <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800">
               <span class="text-slate-400 block text-[11px] mb-0.5">Tanggal Aktivasi / Daftar:</span>
               <span id="profStartDate" class="font-mono font-bold text-slate-200 text-sm">-</span>
@@ -752,6 +794,12 @@
               </button>
               <button type="button" id="btnProfDownloadWifiQr" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1.5 transition">
                 <i class="fa-solid fa-qrcode text-cyan-400"></i> Unduh QR WiFi
+              </button>
+              <button type="button" id="btnProfCopyWifiCreds" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-cyan-500/35 text-cyan-300 text-xs font-bold flex items-center gap-1.5 transition">
+                <i class="fa-regular fa-copy"></i> Salin WiFi &amp; Sandi
+              </button>
+              <button type="button" id="btnProfShareWifiWa" class="px-3.5 py-2 rounded-xl bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center gap-1.5 transition">
+                <i class="fa-brands fa-whatsapp"></i> Bagikan ke WA
               </button>
             </div>
           </div>
@@ -1426,6 +1474,62 @@
             Bayar nanti
           </button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================== -->
+  <!-- MODAL ATUR NOMOR WHATSAPP CADANGAN / KELUARGA (#6) -->
+  <!-- ======================================================== -->
+  <div id="backupPhoneModal" class="hidden fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-4">
+    <div class="bg-slate-900 border border-emerald-500/40 rounded-3xl max-w-md w-full max-h-[92dvh] shadow-2xl flex flex-col overflow-hidden relative">
+      <div class="flex items-center gap-3 px-5 py-4 bg-slate-900 border-b border-slate-800 shrink-0">
+        <button type="button" id="btnCloseBackupPhoneModalX" class="w-9 h-9 rounded-xl bg-slate-800/85 hover:bg-slate-700 border border-slate-700 text-slate-200 hover:text-emerald-300 flex items-center justify-center transition shrink-0" title="Kembali">
+          <i class="fa-solid fa-arrow-left"></i>
+        </button>
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <div class="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-300 text-base shrink-0">
+            <i class="fa-brands fa-whatsapp"></i>
+          </div>
+          <div class="min-w-0">
+            <h3 class="font-extrabold text-white text-base leading-tight">No. WA Cadangan / Keluarga</h3>
+            <p class="text-[11px] text-slate-400 mt-0.5">Kontak alternatif teknisi &amp; akses akun keluarga</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="p-5 sm:p-6 overflow-y-auto flex-1 space-y-4">
+        <div class="p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800 text-xs text-slate-300 leading-relaxed space-y-1.5">
+          <p class="font-semibold text-white">Fungsi Nomor WA Cadangan:</p>
+          <p>
+            Nomor ini dapat digunakan oleh pasangan, orang tua, atau pengelola rumah/kos untuk ikut masuk ke portal akun ini serta menjadi kontak cadangan bagi teknisi bila nomor utama sedang sibuk.
+          </p>
+        </div>
+
+        <form id="backupPhoneForm" class="space-y-3" novalidate>
+          <div>
+            <label for="backupPhoneInput" class="block text-xs font-bold text-slate-200 mb-1.5">
+              Nomor WhatsApp Cadangan (Kosongkan untuk menghapus)
+            </label>
+            <input
+              type="tel"
+              id="backupPhoneInput"
+              autocomplete="tel"
+              placeholder="Contoh: 081234567890"
+              class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-emerald-500/40 text-white font-mono text-sm placeholder:font-sans placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+            >
+            <p id="backupPhoneErrorMsg" class="hidden text-[11px] text-rose-400 font-medium mt-1.5"></p>
+          </div>
+
+          <div class="flex gap-2.5 pt-1">
+            <button type="button" id="btnClearBackupPhone" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs transition">
+              Hapus Nomor
+            </button>
+            <button type="submit" id="btnSaveBackupPhone" class="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-extrabold text-xs uppercase tracking-wide shadow-lg transition">
+              Simpan No. WA Cadangan
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   </div>
