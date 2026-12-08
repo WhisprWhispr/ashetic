@@ -34,7 +34,14 @@ import {
   DUE_DAY_OF_MONTH,
   calculateDailyLateFee,
   getMultiMonthPromoConfig,
-  saveMultiMonthPromoConfig
+  saveMultiMonthPromoConfig,
+  subscribeAllAdminCsChats,
+  sendCsChatMessage,
+  markCsChatRead,
+  endCsConversation,
+  triggerCsWatchdog,
+  CS_TWO_MINUTE_MS,
+  CS_FIVE_MINUTE_MS
 } from "./firebase-config.js";
 import { showToast, showCustomConfirm } from "./toast.js";
 
@@ -181,6 +188,7 @@ function setupAdminAuth() {
   function showLoginModal() {
     if (loginModal) loginModal.classList.remove("hidden");
     if (adminMain) adminMain.classList.add("hidden");
+    stopAdminCsLiveChat();
   }
 
   function showDashboard() {
@@ -191,6 +199,7 @@ function setupAdminAuth() {
       loadRegistrations();
       loadAdminReports();
       loadAdminPayments();
+      initAdminCsLiveChat();
     }
   }
 }
@@ -3172,3 +3181,432 @@ function renderOpsReferralsList() {
     });
   });
 }
+
+// ============================================================================
+// 8. FULL-SCREEN LIVE CHAT CUSTOMER SERVICE (WHATSAPP STYLE + REPLY + AUTO 5M)
+// ============================================================================
+let adminCsChats = [];
+let selectedAdminCsTicketId = "";
+let adminCsReplyTarget = null;
+let unsubAdminCs = null;
+let adminCsTimerInterval = null;
+let adminCsSearchQuery = "";
+let lastAdminWatchdogPingAt = 0;
+
+function escapeAdminHtml(str) {
+  return String(str ?? "").replace(/[&<>"']/g, s => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  }[s]));
+}
+
+function formatAdminCsCountdown(ms) {
+  const safeSec = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(safeSec / 60);
+  const s = safeSec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function stopAdminCsLiveChat() {
+  if (typeof unsubAdminCs === "function") {
+    try { unsubAdminCs(); } catch {}
+  }
+  unsubAdminCs = null;
+  if (adminCsTimerInterval) {
+    clearInterval(adminCsTimerInterval);
+    adminCsTimerInterval = null;
+  }
+  adminCsChats = [];
+  selectedAdminCsTicketId = "";
+  adminCsReplyTarget = null;
+}
+
+function initAdminCsLiveChat() {
+  if (typeof unsubAdminCs === "function") return;
+  unsubAdminCs = subscribeAllAdminCsChats((list) => {
+    adminCsChats = Array.isArray(list) ? list : [];
+    updateAdminCsBadgesAndTimers();
+    renderAdminCsSidebar();
+    renderAdminCsActiveConversation();
+  });
+  if (!adminCsTimerInterval) {
+    adminCsTimerInterval = setInterval(updateAdminCsBadgesAndTimers, 1000);
+  }
+}
+
+function setAdminCsReplyPreview(msgObj) {
+  adminCsReplyTarget = msgObj ? {
+    id: msgObj.id || "",
+    sender: msgObj.sender || "",
+    senderName: msgObj.senderName || (msgObj.sender === "admin" ? "Admin CS Ashtatic" : "Pelanggan"),
+    text: msgObj.text || ""
+  } : null;
+
+  const previewEl = document.getElementById("adminCsReplyPreview");
+  const senderEl = document.getElementById("adminCsReplySender");
+  const textEl = document.getElementById("adminCsReplyText");
+  if (!previewEl) return;
+
+  if (!adminCsReplyTarget) {
+    previewEl.classList.add("hidden");
+    return;
+  }
+  if (senderEl) senderEl.innerText = adminCsReplyTarget.senderName;
+  if (textEl) textEl.innerText = adminCsReplyTarget.text;
+  previewEl.classList.remove("hidden");
+  document.getElementById("adminCsReplyInput")?.focus();
+}
+
+function updateAdminCsBadgesAndTimers() {
+  const badgeBtn = document.getElementById("adminCsBadgeCount");
+  const activeTotalBadge = document.getElementById("adminCsActiveTotalBadge");
+  const totalUnread = adminCsChats.reduce((acc, c) => acc + Number(c.unreadByAdmin || 0), 0);
+  const badgeVal = totalUnread > 0 ? totalUnread : adminCsChats.length;
+  if (badgeBtn) {
+    badgeBtn.innerText = String(badgeVal);
+    badgeBtn.classList.toggle("hidden", badgeVal <= 0);
+  }
+  if (activeTotalBadge) {
+    activeTotalBadge.innerText = `${adminCsChats.length} Aktif`;
+  }
+
+  const nowMs = Date.now();
+  let needsWatchdog = false;
+  for (const chat of adminCsChats) {
+    const lastMs = Number(chat.lastMessageAtMs || 0);
+    const lastSender = String(chat.lastMessageSender || "").toLowerCase();
+    if (!lastMs) continue;
+    const elapsed = nowMs - lastMs;
+    if (lastSender === "admin" && elapsed >= CS_FIVE_MINUTE_MS) {
+      needsWatchdog = true;
+      break;
+    }
+    if (elapsed >= CS_TWO_MINUTE_MS && chat.twoMinReminderSentForTurn !== chat.turnId) {
+      needsWatchdog = true;
+      break;
+    }
+  }
+  if (needsWatchdog && nowMs - lastAdminWatchdogPingAt > 15000) {
+    lastAdminWatchdogPingAt = nowMs;
+    triggerCsWatchdog();
+  }
+
+  // Update countdown timer di header percakapan aktif
+  const activeChat = adminCsChats.find(c => c.ticketId === selectedAdminCsTicketId);
+  const timerEl = document.getElementById("adminCsHeaderTimer");
+  if (timerEl) {
+    if (!activeChat) {
+      timerEl.classList.add("hidden");
+    } else {
+      const lastMs = Number(activeChat.lastMessageAtMs || 0);
+      const lastSender = String(activeChat.lastMessageSender || "").toLowerCase();
+      const elapsed = Math.max(0, nowMs - lastMs);
+      if (lastSender === "admin" && lastMs > 0) {
+        const remMs = Math.max(0, CS_FIVE_MINUTE_MS - elapsed);
+        timerEl.innerText = `Tunggu Pelanggan ${formatAdminCsCountdown(remMs)}`;
+        timerEl.className = `px-2.5 py-1 rounded-full font-mono text-[10px] font-bold whitespace-nowrap ${
+          remMs <= 60000
+            ? "bg-rose-950/90 border border-rose-500/60 text-rose-300"
+            : "bg-amber-950/90 border border-amber-500/50 text-amber-300"
+        }`;
+      } else {
+        timerEl.innerText = `Tunggu Admin (${formatAdminCsCountdown(elapsed)})`;
+        timerEl.className = "px-2.5 py-1 rounded-full bg-cyan-950/90 border border-cyan-500/50 text-cyan-300 font-mono text-[10px] font-bold whitespace-nowrap";
+      }
+    }
+  }
+}
+
+function renderAdminCsSidebar() {
+  const listEl = document.getElementById("adminCsChatList");
+  if (!listEl) return;
+  const q = adminCsSearchQuery.trim().toLowerCase();
+  const filtered = adminCsChats.filter(c => {
+    if (!q) return true;
+    const hay = `${c.customerName || ""} ${c.subscriptionId || ""} ${c.ticketId || ""} ${c.customerPhone || ""}`.toLowerCase();
+    return hay.includes(q);
+  });
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `<div class="p-6 text-center text-xs text-slate-400">Belum ada percakapan Customer Service yang sedang aktif.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = filtered.map(c => {
+    const isSelected = c.ticketId === selectedAdminCsTicketId;
+    const unread = Number(c.unreadByAdmin || 0);
+    const timeLabel = c.lastMessageAtIso
+      ? new Date(c.lastMessageAtIso).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })
+      : "-";
+    const lastPrefix = c.lastMessageSender === "admin" ? "Anda: " : "";
+    const statusDot = c.lastMessageSender === "customer"
+      ? `<span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-500/40 text-[9px] font-bold">Perlu Balas</span>`
+      : `<span class="px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-500/40 text-[9px] font-bold">Auto 5m</span>`;
+
+    return `
+      <button type="button" data-cs-ticket="${escapeAdminHtml(c.ticketId)}" class="w-full text-left px-3.5 py-3 flex items-start justify-between gap-2.5 transition ${isSelected ? "bg-[#2a3942]" : "hover:bg-[#1a262d]"}">
+        <div class="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-500 to-cyan-500 text-slate-950 font-black flex items-center justify-center shrink-0 text-sm">
+          ${escapeAdminHtml(String(c.customerName || "P").charAt(0).toUpperCase())}
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center justify-between gap-1.5">
+            <span class="font-bold text-white text-xs sm:text-sm truncate">${escapeAdminHtml(c.customerName || "Pelanggan")}</span>
+            <span class="text-[10px] font-mono text-slate-400 shrink-0">${escapeAdminHtml(timeLabel)}</span>
+          </div>
+          <div class="text-[10px] text-cyan-300 font-mono truncate">${escapeAdminHtml(c.subscriptionId || c.ticketId)} • ${escapeAdminHtml(c.customerPhone || "-")}</div>
+          <div class="flex items-center justify-between gap-1.5 mt-1">
+            <span class="text-xs text-slate-300 truncate">${escapeAdminHtml(lastPrefix + (c.lastMessageText || ""))}</span>
+            <div class="flex items-center gap-1 shrink-0">
+              ${statusDot}
+              ${unread > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-emerald-500 text-slate-950 font-black text-[10px]">${unread}</span>` : ""}
+            </div>
+          </div>
+        </div>
+      </button>
+    `;
+  }).join("");
+
+  listEl.querySelectorAll("[data-cs-ticket]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      openAdminCsConversation(btn.getAttribute("data-cs-ticket"));
+    });
+  });
+}
+
+function openAdminCsConversation(ticketId) {
+  selectedAdminCsTicketId = String(ticketId || "").toUpperCase();
+  setAdminCsReplyPreview(null);
+
+  const sidebar = document.getElementById("adminCsSidebar");
+  const chatPane = document.getElementById("adminCsChatPane");
+  if (sidebar && window.innerWidth < 768) {
+    sidebar.classList.add("hidden");
+  }
+  if (chatPane) {
+    chatPane.classList.remove("hidden");
+    chatPane.classList.add("flex");
+  }
+
+  markCsChatRead(selectedAdminCsTicketId, "admin");
+  renderAdminCsSidebar();
+  renderAdminCsActiveConversation();
+  updateAdminCsBadgesAndTimers();
+}
+
+function renderAdminCsActiveConversation() {
+  const emptyEl = document.getElementById("adminCsEmptyState");
+  const wrapEl = document.getElementById("adminCsActiveChatWrap");
+  const msgArea = document.getElementById("adminCsMessagesArea");
+  const chat = adminCsChats.find(c => c.ticketId === selectedAdminCsTicketId);
+
+  if (!chat) {
+    if (emptyEl) emptyEl.classList.remove("hidden");
+    if (wrapEl) wrapEl.classList.add("hidden");
+    document.getElementById("adminCsSidebar")?.classList.remove("hidden");
+    if (window.innerWidth < 768) {
+      const chatPane = document.getElementById("adminCsChatPane");
+      if (chatPane) chatPane.classList.add("hidden");
+    }
+    return;
+  }
+
+  if (emptyEl) emptyEl.classList.add("hidden");
+  if (wrapEl) {
+    wrapEl.classList.remove("hidden");
+    wrapEl.classList.add("flex");
+  }
+
+  const nameEl = document.getElementById("adminCsHeaderName");
+  const subEl = document.getElementById("adminCsHeaderSubId");
+  const metaEl = document.getElementById("adminCsHeaderMeta");
+  if (nameEl) nameEl.innerText = chat.customerName || "Pelanggan";
+  if (subEl) subEl.innerText = chat.subscriptionId || chat.ticketId;
+  if (metaEl) metaEl.innerText = `${chat.customerPhone || "-"} • ${chat.customerEmail || "Email tidak tersedia"} • ${chat.packageName || "-"}`;
+
+  if (Number(chat.unreadByAdmin || 0) > 0) {
+    markCsChatRead(chat.ticketId, "admin");
+  }
+
+  const messages = Array.isArray(chat.messages) ? chat.messages : [];
+  if (!msgArea) return;
+
+  msgArea.innerHTML = messages.map(m => {
+    const isAdminMsg = String(m.sender || "").toLowerCase() === "admin";
+    const timeText = m.createdAtIso
+      ? new Date(m.createdAtIso).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })
+      : "";
+    const quoteHtml = m.replyTo && m.replyTo.text
+      ? `<div class="mb-1.5 px-2.5 py-1.5 rounded-lg bg-black/25 border-l-4 ${isAdminMsg ? "border-emerald-300" : "border-cyan-400"} text-[11px]">
+           <div class="font-bold ${isAdminMsg ? "text-emerald-200" : "text-cyan-300"} truncate">${escapeAdminHtml(m.replyTo.senderName || "Pesan")}</div>
+           <div class="text-slate-200/90 line-clamp-2">${escapeAdminHtml(m.replyTo.text)}</div>
+         </div>`
+      : "";
+
+    return `
+      <div class="flex ${isAdminMsg ? "justify-end" : "justify-start"}">
+        <div class="max-w-[85%] sm:max-w-[70%] rounded-2xl px-3.5 py-2.5 shadow ${
+          isAdminMsg
+            ? "bg-[#005c4b] text-white rounded-tr-sm border border-emerald-400/25"
+            : "bg-[#202c33] text-slate-100 rounded-tl-sm border border-slate-700/80"
+        }">
+          <div class="flex items-center justify-between gap-3 mb-1">
+            <span class="text-[10px] font-bold ${isAdminMsg ? "text-emerald-200" : "text-cyan-300"}">
+              ${isAdminMsg ? "Admin CS (Anda)" : escapeAdminHtml(chat.customerName || "Pelanggan")}
+            </span>
+            <button type="button" data-admin-cs-reply="${escapeAdminHtml(m.id || "")}" class="text-[10px] font-semibold text-slate-300/85 hover:text-white flex items-center gap-1 transition">
+              <i class="fa-solid fa-reply text-[9px]"></i> Balas
+            </button>
+          </div>
+          ${quoteHtml}
+          <div class="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words">${escapeAdminHtml(m.text || "")}</div>
+          <div class="mt-1 text-right text-[10px] text-slate-300/75 font-mono">${escapeAdminHtml(timeText)}</div>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  msgArea.querySelectorAll("[data-admin-cs-reply]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const msgId = btn.getAttribute("data-admin-cs-reply");
+      const found = messages.find(x => String(x.id) === String(msgId));
+      if (found) {
+        setAdminCsReplyPreview({
+          ...found,
+          senderName: found.sender === "admin" ? "Admin CS Ashtatic" : (chat.customerName || "Pelanggan")
+        });
+      }
+    });
+  });
+
+  msgArea.scrollTop = msgArea.scrollHeight;
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const modal = document.getElementById("adminCsModal");
+  const btnOpen = document.getElementById("btnOpenCsChatModal");
+  const btnClose = document.getElementById("btnCloseAdminCsModal");
+  const searchInput = document.getElementById("adminCsSearchInput");
+  const btnBackMobile = document.getElementById("btnAdminCsBackToList");
+  const btnEndChat = document.getElementById("btnAdminCsEndChat");
+  const replyForm = document.getElementById("adminCsReplyForm");
+  const replyInput = document.getElementById("adminCsReplyInput");
+  const btnSend = document.getElementById("btnAdminCsSend");
+  const btnCancelReply = document.getElementById("btnCancelAdminCsReply");
+
+  if (btnOpen && modal) {
+    btnOpen.addEventListener("click", () => {
+      modal.classList.remove("hidden");
+      document.body.style.overflow = "hidden";
+      renderAdminCsSidebar();
+      renderAdminCsActiveConversation();
+    });
+  }
+
+  if (btnClose && modal) {
+    btnClose.addEventListener("click", () => {
+      modal.classList.add("hidden");
+      document.body.style.overflow = "";
+    });
+  }
+
+  if (searchInput) {
+    searchInput.addEventListener("input", () => {
+      adminCsSearchQuery = searchInput.value || "";
+      renderAdminCsSidebar();
+    });
+  }
+
+  if (btnBackMobile) {
+    btnBackMobile.addEventListener("click", () => {
+      selectedAdminCsTicketId = "";
+      document.getElementById("adminCsSidebar")?.classList.remove("hidden");
+      const chatPane = document.getElementById("adminCsChatPane");
+      if (chatPane) chatPane.classList.add("hidden");
+      renderAdminCsSidebar();
+    });
+  }
+
+  if (btnCancelReply) {
+    btnCancelReply.addEventListener("click", () => setAdminCsReplyPreview(null));
+  }
+
+  if (replyInput) {
+    replyInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        replyForm?.requestSubmit();
+      }
+    });
+  }
+
+  if (replyForm) {
+    replyForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const chat = adminCsChats.find(c => c.ticketId === selectedAdminCsTicketId);
+      const text = String(replyInput?.value || "").trim();
+      if (!chat || !text) return;
+
+      const replySnap = adminCsReplyTarget ? { ...adminCsReplyTarget } : null;
+      if (replyInput) replyInput.value = "";
+      setAdminCsReplyPreview(null);
+      if (btnSend) btnSend.disabled = true;
+
+      try {
+        const res = await sendCsChatMessage({
+          ticketId: chat.ticketId,
+          subscriptionId: chat.subscriptionId || chat.ticketId,
+          customerName: chat.customerName || "Pelanggan",
+          customerPhone: chat.customerPhone || "-",
+          customerEmail: chat.customerEmail || "",
+          packageName: chat.packageName || "-",
+          sender: "admin",
+          senderName: "Admin CS Ashtatic",
+          text,
+          replyTo: replySnap,
+          existingChat: chat
+        });
+        if (!res?.success) {
+          showToast("Gagal mengirim balasan CS.", "error");
+        }
+      } finally {
+        if (btnSend) btnSend.disabled = false;
+        replyInput?.focus();
+      }
+    });
+  }
+
+  if (btnEndChat) {
+    btnEndChat.addEventListener("click", async () => {
+      const chat = adminCsChats.find(c => c.ticketId === selectedAdminCsTicketId);
+      if (!chat) return;
+      const confirmed = await showCustomConfirm({
+        title: "Akhiri & Hapus Percakapan CS?",
+        message: `Sesi chat ${chat.customerName || "Pelanggan"} (${chat.subscriptionId || chat.ticketId}) akan diakhiri, transkrip lengkap dikirim ke email pelanggan & admin, lalu dihapus permanen dari Firebase.`,
+        confirmText: "Ya, Akhiri & Hapus",
+        cancelText: "Batal",
+        tone: "danger"
+      });
+      if (!confirmed) return;
+
+      btnEndChat.disabled = true;
+      const token = await getAdminAuthToken();
+      const res = await endCsConversation({
+        ticketId: chat.ticketId,
+        endedBy: "admin",
+        chatSnapshot: chat,
+        authToken: token
+      });
+      btnEndChat.disabled = false;
+
+      if (res?.success) {
+        selectedAdminCsTicketId = "";
+        showToast("Percakapan CS diakhiri, transkrip dikirim ke email, & dihapus permanen!", "success", 4500);
+      } else {
+        showToast("Gagal mengakhiri percakapan CS.", "error");
+      }
+    });
+  }
+});

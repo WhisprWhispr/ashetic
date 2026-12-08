@@ -3489,3 +3489,257 @@ export async function grantReferralReward(referredTicketId, referrerCustomer, ad
 
   return { success: fsOk || srvOk, nextCount };
 }
+
+// ============================================================================
+// FITUR LIVE CHAT CUSTOMER SERVICE (WHATSAPP-STYLE, REAL-TIME, 2M & 5M TIMER)
+// ============================================================================
+
+export const CS_TWO_MINUTE_MS = 2 * 60 * 1000;
+export const CS_FIVE_MINUTE_MS = 5 * 60 * 1000;
+
+export function subscribeCustomerCsChat(ticketId, callback) {
+  const cleanTicket = String(ticketId || "").trim().toUpperCase();
+  if (!cleanTicket || typeof callback !== "function") return () => {};
+  if (isFirestoreAvailable && db) {
+    return onSnapshot(doc(db, "cs_chats", cleanTicket), (snap) => {
+      if (!snap.exists()) {
+        callback(null);
+        return;
+      }
+      const data = snap.data() || {};
+      callback({ ...data, ticketId: data.ticketId || snap.id });
+    }, () => {
+      // Fallback bila onSnapshot error
+    });
+  }
+  return () => {};
+}
+
+export function subscribeAllAdminCsChats(callback) {
+  if (typeof callback !== "function") return () => {};
+  if (isFirestoreAvailable && db) {
+    return onSnapshot(collection(db, "cs_chats"), (snap) => {
+      const list = snap.docs.map(d => {
+        const data = d.data() || {};
+        return { ...data, ticketId: data.ticketId || d.id };
+      });
+      list.sort((a, b) => Number(b.lastMessageAtMs || 0) - Number(a.lastMessageAtMs || 0));
+      callback(list);
+    }, () => {
+      // Fallback
+    });
+  }
+  return () => {};
+}
+
+export async function getCustomerCsChatSnapshot(ticketId) {
+  const cleanTicket = String(ticketId || "").trim().toUpperCase();
+  if (!cleanTicket) return null;
+  if (isFirestoreAvailable && db) {
+    try {
+      const snap = await getDoc(doc(db, "cs_chats", cleanTicket));
+      if (snap.exists()) {
+        return { ...(snap.data() || {}), ticketId: cleanTicket };
+      }
+    } catch {}
+  }
+  try {
+    const res = await fetch(`/api/cs/chats?ticketId=${encodeURIComponent(cleanTicket)}`);
+    const json = await res.json();
+    if (json?.success && json.data) return json.data;
+  } catch {}
+  return null;
+}
+
+export async function sendCsChatMessage({
+  ticketId,
+  subscriptionId = "",
+  customerName = "",
+  customerPhone = "",
+  customerEmail = "",
+  packageName = "",
+  sender = "customer",
+  senderName = "",
+  text = "",
+  replyTo = null,
+  existingChat = null
+} = {}) {
+  const cleanTicket = String(ticketId || "").trim().toUpperCase();
+  const cleanText = String(text || "").trim();
+  const role = sender === "admin" ? "admin" : "customer";
+  if (!cleanTicket || !cleanText) return { success: false, message: "Pesan tidak boleh kosong." };
+
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const msgId = `msg_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
+  const resolvedSenderName = String(senderName || (role === "admin" ? "Admin CS Ashtatic" : customerName || "Pelanggan")).trim();
+  const cleanReply = replyTo && replyTo.text
+    ? {
+        id: String(replyTo.id || ""),
+        sender: String(replyTo.sender || ""),
+        senderName: String(replyTo.senderName || ""),
+        text: String(replyTo.text || "").slice(0, 220)
+      }
+    : null;
+
+  const newMessage = {
+    id: msgId,
+    sender: role,
+    senderName: resolvedSenderName,
+    text: cleanText,
+    replyTo: cleanReply,
+    createdAtIso: nowIso,
+    createdAtMs: nowMs
+  };
+
+  let baseChat = existingChat;
+  if (!baseChat && isFirestoreAvailable && db) {
+    try {
+      const snap = await getDoc(doc(db, "cs_chats", cleanTicket));
+      if (snap.exists()) baseChat = snap.data() || null;
+    } catch {}
+  }
+
+  const prevMessages = Array.isArray(baseChat?.messages) ? baseChat.messages : [];
+  const nextMessages = [...prevMessages, newMessage].slice(-250);
+  const nextPayload = {
+    ticketId: cleanTicket,
+    subscriptionId: String(subscriptionId || baseChat?.subscriptionId || cleanTicket),
+    customerName: String(customerName || baseChat?.customerName || "Pelanggan"),
+    customerPhone: String(customerPhone || baseChat?.customerPhone || "-"),
+    customerEmail: String(customerEmail || baseChat?.customerEmail || ""),
+    packageName: String(packageName || baseChat?.packageName || "-"),
+    status: "active",
+    lastMessageId: msgId,
+    lastMessageSender: role,
+    lastMessageText: cleanText.slice(0, 300),
+    lastMessageAtIso: nowIso,
+    lastMessageAtMs: nowMs,
+    turnId: `${role}_${msgId}`,
+    twoMinReminderSentForTurn: "",
+    twoMinReminderSentAt: "",
+    autoCloseAtMs: role === "admin" ? nowMs + CS_FIVE_MINUTE_MS : 0,
+    customerCloseRequested: false,
+    unreadByAdmin: role === "customer" ? Number(baseChat?.unreadByAdmin || 0) + 1 : 0,
+    unreadByCustomer: role === "admin" ? Number(baseChat?.unreadByCustomer || 0) + 1 : 0,
+    startedAt: baseChat?.startedAt || nowIso,
+    updatedAt: nowIso,
+    messages: nextMessages
+  };
+
+  let fsOk = false;
+  let srvOk = false;
+
+  if (isFirestoreAvailable && db) {
+    try {
+      await setDoc(doc(db, "cs_chats", cleanTicket), nextPayload);
+      fsOk = true;
+    } catch {}
+  }
+
+  try {
+    const res = await fetch("/api/cs/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ticketId: cleanTicket,
+        subscriptionId: nextPayload.subscriptionId,
+        customerName: nextPayload.customerName,
+        customerPhone: nextPayload.customerPhone,
+        customerEmail: nextPayload.customerEmail,
+        packageName: nextPayload.packageName,
+        sender: role,
+        senderName: resolvedSenderName,
+        text: cleanText,
+        replyTo: cleanReply
+      })
+    });
+    if (res.ok) srvOk = true;
+  } catch {}
+
+  if (role === "customer") {
+    // Kirim notifikasi email langsung ke ridhosandhika18022022@gmail.com via Netlify/Express API
+    fetch("/api/cs/notify-message", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ticketId: cleanTicket,
+        subscriptionId: nextPayload.subscriptionId,
+        customerName: nextPayload.customerName,
+        customerPhone: nextPayload.customerPhone,
+        customerEmail: nextPayload.customerEmail,
+        sender: "customer",
+        messageText: cleanText,
+        replyTo: cleanReply
+      })
+    }).catch(() => {});
+  }
+
+  return { success: fsOk || srvOk, data: nextPayload, message: newMessage };
+}
+
+export async function markCsChatRead(ticketId, readerRole = "customer") {
+  const cleanTicket = String(ticketId || "").trim().toUpperCase();
+  if (!cleanTicket || !isFirestoreAvailable || !db) return;
+  const field = readerRole === "admin" ? { unreadByAdmin: 0 } : { unreadByCustomer: 0 };
+  try {
+    await updateDoc(doc(db, "cs_chats", cleanTicket), field);
+  } catch {}
+}
+
+export async function endCsConversation({ ticketId, endedBy = "admin", chatSnapshot = null, authToken = "" } = {}) {
+  const cleanTicket = String(ticketId || chatSnapshot?.ticketId || "").trim().toUpperCase();
+  if (!cleanTicket) return { success: false };
+
+  let snapToSend = chatSnapshot;
+  if (!snapToSend && isFirestoreAvailable && db) {
+    try {
+      const snap = await getDoc(doc(db, "cs_chats", cleanTicket));
+      if (snap.exists()) snapToSend = { ...(snap.data() || {}), ticketId: cleanTicket };
+    } catch {}
+  }
+
+  // Tandai customerCloseRequested sebelum hapus bila ditutup dari sisi pelanggan agar rules mengizinkan delete REST
+  if (endedBy === "customer" && !authToken && isFirestoreAvailable && db) {
+    try {
+      await updateDoc(doc(db, "cs_chats", cleanTicket), {
+        customerCloseRequested: true,
+        updatedAt: new Date().toISOString()
+      });
+    } catch {}
+  }
+
+  let apiResult = null;
+  try {
+    const headers = { "Content-Type": "application/json" };
+    if (authToken) headers.Authorization = `Bearer ${authToken}`;
+    const res = await fetch("/api/cs/end", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        ticketId: cleanTicket,
+        endedBy,
+        chatSnapshot: snapToSend
+      })
+    });
+    apiResult = await res.json().catch(() => null);
+  } catch {}
+
+  if (isFirestoreAvailable && db && (!apiResult || !apiResult.deletedRemote)) {
+    try {
+      await deleteDoc(doc(db, "cs_chats", cleanTicket));
+    } catch {}
+  }
+
+  return apiResult || { success: true };
+}
+
+export async function triggerCsWatchdog() {
+  try {
+    const res = await fetch("/api/cs/watchdog", { method: "POST" });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}

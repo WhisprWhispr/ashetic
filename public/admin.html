@@ -144,6 +144,11 @@
             <span class="truncate">Laporan</span>
             <span id="adminReportBadgeCount" class="hidden px-1.5 py-0.5 rounded-full bg-rose-500 text-black font-black text-[9px] leading-none shrink-0">0</span>
           </button>
+          <button id="btnOpenCsChatModal" class="px-2 sm:px-3 py-2 rounded-xl bg-teal-950/80 border border-teal-500/45 text-teal-300 hover:text-white text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition relative whitespace-nowrap" title="Live Chat Customer Service (Layar Penuh)">
+            <i class="fa-solid fa-comments text-teal-400 text-xs shrink-0"></i>
+            <span class="truncate">CS Chat</span>
+            <span id="adminCsBadgeCount" class="hidden px-1.5 py-0.5 rounded-full bg-teal-400 text-black font-black text-[9px] leading-none shrink-0">0</span>
+          </button>
           <button id="btnOpenGlobalWifiModal" class="px-2 sm:px-3 py-2 rounded-xl bg-indigo-950/80 border border-indigo-500/40 text-indigo-300 hover:text-white text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap" title="Kelola Pengguna WiFi Pelanggan">
             <i class="fa-solid fa-users-gear text-indigo-400 text-xs shrink-0"></i>
             <span class="truncate">WiFi Live</span>
@@ -1182,6 +1187,120 @@
         </form>
       </div>
       </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================== -->
+  <!-- MODAL FULL-SCREEN CUSTOMER SERVICE LIVE CHAT (WHATSAPP STYLE) -->
+  <!-- ======================================================== -->
+  <div id="adminCsModal" class="hidden fixed inset-0 z-50 bg-[#0b141a] flex flex-col h-[100dvh] w-full overflow-hidden">
+    <!-- Header Utama Layar Penuh CS -->
+    <div class="px-3 sm:px-6 py-3 bg-[#111b21] border-b border-slate-800 flex items-center justify-between gap-3 shrink-0">
+      <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <button type="button" id="btnCloseAdminCsModal" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 hover:text-emerald-300 text-xs font-bold flex items-center gap-1.5 shrink-0 transition">
+          <i class="fa-solid fa-arrow-left"></i>
+          <span>Tutup</span>
+        </button>
+        <div class="min-w-0">
+          <h2 class="text-sm sm:text-base font-black text-white flex items-center gap-2 truncate">
+            <i class="fa-solid fa-comments text-emerald-400"></i>
+            <span>Customer Service Live Chat</span>
+          </h2>
+          <p class="text-[11px] text-slate-400 truncate">Notif email otomatis 2 mnt &amp; hapus permanen Firebase 5 mnt tanpa balasan pelanggan</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <span id="adminCsActiveTotalBadge" class="px-2.5 py-1 rounded-full bg-emerald-950/90 border border-emerald-500/40 text-emerald-300 font-mono text-[11px] font-bold">0 Aktif</span>
+      </div>
+    </div>
+
+    <!-- Split Screen: Sidebar Percakapan (Kiri) + Ruang Chat (Kanan) -->
+    <div class="flex-1 flex min-h-0 overflow-hidden">
+      <!-- Kiri: Daftar Pelanggan -->
+      <div id="adminCsSidebar" class="w-full md:w-[340px] lg:w-[390px] border-r border-slate-800 flex flex-col bg-[#111b21] min-h-0 shrink-0">
+        <div class="p-3 border-b border-slate-800/80 shrink-0">
+          <div class="relative">
+            <i class="fa-solid fa-magnifying-glass text-slate-400 text-xs absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input type="text" id="adminCsSearchInput" placeholder="Cari nama, ID, atau nomor HP..." class="w-full pl-9 pr-3.5 py-2 rounded-xl bg-[#202c33] border border-slate-700 text-white text-xs sm:text-sm placeholder:text-slate-400 focus:border-emerald-400 focus:outline-none">
+          </div>
+        </div>
+        <div id="adminCsChatList" class="flex-1 overflow-y-auto divide-y divide-slate-800/60">
+          <!-- Diisi dinamis oleh admin.js -->
+        </div>
+      </div>
+
+      <!-- Kanan: Area Percakapan Aktif -->
+      <div id="adminCsChatPane" class="hidden md:flex flex-1 flex-col bg-[#0b141a] min-h-0">
+        <!-- Placeholder Belum Pilih Chat -->
+        <div id="adminCsEmptyState" class="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3">
+          <div class="w-16 h-16 rounded-full bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-emerald-400 text-2xl">
+            <i class="fa-brands fa-whatsapp"></i>
+          </div>
+          <h3 class="text-base sm:text-lg font-black text-white">Pilih Percakapan Pelanggan</h3>
+          <p class="text-xs text-slate-400 max-w-md leading-relaxed">
+            Klik salah satu pesan pelanggan di sebelah kiri untuk membaca, membalas pesan tertentu (quote/reply), atau mengakhiri sesi secara manual.
+          </p>
+        </div>
+
+        <!-- Chat Aktif -->
+        <div id="adminCsActiveChatWrap" class="hidden flex-1 flex flex-col min-h-0">
+          <!-- Header Chat Pelanggan -->
+          <div class="px-3 sm:px-5 py-3 bg-[#202c33] border-b border-slate-700/80 flex items-center justify-between gap-2 shrink-0">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <button type="button" id="btnAdminCsBackToList" class="md:hidden w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 flex items-center justify-center shrink-0 transition" title="Daftar Percakapan">
+                <i class="fa-solid fa-arrow-left"></i>
+              </button>
+              <div class="w-10 h-10 rounded-full bg-gradient-to-br from-cyan-500 to-emerald-500 flex items-center justify-center text-slate-950 font-black text-sm shrink-0">
+                <i class="fa-solid fa-user"></i>
+              </div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span id="adminCsHeaderName" class="text-sm font-black text-white truncate">-</span>
+                  <span id="adminCsHeaderSubId" class="px-1.5 py-0.5 rounded bg-slate-900 text-cyan-300 font-mono text-[10px] font-bold">-</span>
+                </div>
+                <div id="adminCsHeaderMeta" class="text-[11px] text-slate-300 truncate">-</div>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+              <span id="adminCsHeaderTimer" class="hidden px-2.5 py-1 rounded-full font-mono text-[10px] font-bold whitespace-nowrap">-</span>
+              <button type="button" id="btnAdminCsEndChat" class="px-3 py-1.5 rounded-xl bg-rose-950/90 hover:bg-rose-900 border border-rose-500/50 text-rose-200 text-xs font-bold flex items-center gap-1.5 transition" title="Akhiri Sesi, Kirim Email & Hapus Permanen dari Firebase">
+                <i class="fa-solid fa-power-off text-[11px]"></i>
+                <span class="hidden sm:inline">Akhiri &amp; Hapus</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Area Pesan -->
+          <div id="adminCsMessagesArea" class="flex-1 overflow-y-auto px-3.5 sm:px-6 py-4 space-y-2.5 bg-[#0b141a]" style="background-image: radial-gradient(rgba(16,185,129,0.06) 1px, transparent 1px); background-size: 18px 18px;">
+            <!-- Diisi dinamis oleh admin.js -->
+          </div>
+
+          <!-- Reply Quote Preview -->
+          <div id="adminCsReplyPreview" class="hidden px-4 py-2 bg-[#1a262d] border-t border-slate-700/80 flex items-center justify-between gap-3 shrink-0">
+            <div class="min-w-0 flex-1 border-l-4 border-cyan-400 pl-2.5 py-0.5">
+              <div id="adminCsReplySender" class="text-[11px] font-bold text-cyan-300 truncate">-</div>
+              <div id="adminCsReplyText" class="text-xs text-slate-300 truncate">-</div>
+            </div>
+            <button type="button" id="btnCancelAdminCsReply" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-bold shrink-0 flex items-center gap-1 transition">
+              <i class="fa-solid fa-rotate-left text-[10px]"></i> Batal
+            </button>
+          </div>
+
+          <!-- Composer -->
+          <form id="adminCsReplyForm" class="px-3 sm:px-5 py-3 bg-[#202c33] border-t border-slate-700/80 flex items-end gap-2.5 shrink-0" novalidate>
+            <textarea
+              id="adminCsReplyInput"
+              rows="1"
+              placeholder="Ketik balasan untuk pelanggan..."
+              class="flex-1 px-4 py-2.5 rounded-2xl bg-[#2a3942] border border-slate-600/70 text-white text-base sm:text-sm placeholder:text-slate-400 focus:border-emerald-400 focus:outline-none resize-none max-h-32 leading-snug"
+            ></textarea>
+            <button type="submit" id="btnAdminCsSend" class="w-11 h-11 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black flex items-center justify-center shrink-0 shadow-lg transition" title="Kirim Balasan">
+              <i class="fa-solid fa-paper-plane text-sm"></i>
+            </button>
+          </form>
+        </div>
       </div>
     </div>
   </div>

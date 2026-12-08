@@ -19,6 +19,12 @@
   to = "/.netlify/functions/payment/:splat"
   status = 200
 
+# Live Chat Customer Service API
+[[redirects]]
+  from = "/api/cs/*"
+  to = "/.netlify/functions/cs/:splat"
+  status = 200
+
 # Network Ping & Speed Test Redirects
 [[redirects]]
   from = "/api/network/*"

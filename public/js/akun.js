@@ -36,6 +36,14 @@ import {
   updateCustomerBackupPhone,
   saveCustomerAccountPin,
   syncAutoIsolationStatus,
+  subscribeCustomerCsChat,
+  getCustomerCsChatSnapshot,
+  sendCsChatMessage,
+  markCsChatRead,
+  endCsConversation,
+  triggerCsWatchdog,
+  CS_TWO_MINUTE_MS,
+  CS_FIVE_MINUTE_MS,
   getCustomerReferralCode,
   getCustomerReferralCredits,
   REFERRAL_DISCOUNT_AMOUNT,
@@ -76,6 +84,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const panelReportNetwork = document.getElementById("panelReportNetwork");
   const panelWifiManager = document.getElementById("panelWifiManager");
   const panelAccountProfile = document.getElementById("panelAccountProfile");
+  const panelCustomerService = document.getElementById("panelCustomerService");
+  const btnQuickTabCs = document.getElementById("btnQuickTabCs");
   const btnQuickTabWifi = document.getElementById("btnQuickTabWifi");
   const btnQuickTabLapor = document.getElementById("btnQuickTabLapor");
 
@@ -551,6 +561,7 @@ document.addEventListener("DOMContentLoaded", () => {
     btnLogoutAccount.addEventListener("click", () => {
       stopPaymentTimers();
       stopAccWifiRealtimeMonitoring();
+      stopCustomerCsLiveChat();
       localStorage.removeItem(SESSION_PHONE_KEY);
       localStorage.removeItem(SESSION_TICKET_KEY);
       localStorage.removeItem(SESSION_ACCOUNTS_CACHE_KEY);
@@ -641,6 +652,7 @@ document.addEventListener("DOMContentLoaded", () => {
     renderMonthlyBills();
     renderTransactionHistory();
     renderFullProfileSection();
+    bindCustomerCsLiveChat(activeAccount.ticketId);
     await loadAccountReports();
   }
 
@@ -1001,7 +1013,8 @@ document.addEventListener("DOMContentLoaded", () => {
       history: panelTransactionHistory,
       lapor: panelReportNetwork,
       wifi: panelWifiManager,
-      profile: panelAccountProfile
+      profile: panelAccountProfile,
+      cs: panelCustomerService
     };
 
     Object.entries(panels).forEach(([key, panel]) => {
@@ -1015,14 +1028,20 @@ document.addEventListener("DOMContentLoaded", () => {
       if (t === tabName) {
         if (t === "lapor") {
           btn.className = "acc-tab-btn px-3.5 sm:px-4 py-2.5 rounded-xl bg-rose-500 text-white font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-[0_0_15px_rgba(244,63,94,0.4)] transition shrink-0";
+        } else if (t === "cs") {
+          btn.className = "acc-tab-btn px-3.5 sm:px-4 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-[0_0_15px_rgba(16,185,129,0.4)] transition shrink-0";
         } else {
           btn.className = "acc-tab-btn px-3.5 sm:px-4 py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-[0_0_15px_rgba(0,240,255,0.4)] transition shrink-0";
         }
       } else {
-        const textTone = t === "lapor" ? "text-rose-300" : t === "wifi" ? "text-cyan-300" : "text-slate-300";
+        const textTone = t === "lapor" ? "text-rose-300" : t === "wifi" ? "text-cyan-300" : t === "cs" ? "text-emerald-300" : "text-slate-300";
         btn.className = `acc-tab-btn px-3.5 sm:px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 ${textTone} hover:text-white font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 transition shrink-0`;
       }
     });
+
+    if (tabName === "cs") {
+      onCustomerCsTabOpened();
+    }
   }
 
   tabBtns.forEach(btn => {
@@ -1032,6 +1051,19 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
+  if (btnQuickTabCs) {
+    btnQuickTabCs.addEventListener("click", () => {
+      switchAccountTab("cs");
+      panelCustomerService?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+  const btnQuickOpenCsFromProfile = document.getElementById("btnQuickOpenCsFromProfile");
+  if (btnQuickOpenCsFromProfile) {
+    btnQuickOpenCsFromProfile.addEventListener("click", () => {
+      switchAccountTab("cs");
+      panelCustomerService?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
   if (btnQuickTabWifi) {
     btnQuickTabWifi.addEventListener("click", () => {
       switchAccountTab("wifi");
@@ -1046,7 +1078,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   const paramTab = urlParams.get("tab");
-  if (paramTab && ["bills", "history", "lapor", "wifi", "profile"].includes(paramTab)) {
+  if (paramTab && ["bills", "history", "lapor", "wifi", "profile", "cs"].includes(paramTab)) {
     switchAccountTab(paramTab);
   }
 
@@ -4162,10 +4194,381 @@ document.addEventListener("DOMContentLoaded", () => {
         if (targetBill.status === "pending" && targetBill.pendingTransaction && !isTxExpired(targetBill.pendingTransaction)) {
           openExistingQrisModal(targetBill.pendingTransaction);
         } else {
-          startQrisPayment(targetBill);
+        startQrisPayment(targetBill);
         }
       } else {
         showToast("Tidak ada tagihan QRIS aktif saat ini.", "info");
+      }
+    });
+  }
+
+  // ==========================================================
+  // 17. LIVE CHAT CUSTOMER SERVICE (WHATSAPP STYLE + REPLY + AUTO-DELETE 5M)
+  // ==========================================================
+  const csChatBoxContainer = document.getElementById("csChatBoxContainer");
+  const csCustomerMessagesList = document.getElementById("csCustomerMessagesList");
+  const csHeaderStatusSub = document.getElementById("csHeaderStatusSub");
+  const csCountdownBadge = document.getElementById("csCountdownBadge");
+  const btnCustomerEndCsChat = document.getElementById("btnCustomerEndCsChat");
+  const btnToggleCsFullscreen = document.getElementById("btnToggleCsFullscreen");
+  const btnCloseCsFullscreen = document.getElementById("btnCloseCsFullscreen");
+  const csCustomerReplyBar = document.getElementById("csCustomerReplyBar");
+  const csCustomerReplySender = document.getElementById("csCustomerReplySender");
+  const csCustomerReplyText = document.getElementById("csCustomerReplyText");
+  const btnCancelCustomerReply = document.getElementById("btnCancelCustomerReply");
+  const csCustomerForm = document.getElementById("csCustomerForm");
+  const csCustomerInput = document.getElementById("csCustomerInput");
+  const btnCustomerSendCs = document.getElementById("btnCustomerSendCs");
+  const tabCsUnreadBadge = document.getElementById("tabCsUnreadBadge");
+
+  let unsubCsChat = null;
+  let csBoundTicketId = "";
+  let currentCsChatData = null;
+  let customerReplyTarget = null;
+  let csSessionEndedBannerShown = false;
+  let csTickInterval = null;
+  let lastCustomerWatchdogPingAt = 0;
+  let isCsFullscreen = false;
+
+  function escapeHtml(str) {
+    return String(str ?? "").replace(/[&<>"']/g, s => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;"
+    }[s]));
+  }
+
+  function formatCountdownMs(ms) {
+    const safeSec = Math.max(0, Math.floor(ms / 1000));
+    const m = Math.floor(safeSec / 60);
+    const s = safeSec % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+
+  function setCustomerCsFullscreen(nextState) {
+    isCsFullscreen = Boolean(nextState);
+    if (!csChatBoxContainer) return;
+    if (isCsFullscreen) {
+      csChatBoxContainer.className = "fixed inset-0 z-50 flex flex-col h-[100dvh] w-full bg-[#0b141a] overflow-hidden";
+      btnCloseCsFullscreen?.classList.remove("hidden");
+      if (btnToggleCsFullscreen) btnToggleCsFullscreen.innerHTML = `<i class="fa-solid fa-compress text-xs"></i>`;
+      document.body.style.overflow = "hidden";
+    } else {
+      csChatBoxContainer.className = "flex flex-col h-[74dvh] min-h-[470px] max-h-[680px] rounded-2xl border border-emerald-500/35 bg-[#0b141a] shadow-[0_0_35px_rgba(16,185,129,0.14)] overflow-hidden";
+      btnCloseCsFullscreen?.classList.add("hidden");
+      if (btnToggleCsFullscreen) btnToggleCsFullscreen.innerHTML = `<i class="fa-solid fa-expand text-xs"></i>`;
+      document.body.style.overflow = "";
+    }
+    setTimeout(() => {
+      if (csCustomerMessagesList) csCustomerMessagesList.scrollTop = csCustomerMessagesList.scrollHeight;
+    }, 60);
+  }
+
+  if (btnToggleCsFullscreen) {
+    btnToggleCsFullscreen.addEventListener("click", () => setCustomerCsFullscreen(!isCsFullscreen));
+  }
+  if (btnCloseCsFullscreen) {
+    btnCloseCsFullscreen.addEventListener("click", () => setCustomerCsFullscreen(false));
+  }
+
+  function setCustomerReplyPreview(msgObj) {
+    customerReplyTarget = msgObj ? {
+      id: msgObj.id || "",
+      sender: msgObj.sender || "",
+      senderName: msgObj.senderName || (msgObj.sender === "admin" ? "Customer Service" : "Anda"),
+      text: msgObj.text || ""
+    } : null;
+    if (!csCustomerReplyBar) return;
+    if (!customerReplyTarget) {
+      csCustomerReplyBar.classList.add("hidden");
+      return;
+    }
+    if (csCustomerReplySender) csCustomerReplySender.innerText = customerReplyTarget.senderName;
+    if (csCustomerReplyText) csCustomerReplyText.innerText = customerReplyTarget.text;
+    csCustomerReplyBar.classList.remove("hidden");
+    csCustomerInput?.focus();
+  }
+
+  if (btnCancelCustomerReply) {
+    btnCancelCustomerReply.addEventListener("click", () => setCustomerReplyPreview(null));
+  }
+
+  function onCustomerCsTabOpened() {
+    if (currentCsChatData && Number(currentCsChatData.unreadByCustomer || 0) > 0 && activeAccount?.ticketId) {
+      markCsChatRead(activeAccount.ticketId, "customer");
+    }
+    if (csCustomerMessagesList) {
+      setTimeout(() => {
+        csCustomerMessagesList.scrollTop = csCustomerMessagesList.scrollHeight;
+      }, 60);
+    }
+  }
+
+  function updateCustomerCsHeaderTimers() {
+    if (!currentCsChatData) {
+      if (csCountdownBadge) csCountdownBadge.classList.add("hidden");
+      if (btnCustomerEndCsChat) btnCustomerEndCsChat.classList.add("hidden");
+      if (csHeaderStatusSub) {
+        csHeaderStatusSub.innerHTML = `<span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400"></span><span>Online • Siap membantu Anda</span>`;
+      }
+      return;
+    }
+
+    if (btnCustomerEndCsChat) btnCustomerEndCsChat.classList.remove("hidden");
+    const lastMs = Number(currentCsChatData.lastMessageAtMs || 0);
+    const lastSender = String(currentCsChatData.lastMessageSender || "").toLowerCase();
+    const nowMs = Date.now();
+    const elapsedMs = Math.max(0, nowMs - lastMs);
+
+    if (lastSender === "admin" && lastMs > 0) {
+      const remMs = Math.max(0, CS_FIVE_MINUTE_MS - elapsedMs);
+      if (csCountdownBadge) {
+        csCountdownBadge.innerText = `Sisa ${formatCountdownMs(remMs)}`;
+        csCountdownBadge.className = `px-2.5 py-1 rounded-full font-mono text-[10px] font-bold whitespace-nowrap ${
+          remMs <= 60000
+            ? "bg-rose-950/90 border border-rose-500/60 text-rose-300 animate-pulse"
+            : "bg-amber-950/90 border border-amber-500/50 text-amber-300"
+        }`;
+      }
+      if (csHeaderStatusSub) {
+        csHeaderStatusSub.innerHTML = `<span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400"></span><span>Menunggu balasan Anda • Auto-tutup dalam ${formatCountdownMs(remMs)}</span>`;
+      }
+      if ((elapsedMs >= CS_TWO_MINUTE_MS && currentCsChatData.twoMinReminderSentForTurn !== currentCsChatData.turnId) || elapsedMs >= CS_FIVE_MINUTE_MS) {
+        if (nowMs - lastCustomerWatchdogPingAt > 15000) {
+          lastCustomerWatchdogPingAt = nowMs;
+          triggerCsWatchdog().then(() => refreshCustomerCsFallbackSnapshot());
+        }
+      }
+    } else {
+      if (csCountdownBadge) csCountdownBadge.classList.add("hidden");
+      if (csHeaderStatusSub) {
+        csHeaderStatusSub.innerHTML = `<span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400"></span><span>Pesan terkirim • Tim CS segera membalas</span>`;
+      }
+      if (elapsedMs >= CS_TWO_MINUTE_MS && currentCsChatData.twoMinReminderSentForTurn !== currentCsChatData.turnId) {
+        if (nowMs - lastCustomerWatchdogPingAt > 15000) {
+          lastCustomerWatchdogPingAt = nowMs;
+          triggerCsWatchdog().then(() => refreshCustomerCsFallbackSnapshot());
+        }
+      }
+    }
+  }
+
+  async function refreshCustomerCsFallbackSnapshot() {
+    if (!csBoundTicketId) return;
+    const fresh = await getCustomerCsChatSnapshot(csBoundTicketId);
+    applyCustomerCsSnapshot(fresh);
+  }
+
+  function applyCustomerCsSnapshot(chatObj) {
+    const hadPrev = Boolean(currentCsChatData && Array.isArray(currentCsChatData.messages) && currentCsChatData.messages.length > 0);
+    if (!chatObj) {
+      if (hadPrev) {
+        csSessionEndedBannerShown = true;
+        setCustomerReplyPreview(null);
+      }
+      currentCsChatData = null;
+    } else {
+      csSessionEndedBannerShown = false;
+      currentCsChatData = chatObj;
+    }
+
+    const unread = Number(currentCsChatData?.unreadByCustomer || 0);
+    if (tabCsUnreadBadge) {
+      tabCsUnreadBadge.innerText = String(unread);
+      tabCsUnreadBadge.classList.toggle("hidden", unread <= 0);
+    }
+
+    if (panelCustomerService && !panelCustomerService.classList.contains("hidden") && unread > 0 && csBoundTicketId) {
+      markCsChatRead(csBoundTicketId, "customer");
+    }
+
+    renderCustomerCsMessages();
+    updateCustomerCsHeaderTimers();
+  }
+
+  function renderCustomerCsMessages() {
+    if (!csCustomerMessagesList) return;
+    const messages = Array.isArray(currentCsChatData?.messages) ? currentCsChatData.messages : [];
+    if (messages.length === 0) {
+      csCustomerMessagesList.innerHTML = `
+        <div class="max-w-md mx-auto my-4 space-y-3">
+          ${csSessionEndedBannerShown ? `
+            <div class="p-3.5 rounded-2xl bg-cyan-950/75 border border-cyan-500/45 text-xs text-cyan-100 leading-relaxed text-center shadow">
+              <div class="font-extrabold text-cyan-300 mb-1"><i class="fa-solid fa-envelope-circle-check mr-1"></i> Sesi Percakapan Diakhiri</div>
+              Percakapan sebelumnya telah berakhir, riwayat chat dihapus permanen dari sistem, dan transkrip lengkap sudah dikirim ke email Anda.
+            </div>
+          ` : ""}
+          <div class="p-4 sm:p-5 rounded-2xl bg-[#182229] border border-emerald-500/30 text-center space-y-2.5 shadow-lg">
+            <div class="w-12 h-12 mx-auto rounded-full bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300 text-xl">
+              <i class="fa-solid fa-comments"></i>
+            </div>
+            <h4 class="text-sm font-black text-white">Customer Service Ashtatic</h4>
+            <p class="text-xs text-slate-300 leading-relaxed">
+              Ada pertanyaan tagihan, WiFi, atau kendala layanan? Kirim pesan langsung di sini seperti WhatsApp. Setiap pesan baru langsung diberitahukan ke email Customer Service kami.
+            </p>
+            <div class="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] text-slate-400 text-left space-y-1">
+              <div><i class="fa-solid fa-reply text-emerald-400 mr-1.5"></i> Klik tombol <strong>Balas</strong> di gelembung chat untuk membalas pesan tertentu.</div>
+              <div><i class="fa-solid fa-bell text-amber-400 mr-1.5"></i> Pengingat email otomatis terkirim bila <strong>2 menit</strong> belum dibalas.</div>
+              <div><i class="fa-solid fa-clock text-rose-400 mr-1.5"></i> Bila pelanggan tidak membalas selama <strong>5 menit</strong>, sesi otomatis berakhir &amp; transkrip dikirim ke email Anda.</div>
+            </div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const html = messages.map((m) => {
+      const isMe = String(m.sender || "").toLowerCase() !== "admin";
+      const timeText = m.createdAtIso
+        ? new Date(m.createdAtIso).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })
+        : "";
+      const quoteBlock = m.replyTo && m.replyTo.text
+        ? `<div class="mb-1.5 px-2.5 py-1.5 rounded-lg bg-black/25 border-l-4 ${isMe ? "border-emerald-300" : "border-cyan-400"} text-[11px]">
+             <div class="font-bold ${isMe ? "text-emerald-200" : "text-cyan-300"} truncate">${escapeHtml(m.replyTo.senderName || "Pesan")}</div>
+             <div class="text-slate-200/90 line-clamp-2">${escapeHtml(m.replyTo.text)}</div>
+           </div>`
+        : "";
+
+      return `
+        <div class="flex ${isMe ? "justify-end" : "justify-start"} group">
+          <div class="max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2.5 shadow ${
+            isMe
+              ? "bg-[#005c4b] text-white rounded-tr-sm border border-emerald-400/20"
+              : "bg-[#202c33] text-slate-100 rounded-tl-sm border border-slate-700/70"
+          }">
+            <div class="flex items-center justify-between gap-3 mb-1">
+              <span class="text-[10px] font-bold ${isMe ? "text-emerald-200" : "text-cyan-300"}">
+                ${isMe ? "Anda" : "Admin CS Ashtatic"}
+              </span>
+              <button type="button" data-cs-reply-id="${escapeHtml(m.id || "")}" class="text-[10px] font-semibold text-slate-300/80 hover:text-white flex items-center gap-1 transition" title="Balas pesan ini">
+                <i class="fa-solid fa-reply text-[9px]"></i> Balas
+              </button>
+            </div>
+            ${quoteBlock}
+            <div class="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words">${escapeHtml(m.text || "")}</div>
+            <div class="mt-1 text-right text-[10px] text-slate-300/75 font-mono">
+              ${escapeHtml(timeText)} ${isMe ? `<i class="fa-solid fa-check-double text-cyan-300 ml-0.5"></i>` : ""}
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    csCustomerMessagesList.innerHTML = html;
+    csCustomerMessagesList.querySelectorAll("[data-cs-reply-id]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const targetId = btn.getAttribute("data-cs-reply-id");
+        const found = messages.find(x => String(x.id) === String(targetId));
+        if (found) {
+          setCustomerReplyPreview({
+            ...found,
+            senderName: found.sender === "admin" ? "Admin CS Ashtatic" : "Anda"
+          });
+        }
+      });
+    });
+
+    csCustomerMessagesList.scrollTop = csCustomerMessagesList.scrollHeight;
+  }
+
+  function bindCustomerCsLiveChat(ticketId) {
+    const cleanTicket = String(ticketId || "").trim().toUpperCase();
+    if (!cleanTicket) return;
+    if (csBoundTicketId === cleanTicket && unsubCsChat) return;
+
+    stopCustomerCsLiveChat();
+    csBoundTicketId = cleanTicket;
+    unsubCsChat = subscribeCustomerCsChat(cleanTicket, (docData) => {
+      applyCustomerCsSnapshot(docData);
+    });
+    refreshCustomerCsFallbackSnapshot();
+    csTickInterval = setInterval(updateCustomerCsHeaderTimers, 1000);
+  }
+
+  function stopCustomerCsLiveChat() {
+    if (typeof unsubCsChat === "function") {
+      try { unsubCsChat(); } catch {}
+    }
+    unsubCsChat = null;
+    csBoundTicketId = "";
+    currentCsChatData = null;
+    customerReplyTarget = null;
+    if (csTickInterval) {
+      clearInterval(csTickInterval);
+      csTickInterval = null;
+    }
+    if (isCsFullscreen) setCustomerCsFullscreen(false);
+  }
+
+  if (csCustomerInput) {
+    csCustomerInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        csCustomerForm?.requestSubmit();
+      }
+    });
+  }
+
+  if (csCustomerForm) {
+    csCustomerForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!activeAccount || !activeAccount.ticketId) return;
+      const text = String(csCustomerInput?.value || "").trim();
+      if (!text) return;
+
+      const replySnapshot = customerReplyTarget ? { ...customerReplyTarget } : null;
+      if (csCustomerInput) csCustomerInput.value = "";
+      setCustomerReplyPreview(null);
+      if (btnCustomerSendCs) btnCustomerSendCs.disabled = true;
+
+      try {
+        const res = await sendCsChatMessage({
+          ticketId: activeAccount.ticketId,
+          subscriptionId: activeAccount.subscriptionId || activeAccount.ticketId,
+          customerName: activeAccount.fullName || "Pelanggan",
+          customerPhone: activeAccount.phone || "-",
+          customerEmail: activeAccount.email || "",
+          packageName: activeAccount.packageName || "-",
+          sender: "customer",
+          senderName: activeAccount.fullName || "Pelanggan",
+          text,
+          replyTo: replySnapshot,
+          existingChat: currentCsChatData
+        });
+        if (res?.success && res.data) {
+          applyCustomerCsSnapshot(res.data);
+        } else {
+          showToast("Gagal mengirim pesan CS. Coba lagi.", "error");
+        }
+      } finally {
+        if (btnCustomerSendCs) btnCustomerSendCs.disabled = false;
+        csCustomerInput?.focus();
+      }
+    });
+  }
+
+  if (btnCustomerEndCsChat) {
+    btnCustomerEndCsChat.addEventListener("click", async () => {
+      if (!activeAccount?.ticketId || !currentCsChatData) return;
+      if (!window.confirm("Akhiri percakapan Customer Service? Transkrip lengkap akan dikirim ke email Anda dan riwayat chat akan dihapus permanen.")) {
+        return;
+      }
+      btnCustomerEndCsChat.disabled = true;
+      const snap = { ...currentCsChatData };
+      const res = await endCsConversation({
+        ticketId: activeAccount.ticketId,
+        endedBy: "customer",
+        chatSnapshot: snap
+      });
+      btnCustomerEndCsChat.disabled = false;
+      if (res?.success) {
+        csSessionEndedBannerShown = true;
+        applyCustomerCsSnapshot(null);
+        showToast("Percakapan diakhiri & transkrip dikirim ke email.", "success", 4000);
+      } else {
+        showToast("Gagal mengakhiri percakapan.", "error");
       }
     });
   }

@@ -284,7 +284,55 @@ service cloud.firestore {
     }
 
     // ==========================================================================
-    // 6. KOLEKSI LAINNYA: Default tertutup kecuali Admin terautentikasi
+    // 6. KOLEKSI: cs_chats (Live Chat Customer Service Aktif — Auto-Hapus 5 Menit)
+    // ==========================================================================
+    match /cs_chats/{ticketId} {
+      // Pelanggan & Admin membaca percakapan aktif secara real-time
+      allow read: if true;
+
+      // Pelanggan / Admin memulai sesi live chat baru
+      allow create: if isAdmin()
+                      || (
+                        request.resource.data.keys().hasAll([
+                          'ticketId', 'customerName', 'customerPhone',
+                          'status', 'messages', 'lastMessageAtMs', 'turnId'
+                        ])
+                        && request.resource.data.ticketId == ticketId
+                        && request.resource.data.status == 'active'
+                        && request.resource.data.messages is list
+                        && request.resource.data.messages.size() >= 1
+                        && request.resource.data.messages.size() <= 250
+                      );
+
+      // Pelanggan / Watchdog / Admin memperbarui isi pesan & penanda reminder 2 menit
+      allow update: if isAdmin()
+                      || (
+                        request.resource.data.ticketId == ticketId
+                        && request.resource.data.status == 'active'
+                        && request.resource.data.messages is list
+                        && request.resource.data.messages.size() <= 250
+                      );
+
+      // Hapus permanen:
+      // 1. Admin kapan saja
+      // 2. Otomatis setelah 5 menit pelanggan tidak membalas pesan admin (autoCloseAtMs terlewati)
+      // 3. Saat pelanggan mengakhiri percakapan (customerCloseRequested == true)
+      allow delete: if isAdmin()
+                      || (
+                        resource.data.lastMessageSender == 'admin'
+                        && ('autoCloseAtMs' in resource.data)
+                        && resource.data.autoCloseAtMs is number
+                        && resource.data.autoCloseAtMs > 0
+                        && request.time.toMillis() >= resource.data.autoCloseAtMs
+                      )
+                      || (
+                        ('customerCloseRequested' in resource.data)
+                        && resource.data.customerCloseRequested == true
+                      );
+    }
+
+    // ==========================================================================
+    // 7. KOLEKSI LAINNYA: Default tertutup kecuali Admin terautentikasi
     // ==========================================================================
     match /{document=**} {
       allow read, write: if isAdmin();

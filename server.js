@@ -22,6 +22,7 @@ import {
 } from "./lib/resend-mailer.js";
 import { verifyFirebaseIdToken } from "./lib/firebase-auth.js";
 import { applyOneClickAddonDecision, buildAddonDecisionResultHtml, patchFirestoreRegistration } from "./lib/addon-decision-service.js";
+import { handleCsNewMessageNotify, endCsConversationAndDelete, runCsWatchdogSweep } from "./lib/cs-chat-service.js";
 
 const execAsync = promisify(exec);
 
@@ -43,6 +44,7 @@ const REPORTS_FILE = path.join(__dirname, "data", "reports.json");
 const PAYMENTS_FILE = path.join(__dirname, "data", "payments.json");
 const WIFI_SYNC_CONFIG_FILE = path.join(__dirname, "data", "wifi-cloud-sync.json");
 const NETWORK_STATUS_FILE = path.join(__dirname, "data", "network-status.json");
+const CS_CHATS_FILE = path.join(__dirname, "data", "cs-chats.json");
 const COVERAGE_AREAS_FILE = path.join(__dirname, "data", "coverage-areas.json");
 const MULTI_MONTH_PROMO_FILE = path.join(__dirname, "data", "multi-month-promo.json");
 const DEFAULT_MULTI_MONTH_PROMO = {
@@ -2687,6 +2689,199 @@ app.get("/api/admin/payments", verifyAdmin, async (req, res) => {
   }
 });
 
+// ============================================================================
+// 7. LIVE CHAT CUSTOMER SERVICE (EMAIL NOTIF, REPLY-TO, WATCHDOG 2m & AUTO-HAPUS 5m)
+// ============================================================================
+
+async function readLocalCsChats() {
+  try {
+    const raw = await fs.readFile(CS_CHATS_FILE, "utf-8");
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveLocalCsChats(list) {
+  await fs.mkdir(path.dirname(CS_CHATS_FILE), { recursive: true });
+  await fs.writeFile(CS_CHATS_FILE, JSON.stringify(list, null, 2), "utf-8");
+}
+
+function buildCsLocalStore() {
+  return {
+    async listChats() {
+      return readLocalCsChats();
+    },
+    async getChat(ticketId) {
+      const clean = String(ticketId || "").toUpperCase();
+      const list = await readLocalCsChats();
+      return list.find(c => String(c.ticketId || "").toUpperCase() === clean) || null;
+    },
+    async updateChat(ticketId, patchObj) {
+      const clean = String(ticketId || "").toUpperCase();
+      const list = await readLocalCsChats();
+      const idx = list.findIndex(c => String(c.ticketId || "").toUpperCase() === clean);
+      if (idx === -1) return false;
+      list[idx] = { ...list[idx], ...patchObj };
+      await saveLocalCsChats(list);
+      return true;
+    },
+    async deleteChat(ticketId) {
+      const clean = String(ticketId || "").toUpperCase();
+      const list = await readLocalCsChats();
+      const next = list.filter(c => String(c.ticketId || "").toUpperCase() !== clean);
+      if (next.length !== list.length) {
+        await saveLocalCsChats(next);
+      }
+      return true;
+    },
+    async findRegistration(ticketId) {
+      const clean = String(ticketId || "").toUpperCase();
+      const regs = await readRegistrations();
+      return regs.find(r => String(r.ticketId || "").toUpperCase() === clean) || null;
+    }
+  };
+}
+
+function getCsMailerConfig() {
+  return {
+    apiKey: process.env.RESEND_API_KEY || "",
+    fromEmail: process.env.RESEND_FROM_EMAIL || "",
+    adminEmail: process.env.ADMIN_NOTIFY_EMAIL || "",
+    csAdminEmail: process.env.CS_ADMIN_EMAIL || "ridhosandhika18022022@gmail.com"
+  };
+}
+
+app.get("/api/cs/chats", async (req, res) => {
+  try {
+    const ticketId = String(req.query.ticketId || "").trim().toUpperCase();
+    const list = await readLocalCsChats();
+    if (ticketId) {
+      const item = list.find(c => String(c.ticketId || "").toUpperCase() === ticketId) || null;
+      return res.json({ success: true, data: item });
+    }
+    return res.json({ success: true, data: list });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post("/api/cs/send", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const ticketId = String(body.ticketId || "").trim().toUpperCase();
+    const sender = body.sender === "admin" ? "admin" : "customer";
+    const text = String(body.text || "").trim();
+    if (!ticketId || !text) {
+      return res.status(400).json({ success: false, message: "ticketId dan isi pesan wajib diisi." });
+    }
+    const list = await readLocalCsChats();
+    const idx = list.findIndex(c => String(c.ticketId || "").toUpperCase() === ticketId);
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const msgId = `msg_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
+    const newMsg = {
+      id: msgId,
+      sender,
+      senderName: body.senderName || (sender === "admin" ? "Admin CS Ashtatic" : body.customerName || "Pelanggan"),
+      text,
+      replyTo: body.replyTo && body.replyTo.text ? body.replyTo : null,
+      createdAtIso: nowIso,
+      createdAtMs: nowMs
+    };
+    const existing = idx !== -1 ? list[idx] : {
+      ticketId,
+      subscriptionId: body.subscriptionId || ticketId,
+      customerName: body.customerName || "Pelanggan",
+      customerPhone: body.customerPhone || "-",
+      customerEmail: body.customerEmail || "",
+      packageName: body.packageName || "-",
+      status: "active",
+      startedAt: nowIso,
+      unreadByAdmin: 0,
+      unreadByCustomer: 0,
+      messages: []
+    };
+    const nextChat = {
+      ...existing,
+      subscriptionId: body.subscriptionId || existing.subscriptionId || ticketId,
+      customerName: body.customerName || existing.customerName || "Pelanggan",
+      customerPhone: body.customerPhone || existing.customerPhone || "-",
+      customerEmail: body.customerEmail || existing.customerEmail || "",
+      packageName: body.packageName || existing.packageName || "-",
+      status: "active",
+      lastMessageId: msgId,
+      lastMessageSender: sender,
+      lastMessageText: text.slice(0, 300),
+      lastMessageAtIso: nowIso,
+      lastMessageAtMs: nowMs,
+      turnId: `${sender}_${msgId}`,
+      twoMinReminderSentForTurn: "",
+      autoCloseAtMs: sender === "admin" ? nowMs + 5 * 60 * 1000 : 0,
+      unreadByAdmin: sender === "customer" ? Number(existing.unreadByAdmin || 0) + 1 : 0,
+      unreadByCustomer: sender === "admin" ? Number(existing.unreadByCustomer || 0) + 1 : 0,
+      updatedAt: nowIso,
+      messages: [...(Array.isArray(existing.messages) ? existing.messages : []), newMsg].slice(-250)
+    };
+    if (idx !== -1) list[idx] = nextChat;
+    else list.push(nextChat);
+    await saveLocalCsChats(list);
+    return res.json({ success: true, data: nextChat, message: newMsg });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post("/api/cs/notify-message", async (req, res) => {
+  try {
+    const result = await handleCsNewMessageNotify(req.body || {}, {
+      baseSiteUrl: process.env.URL || "https://ashtatic.netlify.app",
+      mailerConfig: getCsMailerConfig()
+    });
+    return res.json(result);
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post("/api/cs/end", async (req, res) => {
+  try {
+    const body = req.body || {};
+    const authHeader = req.headers.authorization || "";
+    const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+    const result = await endCsConversationAndDelete({
+      ticketId: body.ticketId,
+      endedBy: body.endedBy || "admin",
+      chatSnapshot: body.chatSnapshot || null,
+      projectId: FIREBASE_PROJECT_ID,
+      authToken: token,
+      baseSiteUrl: process.env.URL || "https://ashtatic.netlify.app",
+      localStore: buildCsLocalStore(),
+      mailerConfig: getCsMailerConfig()
+    });
+    return res.status(result.status || (result.success ? 200 : 500)).json(result);
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.all("/api/cs/watchdog", async (req, res) => {
+  try {
+    const nowOverride = Number(req.body?.nowMs || req.query?.nowMs || 0);
+    const result = await runCsWatchdogSweep({
+      projectId: FIREBASE_PROJECT_ID,
+      nowMs: nowOverride > 0 ? nowOverride : Date.now(),
+      baseSiteUrl: process.env.URL || "https://ashtatic.netlify.app",
+      localStore: buildCsLocalStore(),
+      mailerConfig: getCsMailerConfig()
+    });
+    return res.json(result);
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // Clean Page Routes
 app.get(["/akun", "/akun-saya", "/bayar"], (req, res) => {
   res.sendFile(path.join(__dirname, "public", "akun.html"));
@@ -2737,4 +2932,18 @@ app.listen(PORT, () => {
       // Abaikan error periodik agar server tetap stabil
     }
   }, 10000);
+
+  // Jalankan Watchdog Customer Service setiap 20 detik (Reminder 2m & Auto-Hapus 5m)
+  setInterval(async () => {
+    try {
+      await runCsWatchdogSweep({
+        projectId: FIREBASE_PROJECT_ID,
+        baseSiteUrl: process.env.URL || "https://ashtatic.netlify.app",
+        localStore: buildCsLocalStore(),
+        mailerConfig: getCsMailerConfig()
+      });
+    } catch {
+      // Abaikan error periodik agar server tetap stabil
+    }
+  }, 20000);
 });
