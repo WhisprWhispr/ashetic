@@ -3658,7 +3658,7 @@ export async function sendCsChatMessage({
   } catch {}
 
   if (role === "customer") {
-    // Kirim notifikasi email langsung ke ridhosandhika18022022@gmail.com via Netlify/Express API
+    // Kirim notifikasi email langsung ke Admin CS via Netlify/Express API
     fetch("/api/cs/notify-message", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

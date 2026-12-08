@@ -18,7 +18,7 @@ function getMailerConfig() {
     apiKey: process.env.RESEND_API_KEY || "",
     fromEmail: process.env.RESEND_FROM_EMAIL || "",
     adminEmail: process.env.ADMIN_NOTIFY_EMAIL || "",
-    csAdminEmail: process.env.CS_ADMIN_EMAIL || "ridhosandhika18022022@gmail.com"
+    csAdminEmail: process.env.CS_ADMIN_EMAIL || process.env.ADMIN_NOTIFY_EMAIL || ""
   };
 }
 
@@ -34,7 +34,7 @@ export default async (req) => {
   const mailerConfig = getMailerConfig();
 
   try {
-    // 1. POST /api/cs/notify-message (Pesan baru dari pelanggan -> email langsung ke ridhosandhika18022022@gmail.com)
+    // 1. POST /api/cs/notify-message (Pesan baru dari pelanggan -> email langsung ke ADMIN_NOTIFY_EMAIL)
     if (req.method === "POST" && path.endsWith("/notify-message")) {
       const payload = await req.json();
       const result = await handleCsNewMessageNotify(payload, {

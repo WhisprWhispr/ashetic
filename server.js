@@ -2749,7 +2749,7 @@ function getCsMailerConfig() {
     apiKey: process.env.RESEND_API_KEY || "",
     fromEmail: process.env.RESEND_FROM_EMAIL || "",
     adminEmail: process.env.ADMIN_NOTIFY_EMAIL || "",
-    csAdminEmail: process.env.CS_ADMIN_EMAIL || "ridhosandhika18022022@gmail.com"
+    csAdminEmail: process.env.CS_ADMIN_EMAIL || process.env.ADMIN_NOTIFY_EMAIL || ""
   };
 }
 
