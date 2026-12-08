@@ -1,6 +1,7 @@
 // Ashtatic Internet Solution - Akun Pelanggan, Tagihan Bulanan, Lapor Gangguan & Kelola WiFi
 import {
   loginCustomerByPhone,
+  trackRegistration,
   getPaymentHistory,
   savePaymentTransaction,
   updatePaymentTransaction,
@@ -9,6 +10,7 @@ import {
   calculateSubscriptionDuration,
   submitNetworkReport,
   getReportsBySubscription,
+  submitReportRating,
   saveWifiConfiguration,
   saveWifiDevices,
   subscribeCustomerRecord,
@@ -17,7 +19,13 @@ import {
   isCloudWifiSyncFresh,
   runNetworkSpeedTest,
   mountNetworkStatusBanner,
+  renderWifiQrToElement,
+  downloadWifiQrCardPng,
   OFFICIAL_PACKAGES,
+  NETFLIX_BONUS_PLANS,
+  getNetflixBonusPlan,
+  EXTRA_ENTERTAINMENT_PLANS,
+  getExtraAddonPlan,
   submitPackageChangeRequest,
   getCustomerReferralCode,
   getCustomerReferralCredits,
@@ -329,14 +337,39 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!req || !req.status) {
         upgBadge.classList.add("hidden");
       } else if (req.status === "pending") {
+        const nfTag = req.netflixBonus && req.netflixBonus.key !== "none" ? ` + ${req.netflixBonus.label}` : "";
         upgBadge.className = "text-[10px] font-bold px-2 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-500/40";
-        upgBadge.innerText = `Ajukan -> ${req.targetPackageSpeed} (Menunggu Admin)`;
+        upgBadge.innerText = `Ajukan -> ${req.targetPackageSpeed}${nfTag} (Menunggu Admin)`;
       } else if (req.status === "approved") {
         upgBadge.className = "text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-500/40";
-        upgBadge.innerText = `Upgrade ke ${req.targetPackageSpeed} Disetujui`;
+        upgBadge.innerText = `Paket ${req.targetPackageSpeed} Disetujui`;
       } else {
         upgBadge.className = "text-[10px] font-bold px-2 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-500/40";
         upgBadge.innerText = `Pengajuan Ubah Paket Ditolak`;
+      }
+    }
+
+    const nfBadge = document.getElementById("accNetflixActiveBadge");
+    const nfText = document.getElementById("accNetflixActiveText");
+    if (nfBadge && nfText) {
+      const nb = activeAccount.netflixBonus;
+      if (nb && nb.key && nb.key !== "none" && nb.status !== "cancelled") {
+        nfText.innerText = `${nb.label} (+${formatRp(nb.price || 0)})`;
+        nfBadge.classList.remove("hidden");
+      } else {
+        nfBadge.classList.add("hidden");
+      }
+    }
+
+    const exBadge = document.getElementById("accExtraAddonBadge");
+    const exText = document.getElementById("accExtraAddonText");
+    if (exBadge && exText) {
+      const ex = activeAccount.extraAddon;
+      if (ex && ex.key && ex.key !== "none" && ex.status !== "cancelled") {
+        exText.innerText = `${ex.label} (+${formatRp(ex.price || 0)})`;
+        exBadge.classList.remove("hidden");
+      } else {
+        exBadge.classList.add("hidden");
       }
     }
 
@@ -384,6 +417,19 @@ document.addEventListener("DOMContentLoaded", () => {
   // ==========================================================
   async function refreshBillingAndHistory() {
     if (!activeAccount) return;
+
+    try {
+      const latestRes = await trackRegistration(activeAccount.ticketId);
+      if (latestRes && latestRes.success && latestRes.data) {
+        activeAccount = { ...activeAccount, ...latestRes.data };
+        const idx = allAccounts.findIndex(a => a.ticketId === activeAccount.ticketId);
+        if (idx !== -1) allAccounts[idx] = activeAccount;
+        localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts));
+        renderAccountProfile();
+      }
+    } catch {
+      // Tetap lanjutkan pakai data cache jika jaringan sedang melambat
+    }
 
     allTransactions = await getPaymentHistory(activeAccount);
     monthlyBills = generateMonthlyBills(activeAccount, allTransactions, new Date());
@@ -519,6 +565,12 @@ document.addEventListener("DOMContentLoaded", () => {
         `;
       }
 
+      const shareBtnHtml = !isPaid
+        ? `<button type="button" data-action="share" data-month="${bill.billingMonth}" class="w-full py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-cyan-300 text-[11px] font-bold flex items-center justify-center gap-1.5 transition" title="Salin atau bagikan ringkasan tagihan ke keluarga / penghuni kos">
+             <i class="fa-solid fa-share-nodes text-cyan-400"></i> Bagikan Ringkasan Tagihan
+           </button>`
+        : "";
+
       return `
         <div class="p-4 sm:p-5 rounded-2xl glass-card border ${cardBorder} flex flex-col justify-between space-y-4">
           <div class="space-y-3">
@@ -537,6 +589,24 @@ document.addEventListener("DOMContentLoaded", () => {
                 <span>Tagihan Paket (${activeAccount.packageSpeed || "WiFi AirPro"})</span>
                 <span class="font-mono text-slate-200">${formatRp(bill.baseAmount)}</span>
               </div>
+              ${Number(bill.netflixAmount || 0) > 0 ? `
+              <div class="flex justify-between text-rose-300 font-bold">
+                <span>${bill.netflixLabel || "Tambahan Bonus Netflix"}</span>
+                <span class="font-mono">+ ${formatRp(bill.netflixAmount)}</span>
+              </div>` : bill.netflixStatusNote ? `
+              <div class="flex justify-between text-rose-300/90 text-[11px]">
+                <span>${bill.netflixLabel || "Bonus Netflix"}</span>
+                <span class="font-mono text-emerald-300">${bill.netflixStatusNote}</span>
+              </div>` : ""}
+              ${Number(bill.extraAddonAmount || 0) > 0 ? `
+              <div class="flex justify-between text-purple-300 font-bold">
+                <span>${bill.extraAddonLabel || "Add-on Hiburan / Gaming"}</span>
+                <span class="font-mono">+ ${formatRp(bill.extraAddonAmount)}</span>
+              </div>` : bill.extraAddonStatusNote ? `
+              <div class="flex justify-between text-purple-300/90 text-[11px]">
+                <span>${bill.extraAddonLabel || "Add-on Hiburan / Gaming"}</span>
+                <span class="font-mono text-emerald-300">${bill.extraAddonStatusNote}</span>
+              </div>` : ""}
               <div class="flex justify-between ${bill.lateFee > 0 ? "text-rose-400 font-bold" : "text-slate-400"}">
                 <span>Denda Keterlambatan (Tgl 15)</span>
                 <span class="font-mono">${bill.lateFee > 0 ? "+ " + formatRp(bill.lateFee) : "Rp 0"}</span>
@@ -553,14 +623,17 @@ document.addEventListener("DOMContentLoaded", () => {
             </div>
           </div>
 
-          ${actionBtnHtml}
+          <div class="space-y-2">
+            ${actionBtnHtml}
+            ${shareBtnHtml}
+          </div>
         </div>
       `;
     }).join("");
 
     // Bind Bill Buttons
     container.querySelectorAll("button[data-action]").forEach(btn => {
-      btn.addEventListener("click", () => {
+      btn.addEventListener("click", async () => {
         const action = btn.getAttribute("data-action");
         if (action === "pay") {
           const monthKey = btn.getAttribute("data-month");
@@ -574,9 +647,52 @@ document.addEventListener("DOMContentLoaded", () => {
           const refId = btn.getAttribute("data-ref");
           const tx = allTransactions.find(t => t.referenceId === refId);
           if (tx) openReceiptModal(tx);
+        } else if (action === "share") {
+          const monthKey = btn.getAttribute("data-month");
+          const bill = monthlyBills.find(b => b.billingMonth === monthKey);
+          if (bill) await shareMonthlyBillSummary(bill);
         }
       });
     });
+  }
+
+  async function shareMonthlyBillSummary(bill) {
+    if (!activeAccount || !bill) return;
+    const subId = activeAccount.subscriptionId || activeAccount.ticketId || "-";
+    const shareUrl = `${window.location.origin}/akun?tab=bills`;
+    const lines = [
+      `Tagihan WiFi Ashtatic (${bill.monthLabel})`,
+      `Nama: ${activeAccount.fullName || "-"}`,
+      `ID Langganan: ${subId}`,
+      `No. HP Login: ${activeAccount.phone || "-"}`,
+      `Jatuh Tempo: ${bill.dueDateReadable || "Tanggal 15"}`,
+      `- Paket (${activeAccount.packageSpeed || "WiFi AirPro"}): ${formatRp(bill.baseAmount)}`
+    ];
+    if (Number(bill.netflixAmount || 0) > 0) lines.push(`- ${bill.netflixLabel || "Bonus Netflix"}: +${formatRp(bill.netflixAmount)}`);
+    if (Number(bill.extraAddonAmount || 0) > 0) lines.push(`- ${bill.extraAddonLabel || "Add-on Tambahan"}: +${formatRp(bill.extraAddonAmount)}`);
+    if (Number(bill.lateFee || 0) > 0) lines.push(`- Denda Telat: +${formatRp(bill.lateFee)}`);
+    if (Number(bill.referralDiscount || 0) > 0) lines.push(`- Diskon Referral (1x): -${formatRp(bill.referralDiscount)}`);
+    lines.push(`Total Tagihan: ${formatRp(bill.totalAmount)}`);
+    lines.push(`Bayar / Cek di: ${shareUrl}`);
+
+    const text = lines.join("\n");
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `Tagihan WiFi ${bill.monthLabel} - ${activeAccount.fullName || "Ashtatic"}`,
+          text
+        });
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("Ringkasan & tautan tagihan disalin! Siap dibagikan ke keluarga/penghuni kos.", "success", 4000);
+    } catch {
+      showToast("Gagal menyalin ringkasan tagihan.", "error");
+    }
   }
 
   // ==========================================================
@@ -787,6 +903,10 @@ document.addEventListener("DOMContentLoaded", () => {
       referenceId,
       monthLabel: bill.monthLabel,
       baseAmount: bill.baseAmount,
+      netflixAmount: bill.netflixAmount || 0,
+      netflixLabel: bill.netflixLabel || "",
+      extraAddonAmount: bill.extraAddonAmount || 0,
+      extraAddonLabel: bill.extraAddonLabel || "",
       lateFee: bill.lateFee,
       referralDiscount: bill.referralDiscount || 0,
       totalAmount: bill.totalAmount,
@@ -827,6 +947,10 @@ document.addEventListener("DOMContentLoaded", () => {
         billingMonth: bill.billingMonth,
         monthLabel: bill.monthLabel,
         baseAmount: bill.baseAmount,
+        netflixAmount: bill.netflixAmount || 0,
+        netflixLabel: bill.netflixLabel || "",
+        extraAddonAmount: bill.extraAddonAmount || 0,
+        extraAddonLabel: bill.extraAddonLabel || "",
         lateFee: bill.lateFee,
         referralDiscount: bill.referralDiscount || 0,
         amount: bill.totalAmount,
@@ -876,6 +1000,10 @@ document.addEventListener("DOMContentLoaded", () => {
       referenceId: tx.referenceId,
       monthLabel: tx.monthLabel || tx.billingMonth,
       baseAmount: tx.baseAmount || tx.amount,
+      netflixAmount: tx.netflixAmount || 0,
+      netflixLabel: tx.netflixLabel || "",
+      extraAddonAmount: tx.extraAddonAmount || 0,
+      extraAddonLabel: tx.extraAddonLabel || "",
       lateFee: tx.lateFee || 0,
       referralDiscount: tx.referralDiscount || 0,
       totalAmount: tx.amount,
@@ -892,13 +1020,39 @@ document.addEventListener("DOMContentLoaded", () => {
     startQrisPollingAndCountdown(tx);
   }
 
-  function openQrisModalShell({ referenceId, monthLabel, baseAmount, lateFee, referralDiscount = 0, totalAmount, isLoading }) {
+  function openQrisModalShell({ referenceId, monthLabel, baseAmount, netflixAmount = 0, netflixLabel = "", extraAddonAmount = 0, extraAddonLabel = "", lateFee, referralDiscount = 0, totalAmount, isLoading }) {
     stopPaymentTimers();
 
     document.getElementById("qrisPeriodLabel").innerText = monthLabel;
     document.getElementById("qrisBaseAmount").innerText = formatRp(baseAmount);
     document.getElementById("qrisTotalAmount").innerText = formatRp(totalAmount);
     document.getElementById("qrisRefId").innerText = referenceId;
+
+    const nfRow = document.getElementById("qrisNetflixRow");
+    const nfLbl = document.getElementById("qrisNetflixLabel");
+    const nfAmt = document.getElementById("qrisNetflixAmount");
+    if (nfRow && nfAmt) {
+      if (Number(netflixAmount) > 0) {
+        nfRow.classList.remove("hidden");
+        if (nfLbl) nfLbl.innerText = netflixLabel || "Tambahan Bonus Netflix";
+        nfAmt.innerText = `+ ${formatRp(netflixAmount)}`;
+      } else {
+        nfRow.classList.add("hidden");
+      }
+    }
+
+    const exRow = document.getElementById("qrisExtraAddonRow");
+    const exLbl = document.getElementById("qrisExtraAddonLabel");
+    const exAmt = document.getElementById("qrisExtraAddonAmount");
+    if (exRow && exAmt) {
+      if (Number(extraAddonAmount) > 0) {
+        exRow.classList.remove("hidden");
+        if (exLbl) exLbl.innerText = extraAddonLabel || "Add-on Hiburan / Gaming";
+        exAmt.innerText = `+ ${formatRp(extraAddonAmount)}`;
+      } else {
+        exRow.classList.add("hidden");
+      }
+    }
 
     const lateFeeRow = document.getElementById("qrisLateFeeRow");
     const lateFeeAmountEl = document.getElementById("qrisLateFeeAmount");
@@ -1175,6 +1329,32 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("rcpPackage").innerText = `${tx.packageName || "Wifi AirPro"} (${tx.packageSpeed || "150 Mbps"})`;
     document.getElementById("rcpPeriod").innerText = tx.monthLabel || tx.billingMonth || "-";
     document.getElementById("rcpBaseAmount").innerText = formatRp(tx.baseAmount || tx.amount);
+    const rcpNfRow = document.getElementById("rcpNetflixRow");
+    const rcpNfLbl = document.getElementById("rcpNetflixLabel");
+    const rcpNfAmt = document.getElementById("rcpNetflixAmount");
+    if (rcpNfRow && rcpNfAmt) {
+      const nfAmt = Number(tx.netflixAmount || 0);
+      if (nfAmt > 0) {
+        rcpNfRow.classList.remove("hidden");
+        if (rcpNfLbl) rcpNfLbl.innerText = tx.netflixLabel || "Tambahan Bonus Netflix";
+        rcpNfAmt.innerText = `+ ${formatRp(nfAmt)}`;
+      } else {
+        rcpNfRow.classList.add("hidden");
+      }
+    }
+    const rcpExRow = document.getElementById("rcpExtraAddonRow");
+    const rcpExLbl = document.getElementById("rcpExtraAddonLabel");
+    const rcpExAmt = document.getElementById("rcpExtraAddonAmount");
+    if (rcpExRow && rcpExAmt) {
+      const exAmt = Number(tx.extraAddonAmount || 0);
+      if (exAmt > 0) {
+        rcpExRow.classList.remove("hidden");
+        if (rcpExLbl) rcpExLbl.innerText = tx.extraAddonLabel || "Add-on Hiburan / Gaming";
+        rcpExAmt.innerText = `+ ${formatRp(exAmt)}`;
+      } else {
+        rcpExRow.classList.add("hidden");
+      }
+    }
     document.getElementById("rcpLateFee").innerText = formatRp(tx.lateFee || 0);
     const refDiscRow = document.getElementById("rcpRefDiscountRow");
     const refDiscEl = document.getElementById("rcpRefDiscount");
@@ -1283,6 +1463,21 @@ document.addEventListener("DOMContentLoaded", () => {
       const urgency = document.getElementById("accRepUrgency")?.value || "sedang";
       const customSSID = document.getElementById("accRepNewSSID")?.value?.trim() || "";
       const customPassword = document.getElementById("accRepNewPass")?.value || "";
+
+      if (selectedReportCat === "ganti_wifi") {
+        if (!customSSID && !customPassword) {
+          showToast("Isi Nama WiFi (SSID) baru atau Sandi baru yang diinginkan.", "warning");
+          return;
+        }
+        if (customSSID && customSSID.length < 3) {
+          showToast("Nama WiFi (SSID) baru minimal 3 karakter.", "warning");
+          return;
+        }
+        if (customPassword && customPassword.length < 8) {
+          showToast("Kata sandi WiFi baru minimal 8 karakter.", "warning");
+          return;
+        }
+      }
 
       const submitBtn = document.getElementById("btnAccSubmitReport");
       const origHtml = submitBtn ? submitBtn.innerHTML : "";
@@ -1405,9 +1600,51 @@ document.addEventListener("DOMContentLoaded", () => {
         const techInfo = rep.technician
           ? `<div class="text-[11px] text-cyan-300 font-semibold mt-1"><i class="fa-solid fa-user-gear mr-1"></i>Teknisi: ${rep.technician}</div>`
           : "";
+        const visitInfo = rep.technicianVisitDate
+          ? `<div class="text-[11px] text-amber-300 font-semibold mt-0.5"><i class="fa-regular fa-calendar-check mr-1"></i>Jadwal Kunjungan: ${rep.technicianVisitDate}${rep.technicianVisitSlot ? ` (${rep.technicianVisitSlot})` : ""}</div>`
+          : "";
+        const wifiReqInfo = (rep.customSSID || rep.customPassword)
+          ? `<div class="text-[11px] font-mono text-purple-200 bg-purple-950/40 p-2 rounded-lg border border-purple-500/30 mt-1.5 space-y-0.5">
+              <div>Permintaan WiFi Baru: <strong>${rep.customSSID || "(Tetap)"}</strong> • Sandi: <strong>${rep.customPassword ? "••••••••" : "(Tetap)"}</strong></div>
+              ${rep.wifiApplied ? `<div class="text-emerald-300 font-sans font-bold"><i class="fa-solid fa-check-double mr-1"></i>Disetujui &amp; sudah tampil di Profil &amp; Atur WiFi</div>` : ""}
+            </div>`
+          : "";
         const notesInfo = rep.adminNotes
           ? `<div class="text-[11px] text-emerald-300 bg-emerald-950/40 p-2 rounded-lg border border-emerald-500/30 mt-1.5"><i class="fa-solid fa-comment-dots mr-1"></i>${rep.adminNotes}</div>`
           : "";
+
+        let ratingBlock = "";
+        if (st === "selesai") {
+          if (rep.customerRating) {
+            const stars = Array.from({ length: 5 }, (_, idx) =>
+              `<i class="fa-${idx < rep.customerRating ? "solid text-amber-400" : "regular text-slate-600"} fa-star"></i>`
+            ).join("");
+            ratingBlock = `
+              <div class="p-2.5 rounded-lg bg-amber-950/30 border border-amber-500/30 mt-2 space-y-1">
+                <div class="flex items-center justify-between gap-2 text-[11px]">
+                  <span class="font-bold text-amber-300">Rating Penanganan Anda:</span>
+                  <span class="flex items-center gap-0.5">${stars}</span>
+                </div>
+                ${rep.customerFeedback ? `<div class="text-[11px] text-slate-300 italic">"${rep.customerFeedback}"</div>` : ""}
+              </div>
+            `;
+          } else {
+            ratingBlock = `
+              <div class="p-2.5 rounded-lg bg-slate-900/90 border border-amber-500/30 mt-2 space-y-2" data-rating-box="${rep.reportId}">
+                <div class="flex items-center justify-between gap-2 text-[11px]">
+                  <span class="font-bold text-amber-300">Beri Rating Penanganan Teknisi:</span>
+                  <div class="flex items-center gap-1" data-star-group="${rep.reportId}">
+                    ${[1, 2, 3, 4, 5].map(v => `<button type="button" data-star-val="${v}" data-star-rep="${rep.reportId}" class="text-slate-500 hover:text-amber-400 text-sm transition" title="${v} Bintang"><i class="fa-regular fa-star"></i></button>`).join("")}
+                  </div>
+                </div>
+                <div class="flex gap-1.5">
+                  <input type="text" data-rating-input="${rep.reportId}" maxlength="250" placeholder="Komentar singkat (opsional)..." class="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-white focus:border-amber-400 focus:outline-none">
+                  <button type="button" data-submit-rating="${rep.reportId}" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] shrink-0 transition">Kirim</button>
+                </div>
+              </div>
+            `;
+          }
+        }
 
         return `
           <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-1.5 text-xs">
@@ -1417,12 +1654,61 @@ document.addEventListener("DOMContentLoaded", () => {
             </div>
             <div class="font-bold text-white">${rep.categoryLabel || rep.category}</div>
             <p class="text-[11px] text-slate-300 leading-relaxed">${rep.description || "-"}</p>
+            ${wifiReqInfo}
             <div class="text-[10px] text-slate-500 font-mono">${dt}</div>
             ${techInfo}
+            ${visitInfo}
             ${notesInfo}
+            ${ratingBlock}
           </div>
         `;
       }).join("");
+
+      // Pasang Event Star Rating & Kirim Feedback Teknisi (#7)
+      listContainer.querySelectorAll("[data-star-rep]").forEach(starBtn => {
+        starBtn.addEventListener("click", () => {
+          const repId = starBtn.getAttribute("data-star-rep");
+          const val = Number(starBtn.getAttribute("data-star-val") || 5);
+          const group = listContainer.querySelector(`[data-star-group="${repId}"]`);
+          if (!group) return;
+          group.setAttribute("data-selected-rating", String(val));
+          group.querySelectorAll("[data-star-val]").forEach(btn => {
+            const bVal = Number(btn.getAttribute("data-star-val"));
+            const icon = btn.querySelector("i");
+            if (icon) {
+              icon.className = bVal <= val ? "fa-solid fa-star text-amber-400" : "fa-regular fa-star text-slate-500";
+            }
+          });
+        });
+      });
+
+      listContainer.querySelectorAll("[data-submit-rating]").forEach(submitBtn => {
+        submitBtn.addEventListener("click", async () => {
+          const repId = submitBtn.getAttribute("data-submit-rating");
+          const group = listContainer.querySelector(`[data-star-group="${repId}"]`);
+          const rating = Number(group?.getAttribute("data-selected-rating") || 0);
+          if (!rating || rating < 1 || rating > 5) {
+            showToast("Silakan pilih 1 sampai 5 bintang terlebih dahulu.", "warning");
+            return;
+          }
+          const feedback = listContainer.querySelector(`[data-rating-input="${repId}"]`)?.value?.trim() || "";
+          const orig = submitBtn.innerHTML;
+          submitBtn.disabled = true;
+          submitBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i>`;
+          try {
+            const res = await submitReportRating(repId, rating, feedback);
+            if (res.success) {
+              showToast("Terima kasih! Rating penanganan teknisi tersimpan.", "success");
+              await loadAccountReports();
+            } else {
+              showToast("Gagal mengirim rating.", "error");
+            }
+          } finally {
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = orig;
+          }
+        });
+      });
     } catch (err) {
       console.warn("Load account reports warning:", err);
     }
@@ -1442,6 +1728,8 @@ document.addEventListener("DOMContentLoaded", () => {
   // 8. FITUR AKUN: KELOLA WIFI REAL-TIME (SSID, SANDI & PERANGKAT)
   // ==========================================================
   let accWifiPassVisible = false;
+  let accProfWifiPassVisible = false;
+  let isSavingOwnWifi = false;
   let accDisplayedDevices = [];
 
   function stopAccWifiRealtimeMonitoring() {
@@ -1461,8 +1749,25 @@ document.addEventListener("DOMContentLoaded", () => {
 
     accUnsubscribeWifi = subscribeCustomerRecord(ticketId, (updated) => {
       if (!activeAccount) return;
+      const prevSSID = activeAccount.wifiSSID || "";
+      const prevPass = activeAccount.wifiPassword || "";
+      const wifiChanged = Boolean(
+        (updated.wifiSSID && updated.wifiSSID !== prevSSID) ||
+        (updated.wifiPassword && updated.wifiPassword !== prevPass)
+      );
+
       activeAccount = { ...activeAccount, ...updated };
+      const idx = allAccounts.findIndex(a => a.ticketId === activeAccount.ticketId);
+      if (idx !== -1) allAccounts[idx] = activeAccount;
+      localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts));
+
       renderAccountWifiSection();
+      renderFullProfileSection();
+
+      if (wifiChanged && !isSavingOwnWifi) {
+        showToast("Nama WiFi / Kata Sandi Anda telah disetujui dan diperbarui!", "success", 4500);
+        loadAccountReports();
+      }
     });
 
     runAccWifiLiveScan(true);
@@ -1588,6 +1893,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (inputPass) inputPass.value = pass;
     if (badgeDev) badgeDev.innerText = devices.length;
     if (countText) countText.innerText = `${devices.length} Perangkat`;
+    renderWifiQrToElement(document.getElementById("accWifiQrContainer"), ssid, pass, 94);
 
     if (devListEl) {
       if (devices.length === 0) {
@@ -1703,13 +2009,17 @@ document.addEventListener("DOMContentLoaded", () => {
         btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> <span>Menyimpan...</span>`;
       }
 
+      isSavingOwnWifi = true;
       try {
         const res = await saveWifiConfiguration(activeAccount.ticketId, newSSID, newPass);
         if (res.success) {
           activeAccount.wifiSSID = newSSID;
           activeAccount.wifiPassword = newPass;
+          const accIdx = allAccounts.findIndex(a => a.ticketId === activeAccount.ticketId);
+          if (accIdx !== -1) allAccounts[accIdx] = activeAccount;
           localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts));
           renderAccountWifiSection();
+          renderFullProfileSection();
           showToast("Nama WiFi & Kata Sandi berhasil diperbarui!", "success");
         } else {
           showToast("Gagal memperbarui pengaturan WiFi.", "error");
@@ -1718,6 +2028,7 @@ document.addEventListener("DOMContentLoaded", () => {
         console.error("Save WiFi from account error:", err);
         showToast("Terjadi kendala saat menyimpan pengaturan WiFi.", "error");
       } finally {
+        isSavingOwnWifi = false;
         if (btn) {
           btn.disabled = false;
           btn.innerHTML = orig;
@@ -1747,6 +2058,83 @@ document.addEventListener("DOMContentLoaded", () => {
     setEl("profStartDate", dur.startReadable || activeAccount.createdAtReadable || "-");
     setEl("profDurationLive", dur.label);
     setEl("profContractRem", `${dur.days} hari berjalan • ${remainingDays} hari tersisa`);
+    const wifiSSID = activeAccount.wifiSSID || "Ashtatic-AirPro";
+    const wifiPass = activeAccount.wifiPassword || "ashtatic2026";
+    setEl("profWifiSSID", wifiSSID);
+    setEl("profWifiPass", accProfWifiPassVisible ? wifiPass : "••••••••");
+    renderWifiQrToElement(document.getElementById("profWifiQrContainer"), wifiSSID, wifiPass, 72);
+
+    const nb = activeAccount.netflixBonus;
+    const isNbActive = Boolean(nb && nb.key && nb.key !== "none" && nb.status !== "cancelled");
+    setEl(
+      "profNetflixStatus",
+      isNbActive
+        ? `${nb.label} (+Rp ${Number(nb.price || 0).toLocaleString("id-ID")})`
+        : "Tidak aktif"
+    );
+
+    const ex = activeAccount.extraAddon;
+    const isExActive = Boolean(ex && ex.key && ex.key !== "none" && ex.status !== "cancelled");
+    setEl(
+      "profExtraAddonStatus",
+      isExActive
+        ? `${ex.label} (+Rp ${Number(ex.price || 0).toLocaleString("id-ID")})`
+        : "Tidak aktif"
+    );
+
+    const visitRow = document.getElementById("profTechVisitRow");
+    const visitTxt = document.getElementById("profTechVisitText");
+    if (visitRow && visitTxt) {
+      if (activeAccount.technicianVisitDate) {
+        visitRow.classList.remove("hidden");
+        visitTxt.innerText = `Jadwal Teknisi: ${activeAccount.technicianVisitDate}${activeAccount.technicianVisitSlot ? ` (${activeAccount.technicianVisitSlot})` : ""}${activeAccount.technician ? ` • ${activeAccount.technician}` : ""}`;
+      } else {
+        visitRow.classList.add("hidden");
+      }
+    }
+
+    // Brankas Akun Netflix & Hitung Mundur Masa Aktif (#1)
+    const nfLockerBox = document.getElementById("profNetflixLockerBox");
+    if (nfLockerBox) {
+      if (isNbActive) {
+        nfLockerBox.classList.remove("hidden");
+        setEl("profNetflixPlanName", nb.label || "Bonus Netflix Aktif");
+
+        const cdEl = document.getElementById("profNetflixCountdown");
+        if (cdEl) {
+          const baseDate = nb.activatedAt ? new Date(nb.activatedAt) : new Date();
+          const expDate = nb.expiresAt
+            ? new Date(nb.expiresAt)
+            : new Date(baseDate.getTime() + Math.max(1, Number(nb.durationMonths || 1)) * 30 * 24 * 60 * 60 * 1000);
+          const remDays = Math.ceil((expDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+          const expStr = expDate.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" });
+          if (remDays > 0) {
+            cdEl.innerText = `Sisa ${remDays} Hari • s/d ${expStr}`;
+            cdEl.className = "px-2.5 py-1 rounded-full bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold";
+          } else {
+            cdEl.innerText = `Masa aktif berakhir (${expStr})`;
+            cdEl.className = "px-2.5 py-1 rounded-full bg-amber-950/80 border border-amber-500/40 text-amber-300 font-mono text-[10px] font-bold";
+          }
+        }
+
+        const cred = nb.credentials;
+        const credGrid = document.getElementById("profNetflixCredGrid");
+        const pendingMsg = document.getElementById("profNetflixPendingCredMsg");
+        if (cred && (cred.email || cred.password || cred.profileName)) {
+          credGrid?.classList.remove("hidden");
+          pendingMsg?.classList.add("hidden");
+          setEl("profNfEmail", cred.email || "-");
+          setEl("profNfPass", accNfPassVisible ? (cred.password || "-") : "••••••••");
+          setEl("profNfProfile", cred.profileName || "-");
+          setEl("profNfPin", cred.pin || "-");
+        } else {
+          credGrid?.classList.add("hidden");
+          pendingMsg?.classList.remove("hidden");
+        }
+      } else {
+        nfLockerBox.classList.add("hidden");
+      }
+    }
 
     const btnTrack = document.getElementById("btnProfileOpenTracking");
     if (btnTrack && activeAccount.ticketId) {
@@ -1759,6 +2147,62 @@ document.addEventListener("DOMContentLoaded", () => {
     setEl("accReferralCodeText", refCode);
     setEl("accReferralCreditsText", `${formatRp(refCredits.remainingRp)} (${refCredits.remaining} Kupon)`);
   }
+
+  const btnProfToggleWifiPass = document.getElementById("btnProfToggleWifiPass");
+  if (btnProfToggleWifiPass) {
+    btnProfToggleWifiPass.addEventListener("click", () => {
+      accProfWifiPassVisible = !accProfWifiPassVisible;
+      const elPass = document.getElementById("profWifiPass");
+      if (elPass && activeAccount) {
+        elPass.innerText = accProfWifiPassVisible ? (activeAccount.wifiPassword || "ashtatic2026") : "••••••••";
+      }
+      btnProfToggleWifiPass.innerHTML = accProfWifiPassVisible
+        ? `<i class="fa-regular fa-eye-slash"></i>`
+        : `<i class="fa-regular fa-eye"></i>`;
+    });
+  }
+
+  const btnProfGoToWifi = document.getElementById("btnProfGoToWifi");
+  if (btnProfGoToWifi) {
+    btnProfGoToWifi.addEventListener("click", () => {
+      switchAccountTab("wifi");
+      panelWifiManager?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
+  const handleDownloadAccountWifiQr = () => {
+    if (!activeAccount) return;
+    const ok = downloadWifiQrCardPng({
+      ssid: activeAccount.wifiSSID || "Ashtatic-AirPro",
+      password: activeAccount.wifiPassword || "ashtatic2026",
+      subId: activeAccount.subscriptionId || activeAccount.ticketId || ""
+    });
+    if (ok) showToast("Kartu QR WiFi PNG berhasil diunduh!", "success");
+  };
+  document.getElementById("btnAccDownloadWifiQr")?.addEventListener("click", handleDownloadAccountWifiQr);
+  document.getElementById("btnProfDownloadWifiQr")?.addEventListener("click", handleDownloadAccountWifiQr);
+
+  let accNfPassVisible = false;
+  document.getElementById("btnToggleNfPass")?.addEventListener("click", () => {
+    accNfPassVisible = !accNfPassVisible;
+    const passEl = document.getElementById("profNfPass");
+    const cred = activeAccount?.netflixBonus?.credentials;
+    if (passEl && cred) {
+      passEl.innerText = accNfPassVisible ? (cred.password || "-") : "••••••••";
+    }
+    const btn = document.getElementById("btnToggleNfPass");
+    if (btn) btn.innerHTML = accNfPassVisible ? `<i class="fa-regular fa-eye-slash"></i>` : `<i class="fa-regular fa-eye"></i>`;
+  });
+  document.getElementById("btnCopyNfEmail")?.addEventListener("click", () => {
+    const val = activeAccount?.netflixBonus?.credentials?.email;
+    if (!val) return;
+    navigator.clipboard.writeText(val).then(() => showToast("Email Netflix disalin!", "success"));
+  });
+  document.getElementById("btnCopyNfPass")?.addEventListener("click", () => {
+    const val = activeAccount?.netflixBonus?.credentials?.password;
+    if (!val) return;
+    navigator.clipboard.writeText(val).then(() => showToast("Kata Sandi Netflix disalin!", "success"));
+  });
 
   // Copy Kode & Link Referral
   const btnCopyRefCode = document.getElementById("btnCopyReferralCode");
@@ -1784,28 +2228,41 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Modal Pengajuan Upgrade / Ganti Paket (#3)
+  // Modal Pengajuan Upgrade / Update Paket Mbps + Bonus Netflix + Add-on Tambahan (#7)
   const btnOpenUpgrade = document.getElementById("btnOpenUpgradePkg");
   const upgradeModal = document.getElementById("packageUpgradeModal");
   const btnCloseUpg = document.getElementById("btnCloseUpgradeModal");
   const btnCancelUpg = document.getElementById("btnCancelUpgradeModal");
   const upgradeTargetSel = document.getElementById("upgradeTargetPackage");
+  const upgradeNetflixSel = document.getElementById("upgradeNetflixAddon");
+  const upgradeExtraSel = document.getElementById("upgradeExtraAddon");
   const upgradeForm = document.getElementById("packageUpgradeForm");
 
   function updateUpgradePriceDiffPreview() {
     if (!activeAccount || !upgradeTargetSel) return;
     const targetPkg = OFFICIAL_PACKAGES[upgradeTargetSel.value];
-    const currPrice = Number(activeAccount.packagePrice) || 180000;
+    const nfPlan = getNetflixBonusPlan(upgradeNetflixSel?.value || "none");
+    const exPlan = getExtraAddonPlan(upgradeExtraSel?.value || "none");
+    const currPrice = Number(activeAccount.basePackagePrice || activeAccount.packagePrice) || 180000;
     const diffEl = document.getElementById("upgradePriceDiffBox");
     if (!targetPkg || !diffEl) return;
 
-    const diff = targetPkg.price - currPrice;
-    if (diff === 0) {
-      diffEl.innerText = "Ini adalah paket aktif Anda saat ini. Pilih paket berbeda untuk mengajukan perubahan.";
-    } else if (diff > 0) {
-      diffEl.innerText = `Upgrade +${formatRp(diff)}/bulan → Total baru ${formatRp(targetPkg.price)}/bulan`;
+    const totalFirst = targetPkg.price + Number(nfPlan.price || 0) + Number(exPlan.price || 0);
+    const diffWifi = targetPkg.price - currPrice;
+    const wifiLine = diffWifi === 0
+      ? `Paket WiFi tetap (${targetPkg.speed}: ${formatRp(targetPkg.price)}/bln)`
+      : diffWifi > 0
+        ? `Upgrade WiFi +${formatRp(diffWifi)}/bln → ${formatRp(targetPkg.price)}/bln`
+        : `Paket WiFi ${targetPkg.speed} → ${formatRp(targetPkg.price)}/bln`;
+
+    const extraLines = [];
+    if (nfPlan.price > 0) extraLines.push(`<span class="text-rose-300 font-bold">+ ${nfPlan.label}: +${formatRp(nfPlan.price)}</span>`);
+    if (exPlan.price > 0) extraLines.push(`<span class="text-purple-300 font-bold">+ ${exPlan.label}: +${formatRp(exPlan.price)}</span>`);
+
+    if (extraLines.length > 0) {
+      diffEl.innerHTML = `${wifiLine}<br>${extraLines.join("<br>")}<br><span class="text-emerald-300 font-black">Tagihan Aktifasi Pertama: ${formatRp(totalFirst)}</span>`;
     } else {
-      diffEl.innerText = `Hemat ${formatRp(Math.abs(diff))}/bulan → Total baru ${formatRp(targetPkg.price)}/bulan`;
+      diffEl.innerText = wifiLine;
     }
   }
 
@@ -1813,10 +2270,20 @@ document.addEventListener("DOMContentLoaded", () => {
     btnOpenUpgrade.addEventListener("click", () => {
       if (!activeAccount) return;
       const currEl = document.getElementById("upgCurrPkgLabel");
-      if (currEl) currEl.innerText = `${activeAccount.packageName || "Paket WiFi"} (${formatRp(activeAccount.packagePrice || 180000)})`;
+      const activeNb = activeAccount.netflixBonus;
+      const activeEx = activeAccount.extraAddon;
+      const nbTxt = activeNb && activeNb.key && activeNb.key !== "none" ? ` + ${activeNb.label}` : "";
+      const exTxt = activeEx && activeEx.key && activeEx.key !== "none" ? ` + ${activeEx.label}` : "";
+      if (currEl) currEl.innerText = `${activeAccount.packageName || "Paket WiFi"} (${formatRp(activeAccount.basePackagePrice || activeAccount.packagePrice || 180000)})${nbTxt}${exTxt}`;
       if (upgradeTargetSel) {
         const currId = activeAccount.packageId || "150mbps";
-        upgradeTargetSel.value = currId === "100mbps" ? "150mbps" : currId === "150mbps" ? "200mbps" : "200mbps";
+        upgradeTargetSel.value = OFFICIAL_PACKAGES[currId] ? currId : "150mbps";
+      }
+      if (upgradeNetflixSel) {
+        upgradeNetflixSel.value = activeNb?.key && NETFLIX_BONUS_PLANS[activeNb.key] ? activeNb.key : "none";
+      }
+      if (upgradeExtraSel) {
+        upgradeExtraSel.value = activeEx?.key && EXTRA_ENTERTAINMENT_PLANS[activeEx.key] ? activeEx.key : "none";
       }
       updateUpgradePriceDiffPreview();
       upgradeModal.classList.remove("hidden");
@@ -1829,6 +2296,8 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnCloseUpg) btnCloseUpg.addEventListener("click", closeUpgradeModal);
   if (btnCancelUpg) btnCancelUpg.addEventListener("click", closeUpgradeModal);
   if (upgradeTargetSel) upgradeTargetSel.addEventListener("change", updateUpgradePriceDiffPreview);
+  if (upgradeNetflixSel) upgradeNetflixSel.addEventListener("change", updateUpgradePriceDiffPreview);
+  if (upgradeExtraSel) upgradeExtraSel.addEventListener("change", updateUpgradePriceDiffPreview);
 
   if (upgradeForm) {
     upgradeForm.addEventListener("submit", async (e) => {
@@ -1837,11 +2306,19 @@ document.addEventListener("DOMContentLoaded", () => {
       const targetPkg = OFFICIAL_PACKAGES[upgradeTargetSel.value];
       if (!targetPkg) return;
 
-      if (targetPkg.id === activeAccount.packageId && Number(targetPkg.price) === Number(activeAccount.packagePrice)) {
-        showToast("Pilih paket yang berbeda dari paket Anda saat ini.", "warning");
+      const nfPlan = getNetflixBonusPlan(upgradeNetflixSel?.value || "none");
+      const exPlan = getExtraAddonPlan(upgradeExtraSel?.value || "none");
+      const currNfKey = activeAccount.netflixBonus?.key || "none";
+      const currExKey = activeAccount.extraAddon?.key || "none";
+      const sameWifi = targetPkg.id === activeAccount.packageId && Number(targetPkg.price) === Number(activeAccount.basePackagePrice || activeAccount.packagePrice);
+      const sameNetflix = nfPlan.key === currNfKey;
+      const sameExtra = exPlan.key === currExKey;
+      if (sameWifi && sameNetflix && sameExtra) {
+        showToast("Pilih paket Mbps, Bonus Netflix, atau Add-on yang berbeda dari paket saat ini.", "warning");
         return;
       }
 
+      const totalFirst = targetPkg.price + Number(nfPlan.price || 0) + Number(exPlan.price || 0);
       const note = document.getElementById("upgradeNoteInput")?.value?.trim() || "";
       const submitBtn = document.getElementById("btnSubmitUpgradePkg");
       const orig = submitBtn ? submitBtn.innerHTML : "";
@@ -1855,11 +2332,29 @@ document.addEventListener("DOMContentLoaded", () => {
           currentPackageId: activeAccount.packageId || "",
           currentPackageName: activeAccount.packageName || "Paket Wifi AirPro",
           currentPackageSpeed: activeAccount.packageSpeed || "",
-          currentPackagePrice: Number(activeAccount.packagePrice || 180000),
+          currentPackagePrice: Number(activeAccount.basePackagePrice || activeAccount.packagePrice || 180000),
           targetPackageId: targetPkg.id,
           targetPackageName: targetPkg.name,
           targetPackageSpeed: targetPkg.speed,
+          baseTargetPrice: targetPkg.price,
           targetPackagePrice: targetPkg.price,
+          totalNewPrice: totalFirst,
+          netflixBonus: {
+            key: nfPlan.key,
+            label: nfPlan.label,
+            categoryLabel: nfPlan.categoryLabel,
+            durationMonths: nfPlan.durationMonths,
+            durationLabel: nfPlan.durationLabel,
+            price: nfPlan.price
+          },
+          extraAddon: {
+            key: exPlan.key,
+            label: exPlan.label,
+            categoryLabel: exPlan.categoryLabel,
+            durationMonths: exPlan.durationMonths,
+            durationLabel: exPlan.durationLabel,
+            price: exPlan.price
+          },
           note
         });
         if (res.success) {
@@ -1868,7 +2363,8 @@ document.addEventListener("DOMContentLoaded", () => {
           renderAccountProfile();
           closeUpgradeModal();
           upgradeForm.reset();
-          showToast(`Pengajuan pindah ke ${targetPkg.name} terkirim dan menunggu persetujuan Admin!`, "success", 4500);
+          const extras = [nfPlan.price > 0 ? nfPlan.label : "", exPlan.price > 0 ? exPlan.label : ""].filter(Boolean).join(" + ");
+          showToast(`Pengajuan ${targetPkg.name}${extras ? ` + ${extras}` : ""} terkirim dan menunggu persetujuan Admin!`, "success", 4500);
         } else {
           showToast("Gagal mengirim pengajuan perubahan paket.", "error");
         }

@@ -9,7 +9,9 @@ import {
   mergeLiveWithSavedDevices,
   isCloudWifiSyncFresh,
   runNetworkSpeedTest,
-  mountNetworkStatusBanner
+  mountNetworkStatusBanner,
+  renderWifiQrToElement,
+  downloadWifiQrCardPng
 } from "./firebase-config.js";
 import { showToast } from "./toast.js";
 
@@ -110,6 +112,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (elSSID) elSSID.innerText = activeSSID;
     if (elPass) elPass.innerText = isPasswordHidden ? "••••••••" : activePass;
     if (elPkg) elPkg.innerText = `${data.packageName || 'Paket AirPro'} (${data.packageSpeed || '150 Mbps'})`;
+
+    renderWifiQrToElement(document.getElementById("wifiQrContainer"), activeSSID, activePass, 108);
 
     // Form Update Default Values
     const inputSSID = document.getElementById("editWifiSSID");
@@ -407,6 +411,7 @@ document.addEventListener("DOMContentLoaded", () => {
           const elPass = document.getElementById("currWifiPass");
           if (elSSID) elSSID.innerText = newSSID;
           if (elPass) elPass.innerText = isPasswordHidden ? "••••••••" : newPass;
+          renderWifiQrToElement(document.getElementById("wifiQrContainer"), newSSID, newPass, 108);
 
           showToast("Nama WiFi & Kata Sandi berhasil diperbarui!", "success");
         } else {
@@ -477,6 +482,19 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!currentRecord) return;
       navigator.clipboard.writeText(currentRecord.wifiPassword || "ashtatic2026");
       showToast("Kata Sandi WiFi berhasil disalin!", "success");
+    });
+  }
+
+  const btnDownloadWifiQr = document.getElementById("btnWifiDownloadQr");
+  if (btnDownloadWifiQr) {
+    btnDownloadWifiQr.addEventListener("click", () => {
+      if (!currentRecord) return;
+      const ok = downloadWifiQrCardPng({
+        ssid: currentRecord.wifiSSID || "Ashtatic-AirPro",
+        password: currentRecord.wifiPassword || "ashtatic2026",
+        subId: currentRecord.subscriptionId || currentRecord.ticketId || ""
+      });
+      if (ok) showToast("Kartu QR WiFi PNG berhasil diunduh!", "success");
     });
   }
 

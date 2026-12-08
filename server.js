@@ -14,7 +14,9 @@ import {
   sendPaymentSuccessEmail,
   sendPaymentReminderEmail,
   sendNewRegistrationEmail,
-  sendNetworkReportEmail
+  sendNetworkReportEmail,
+  sendReportStatusCustomerEmail,
+  sendPackageUpgradeCustomerEmail
 } from "./lib/resend-mailer.js";
 import { verifyFirebaseIdToken } from "./lib/firebase-auth.js";
 
@@ -136,6 +138,14 @@ function normalizePhoneDigits(phone) {
     digits = "0" + digits;
   }
   return digits;
+}
+
+function appendActivityLog(record, { action, label, detail = "", actor = "System", timestamp = new Date().toISOString() }) {
+  if (!record) return [];
+  const prev = Array.isArray(record.activityLog) ? record.activityLog : [];
+  const entry = { action, label, detail, actor, timestamp };
+  record.activityLog = [entry, ...prev].slice(0, 40);
+  return record.activityLog;
 }
 
 // Helper: Validasi Admin Token (Wajib Login Email/Sandi Terdaftar atau Token Admin)
@@ -1050,7 +1060,7 @@ app.get("/api/admin/registrations", verifyAdmin, async (req, res) => {
 app.put("/api/admin/update-status/:ticketId", verifyAdmin, async (req, res) => {
   try {
     const ticketId = req.params.ticketId;
-    const { status, technician, notes } = req.body;
+    const { status, technician, notes, technicianVisitDate, technicianVisitSlot } = req.body;
 
     const list = await readRegistrations();
     const index = list.findIndex(d => d.ticketId === ticketId);
@@ -1059,10 +1069,20 @@ app.put("/api/admin/update-status/:ticketId", verifyAdmin, async (req, res) => {
       return res.status(404).json({ success: false, message: "Data tidak ditemukan." });
     }
 
+    const nowIso = new Date().toISOString();
     if (status) list[index].status = status;
     if (technician !== undefined) list[index].technician = technician;
     if (notes !== undefined) list[index].adminNotes = notes;
-    list[index].updatedAt = new Date().toISOString();
+    if (technicianVisitDate !== undefined) list[index].technicianVisitDate = String(technicianVisitDate || "").trim();
+    if (technicianVisitSlot !== undefined) list[index].technicianVisitSlot = String(technicianVisitSlot || "").trim();
+    list[index].updatedAt = nowIso;
+    appendActivityLog(list[index], {
+      action: "status_update",
+      label: `Status Layanan: ${status || list[index].status}`,
+      detail: `${notes || ""}${technicianVisitDate ? ` • Jadwal: ${technicianVisitDate}${technicianVisitSlot ? ` (${technicianVisitSlot})` : ""}` : ""}`.trim(),
+      actor: "Admin",
+      timestamp: nowIso
+    });
 
     await saveRegistrations(list);
 
@@ -1251,11 +1271,28 @@ app.get("/api/admin/reports", verifyAdmin, async (req, res) => {
   }
 });
 
+function findRegistrationIndexByReport(list, report) {
+  const tId = String(report?.ticketId || "").trim().toUpperCase();
+  const subId = String(report?.subscriptionId || "").trim().toUpperCase();
+  const repPhone = normalizePhoneDigits(report?.phone || "");
+
+  return list.findIndex(item => {
+    const itemTicket = String(item.ticketId || "").trim().toUpperCase();
+    const itemSub = String(item.subscriptionId || `ASH-SUB-${itemTicket.replace(/[^0-9]/g, "")}`).trim().toUpperCase();
+    const itemPhone = normalizePhoneDigits(item.phone || "");
+    return (
+      (tId && tId !== "-" && itemTicket === tId) ||
+      (subId && subId !== "-" && itemSub === subId) ||
+      (repPhone.length >= 9 && itemPhone === repPhone)
+    );
+  });
+}
+
 // 4. Admin: Update Status Laporan Gangguan (PUT /api/admin/reports/:reportId)
 app.put("/api/admin/reports/:reportId", verifyAdmin, async (req, res) => {
   try {
     const { reportId } = req.params;
-    const { status, technician, adminNotes } = req.body;
+    const { status, technician, adminNotes, applyWifiChange, technicianVisitDate, technicianVisitSlot } = req.body;
 
     const reports = await readReports();
     const idx = reports.findIndex(r => r.reportId === reportId);
@@ -1263,17 +1300,65 @@ app.put("/api/admin/reports/:reportId", verifyAdmin, async (req, res) => {
       return res.status(404).json({ success: false, message: "Laporan tidak ditemukan." });
     }
 
-    if (status) reports[idx].status = status;
-    if (technician !== undefined) reports[idx].technician = technician;
-    if (adminNotes !== undefined) reports[idx].adminNotes = adminNotes;
-    reports[idx].updatedAt = new Date().toISOString();
+    const nowIso = new Date().toISOString();
+    const report = reports[idx];
+    const reqSSID = String(report.customSSID || "").trim();
+    const reqPass = String(report.customPassword || "");
+    const hasWifiPayload = Boolean(reqSSID || reqPass);
+    const shouldApplyWifi = hasWifiPayload && (
+      applyWifiChange === true ||
+      (status === "selesai" && applyWifiChange !== false && !report.wifiApplied)
+    );
+
+    let updatedCustomer = null;
+    if (shouldApplyWifi) {
+      if (reqSSID && reqSSID.length < 3) {
+        return res.status(400).json({ success: false, message: "Nama WiFi (SSID) baru minimal 3 karakter." });
+      }
+      if (reqPass && reqPass.length < 8) {
+        return res.status(400).json({ success: false, message: "Kata sandi WiFi baru minimal 8 karakter." });
+      }
+
+      const regList = await readRegistrations();
+      const regIdx = findRegistrationIndexByReport(regList, report);
+      if (regIdx !== -1) {
+        const nextSSID = reqSSID || regList[regIdx].wifiSSID || "Ashtatic-AirPro";
+        const nextPass = reqPass || regList[regIdx].wifiPassword || "ashtatic2026";
+        regList[regIdx].wifiSSID = nextSSID;
+        regList[regIdx].wifiPassword = nextPass;
+        regList[regIdx].wifiConfiguredAt = nowIso;
+        regList[regIdx].updatedAt = nowIso;
+        appendActivityLog(regList[regIdx], {
+          action: "wifi_approved",
+          label: "Permintaan Ganti WiFi Disetujui Admin",
+          detail: `SSID: ${nextSSID}`,
+          actor: technician || "Admin",
+          timestamp: nowIso
+        });
+        await saveRegistrations(regList);
+        updatedCustomer = regList[regIdx];
+        report.wifiApplied = true;
+        report.wifiAppliedAt = nowIso;
+        report.appliedWifiSSID = nextSSID;
+      }
+    }
+
+    if (status) report.status = status;
+    if (technician !== undefined) report.technician = technician;
+    if (adminNotes !== undefined) report.adminNotes = adminNotes;
+    if (technicianVisitDate !== undefined) report.technicianVisitDate = String(technicianVisitDate || "").trim();
+    if (technicianVisitSlot !== undefined) report.technicianVisitSlot = String(technicianVisitSlot || "").trim();
+    report.updatedAt = nowIso;
 
     await saveReports(reports);
 
     return res.json({
       success: true,
-      message: "Status laporan berhasil diperbarui.",
-      data: reports[idx]
+      message: updatedCustomer
+        ? "Status laporan diperbarui & WiFi baru diterapkan ke profil pelanggan."
+        : "Status laporan berhasil diperbarui.",
+      data: report,
+      updatedCustomer
     });
   } catch (err) {
     console.error("API update report error:", err);
@@ -1298,6 +1383,40 @@ app.delete("/api/admin/reports/:reportId", verifyAdmin, async (req, res) => {
   } catch (err) {
     console.error("API delete report error:", err);
     return res.status(500).json({ success: false, message: "Gagal menghapus laporan." });
+  }
+});
+
+// 6. Pelanggan: Beri Rating & Ulasan Penanganan Teknisi (POST /api/reports/:reportId/rate)
+app.post("/api/reports/:reportId/rate", async (req, res) => {
+  try {
+    const { reportId } = req.params;
+    const ratingNum = Number(req.body?.rating || req.body?.customerRating || 0);
+    const feedback = String(req.body?.feedback || req.body?.customerFeedback || "").trim().slice(0, 400);
+
+    if (isNaN(ratingNum) || ratingNum < 1 || ratingNum > 5) {
+      return res.status(400).json({ success: false, message: "Rating bintang harus antara 1 sampai 5." });
+    }
+
+    const reports = await readReports();
+    const idx = reports.findIndex(r => r.reportId === reportId);
+    if (idx === -1) {
+      return res.status(404).json({ success: false, message: "Tiket laporan tidak ditemukan." });
+    }
+    if (String(reports[idx].status || "").toLowerCase() !== "selesai") {
+      return res.status(400).json({ success: false, message: "Rating hanya dapat diberikan setelah laporan berstatus Selesai." });
+    }
+
+    const nowIso = new Date().toISOString();
+    reports[idx].customerRating = Math.round(ratingNum);
+    reports[idx].customerFeedback = feedback;
+    reports[idx].ratedAt = nowIso;
+    reports[idx].updatedAt = nowIso;
+    await saveReports(reports);
+
+    return res.json({ success: true, message: "Terima kasih atas rating & ulasan Anda!", data: reports[idx] });
+  } catch (err) {
+    console.error("API rate report error:", err);
+    return res.status(500).json({ success: false, message: "Gagal menyimpan rating." });
   }
 });
 
@@ -1582,6 +1701,107 @@ app.post("/api/notify/report", async (req, res) => {
   }
 });
 
+// 6c-5. Admin: Kirim Email ke Pelanggan saat Request WiFi / Laporan / Upgrade Disetujui (POST /api/notify/customer-update)
+app.post("/api/notify/customer-update", verifyAdmin, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const type = String(body.type || "").toLowerCase();
+    let emailRes;
+    if (type === "report_status") {
+      emailRes = await sendReportStatusCustomerEmail(body);
+    } else if (type === "package_upgrade") {
+      emailRes = await sendPackageUpgradeCustomerEmail(body);
+    } else {
+      return res.status(400).json({ success: false, error: "Tipe notifikasi tidak dikenal." });
+    }
+    return res.status(emailRes.success ? 200 : 500).json(emailRes);
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6c-6. Admin: Jalankan Auto-Reminder Tagihan Sebelum Tanggal 15 (H-3 tgl 12 / H-1 tgl 14 atau manual run)
+app.post("/api/billing/auto-reminder-run", verifyAdmin, async (req, res) => {
+  try {
+    const now = new Date();
+    const jakartaNow = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Jakarta" }));
+    const dayOfMonth = jakartaNow.getDate();
+    const force = Boolean(req.body?.force);
+
+    if (!force && dayOfMonth !== 12 && dayOfMonth !== 14) {
+      return res.json({
+        success: true,
+        skipped: true,
+        dayOfMonth,
+        message: `Auto-reminder dijadwalkan untuk H-3 (tgl 12) dan H-1 (tgl 14) sebelum jatuh tempo tgl 15. Hari ini tgl ${dayOfMonth}.`
+      });
+    }
+
+    const currYM = `${jakartaNow.getFullYear()}-${String(jakartaNow.getMonth() + 1).padStart(2, "0")}`;
+    const MONTH_NAMES = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+    const monthLabel = `${MONTH_NAMES[jakartaNow.getMonth()]} ${jakartaNow.getFullYear()}`;
+    const dueDateReadable = `15 ${monthLabel}`;
+
+    const [regs, payments] = await Promise.all([readRegistrations(), readPayments()]);
+    const paidKeys = new Set(
+      payments
+        .filter(p => p.billingMonth === currYM && ["paid", "lunas", "settlement", "completed"].includes(String(p.status || "").toLowerCase()))
+        .map(p => String(p.ticketId || "").toUpperCase())
+    );
+
+    const targets = regs.filter(r => {
+      const st = String(r.status || "").toLowerCase();
+      return (st === "aktif" || st === "selesai") && !paidKeys.has(String(r.ticketId || "").toUpperCase());
+    });
+
+    let sent = 0;
+    let failed = 0;
+    for (const cust of targets) {
+      const baseAmount = Number(cust.packagePrice || 180000);
+      const nb = cust.netflixBonus;
+      const netflixAmount = (nb && nb.key && nb.key !== "none" && nb.status !== "cancelled" && String(nb.startBillingMonth || "") === currYM)
+        ? Number(nb.price || 0)
+        : 0;
+      const ex = cust.extraAddon;
+      const extraAddonAmount = (ex && ex.key && ex.key !== "none" && ex.status !== "cancelled" && String(ex.startBillingMonth || "") === currYM)
+        ? Number(ex.price || 0)
+        : 0;
+      const rRes = await sendPaymentReminderEmail({
+        toEmail: cust.email,
+        fullName: cust.fullName,
+        subscriptionId: cust.subscriptionId || cust.ticketId,
+        ticketId: cust.ticketId,
+        monthLabel,
+        billingMonth: currYM,
+        dueDateReadable,
+        baseAmount,
+        netflixAmount,
+        netflixLabel: netflixAmount > 0 ? (nb?.label || "Tambahan Bonus Netflix") : "",
+        extraAddonAmount,
+        extraAddonLabel: extraAddonAmount > 0 ? (ex?.label || "Add-on Hiburan / Gaming") : "",
+        lateFee: 0,
+        totalAmount: baseAmount + netflixAmount + extraAddonAmount,
+        isLate: false,
+        isolated: Boolean(cust.isolated)
+      });
+      if (rRes.success) sent += 1;
+      else failed += 1;
+    }
+
+    return res.json({
+      success: true,
+      skipped: false,
+      dayOfMonth,
+      billingMonth: currYM,
+      totalUnpaidActive: targets.length,
+      sent,
+      failed
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // ========================================================
 // FITUR #1, #3, #6, #7: STATUS JARINGAN, COVERAGE AREA, UPGRADE PAKET & REFERRAL
 // ========================================================
@@ -1674,24 +1894,107 @@ app.post("/api/account/upgrade-package", async (req, res) => {
 app.put("/api/admin/upgrades/:ticketId", verifyAdmin, async (req, res) => {
   try {
     const ticketId = String(req.params.ticketId || "").toUpperCase();
-    const { approve, adminNote } = req.body || {};
+    const { approve, adminNote, overridePrice, startBillingMonth, netflixCredentials } = req.body || {};
     const list = await readRegistrations();
     const idx = list.findIndex(r => String(r.ticketId || "").toUpperCase() === ticketId);
     if (idx === -1) return res.status(404).json({ success: false, message: "Pelanggan tidak ditemukan." });
     const reqObj = list[idx].pendingPackageChange || {};
-    if (approve && reqObj.targetPackageId) {
-      list[idx].packageId = reqObj.targetPackageId;
-      list[idx].packageName = reqObj.targetPackageName;
-      list[idx].packageSpeed = reqObj.targetPackageSpeed;
-      list[idx].packagePrice = Number(reqObj.targetPackagePrice || list[idx].packagePrice);
+    const nowDate = new Date();
+    const nowIso = nowDate.toISOString();
+    const currYM = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, "0")}`;
+    const resolvedStartMonth = startBillingMonth || reqObj.netflixBonus?.startBillingMonth || reqObj.extraAddon?.startBillingMonth || (currYM < "2027-03" ? "2027-03" : currYM);
+    const baseWifiPrice = Number(reqObj.baseTargetPrice || reqObj.targetPackagePrice || list[idx].packagePrice);
+    const addonPrice = Number(reqObj.netflixBonus?.price || 0);
+    const extraPrice = Number(reqObj.extraAddon?.price || 0);
+    const finalFirstMonthTotal = Number(overridePrice || reqObj.totalNewPrice || (baseWifiPrice + addonPrice + extraPrice));
+
+    if (approve && (reqObj.targetPackageId || reqObj.netflixBonus || reqObj.extraAddon)) {
+      if (reqObj.targetPackageId) {
+        list[idx].packageId = reqObj.targetPackageId;
+        list[idx].packageName = reqObj.targetPackageName;
+        list[idx].packageSpeed = reqObj.targetPackageSpeed;
+      }
+      list[idx].basePackagePrice = baseWifiPrice;
+      list[idx].packagePrice = baseWifiPrice;
+      if (reqObj.netflixBonus && reqObj.netflixBonus.key && reqObj.netflixBonus.key !== "none") {
+        const nfMonths = Math.max(1, Number(reqObj.netflixBonus.durationMonths || 1));
+        list[idx].netflixBonus = {
+          ...reqObj.netflixBonus,
+          price: addonPrice,
+          startBillingMonth: resolvedStartMonth,
+          status: "active",
+          activatedAt: nowIso,
+          expiresAt: new Date(nowDate.getTime() + nfMonths * 30 * 24 * 60 * 60 * 1000).toISOString(),
+          ...(netflixCredentials ? { credentials: { ...netflixCredentials, updatedAt: nowIso } } : {})
+        };
+      } else if (reqObj.netflixBonus?.key === "none") {
+        list[idx].netflixBonus = null;
+      }
+
+      if (reqObj.extraAddon && reqObj.extraAddon.key && reqObj.extraAddon.key !== "none") {
+        const exMonths = Math.max(1, Number(reqObj.extraAddon.durationMonths || 1));
+        list[idx].extraAddon = {
+          ...reqObj.extraAddon,
+          price: extraPrice,
+          startBillingMonth: resolvedStartMonth,
+          status: "active",
+          activatedAt: nowIso,
+          expiresAt: new Date(nowDate.getTime() + exMonths * 30 * 24 * 60 * 60 * 1000).toISOString()
+        };
+      } else if (reqObj.extraAddon?.key === "none") {
+        list[idx].extraAddon = null;
+      }
     }
     list[idx].pendingPackageChange = {
       ...reqObj,
+      baseTargetPrice: baseWifiPrice,
+      targetPackagePrice: baseWifiPrice,
+      totalNewPrice: finalFirstMonthTotal,
       status: approve ? "approved" : "rejected",
-      resolvedAt: new Date().toISOString(),
+      resolvedAt: nowIso,
       adminNote: String(adminNote || "")
     };
-    list[idx].updatedAt = new Date().toISOString();
+    list[idx].updatedAt = nowIso;
+    appendActivityLog(list[idx], {
+      action: approve ? "package_upgrade_approved" : "package_upgrade_rejected",
+      label: approve ? "Perubahan Paket / Add-on Disetujui" : "Pengajuan Perubahan Paket Ditolak",
+      detail: `${reqObj.targetPackageName || list[idx].packageName || ""} (Rp ${baseWifiPrice.toLocaleString("id-ID")}/bln)${reqObj.netflixBonus?.label && reqObj.netflixBonus.key !== "none" ? ` + ${reqObj.netflixBonus.label}` : ""}${reqObj.extraAddon?.label && reqObj.extraAddon.key !== "none" ? ` + ${reqObj.extraAddon.label}` : ""}`,
+      actor: "Admin",
+      timestamp: nowIso
+    });
+    await saveRegistrations(list);
+    return res.json({ success: true, data: list[idx] });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.put("/api/admin/netflix-locker/:ticketId", verifyAdmin, async (req, res) => {
+  try {
+    const ticketId = String(req.params.ticketId || "").toUpperCase();
+    const { credentials } = req.body || {};
+    const list = await readRegistrations();
+    const idx = list.findIndex(r => String(r.ticketId || "").toUpperCase() === ticketId);
+    if (idx === -1) return res.status(404).json({ success: false, message: "Pelanggan tidak ditemukan." });
+    const nowIso = new Date().toISOString();
+    list[idx].netflixBonus = {
+      ...(list[idx].netflixBonus || {}),
+      credentials: {
+        email: String(credentials?.email || "").trim(),
+        password: String(credentials?.password || "").trim(),
+        profileName: String(credentials?.profileName || "").trim(),
+        pin: String(credentials?.pin || "").trim(),
+        updatedAt: nowIso
+      }
+    };
+    list[idx].updatedAt = nowIso;
+    appendActivityLog(list[idx], {
+      action: "netflix_locker_updated",
+      label: "Detail Akun Netflix (Brankas) Diperbarui",
+      detail: `Profil: ${list[idx].netflixBonus.credentials.profileName || "-"}`,
+      actor: "Admin",
+      timestamp: nowIso
+    });
     await saveRegistrations(list);
     return res.json({ success: true, data: list[idx] });
   } catch (err) {

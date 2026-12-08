@@ -13,6 +13,10 @@ import {
   getAdminPayments,
   updatePaymentTransaction,
   sendBillingReminderEmail,
+  runScheduledAutoReminder,
+  getNetflixChargeForMonth,
+  getExtraAddonChargeForMonth,
+  saveNetflixLockerCredentials,
   updateCustomerIsolationStatus,
   loginAdminWithEmailPassword,
   logoutAdminAuth,
@@ -359,6 +363,8 @@ function renderTable() {
             ${item.packageName || 'Paket'}
           </span>
           <div class="text-[11px] text-slate-400 mt-0.5">Rp ${(item.packagePrice || 0).toLocaleString('id-ID')}/bln</div>
+          ${item.netflixBonus && item.netflixBonus.status === 'active' ? `<div class="text-[10px] font-bold text-rose-300 mt-0.5">+ ${item.netflixBonus.label}</div>` : ''}
+          ${item.extraAddon && item.extraAddon.status === 'active' ? `<div class="text-[10px] font-bold text-purple-300 mt-0.5">+ ${item.extraAddon.label}</div>` : ''}
         </td>
         <td class="px-3.5 py-3 whitespace-nowrap">
           ${statusBadge}
@@ -566,7 +572,10 @@ function showDetailModal(item) {
   document.getElementById("modalDetName").innerText = item.fullName;
   document.getElementById("modalDetPhone").innerText = item.phone;
   document.getElementById("modalDetEmail").innerText = item.email || "-";
-  document.getElementById("modalDetPackage").innerText = `${item.packageName} (${item.packageSpeed}) - Rp ${(item.packagePrice || 0).toLocaleString('id-ID')}/bln`;
+  const nfDetail = item.netflixBonus && item.netflixBonus.status === "active"
+    ? ` + ${item.netflixBonus.label} (+Rp ${Number(item.netflixBonus.price || 0).toLocaleString("id-ID")})`
+    : "";
+  document.getElementById("modalDetPackage").innerText = `${item.packageName} (${item.packageSpeed}) - Rp ${(item.packagePrice || 0).toLocaleString('id-ID')}/bln${nfDetail}`;
   document.getElementById("modalDetAddress").innerText = item.address;
   document.getElementById("modalDetCoords").innerText = item.coordinates || "Tidak disertakan";
   document.getElementById("modalDetProperty").innerText = item.propertyType || "Rumah Pribadi";
@@ -589,6 +598,37 @@ function showDetailModal(item) {
     if (subBox) subBox.classList.remove("hidden");
   } else {
     if (subBox) subBox.classList.add("hidden");
+  }
+
+  // Render Audit Timeline Akun (#4)
+  const timelineEl = document.getElementById("modalDetTimeline");
+  if (timelineEl) {
+    const logs = Array.isArray(item.activityLog) && item.activityLog.length > 0
+      ? item.activityLog
+      : [{
+          action: "registered",
+          label: "Pendaftaran Layanan Dibuat",
+          detail: `${item.packageName || "Paket WiFi"} (${item.packageSpeed || "-"})`,
+          actor: "Pelanggan",
+          timestamp: item.createdAt || new Date().toISOString()
+        }];
+    timelineEl.innerHTML = logs.map(ev => {
+      const ts = ev.timestamp
+        ? new Date(ev.timestamp).toLocaleString("id-ID", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
+        : "-";
+      return `
+        <div class="p-2 rounded-lg bg-slate-900/90 border border-slate-800/80 flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <div class="font-bold text-slate-200">${ev.label || ev.action}</div>
+            ${ev.detail ? `<div class="text-slate-400 break-words">${ev.detail}</div>` : ""}
+          </div>
+          <div class="text-right shrink-0 text-[10px] font-mono text-slate-500">
+            <div>${ev.actor || "System"}</div>
+            <div>${ts}</div>
+          </div>
+        </div>
+      `;
+    }).join("");
   }
 
   modal.classList.remove("hidden");
@@ -625,6 +665,10 @@ function showEditStatusModal(item) {
   selectStatus.value = item.status;
   
   document.getElementById("inputTechnician").value = item.technician || "";
+  const visitDateInput = document.getElementById("inputVisitDate");
+  const visitSlotSel = document.getElementById("inputVisitSlot");
+  if (visitDateInput) visitDateInput.value = item.technicianVisitDate || "";
+  if (visitSlotSel) visitSlotSel.value = item.technicianVisitSlot || "";
   
   // Tampilkan data WiFi Pelanggan di Modal Ubah Status
   const editSSID = document.getElementById("editModalSSID");
@@ -711,6 +755,8 @@ function setupModalEvents() {
       const newStatus = document.getElementById("selectNewStatus").value;
       const technician = document.getElementById("inputTechnician").value.trim();
       const notes = document.getElementById("inputAdminNotes").value.trim();
+      const technicianVisitDate = document.getElementById("inputVisitDate")?.value?.trim() || "";
+      const technicianVisitSlot = document.getElementById("inputVisitSlot")?.value?.trim() || "";
       const token = await getAdminAuthToken();
 
       const saveBtn = editForm.querySelector("button[type='submit']");
@@ -719,7 +765,10 @@ function setupModalEvents() {
       saveBtn.disabled = true;
 
       try {
-        await updateRegistrationStatus(selectedTicketForModal, newStatus, technician, notes, token);
+        await updateRegistrationStatus(selectedTicketForModal, newStatus, technician, notes, token, {
+          technicianVisitDate,
+          technicianVisitSlot
+        });
 
         // Update local state
         const item = adminRegistrations.find(d => d.ticketId === selectedTicketForModal);
@@ -727,6 +776,8 @@ function setupModalEvents() {
           item.status = newStatus;
           item.technician = technician;
           item.adminNotes = notes;
+          item.technicianVisitDate = technicianVisitDate;
+          item.technicianVisitSlot = technicianVisitSlot;
         }
 
         editModal.classList.add("hidden");
@@ -1313,6 +1364,49 @@ function getAdminDeviceIcon(type) {
 // PENGELOLAAN LAPORAN GANGGUAN JARINGAN (ADMIN)
 // ========================================================
 
+async function applyReportStatusAndWifiSync(reportItem, { status, technician, adminNotes, applyWifiChange, technicianVisitDate = "", technicianVisitSlot = "" }) {
+  if (!reportItem) return { success: false };
+  const token = await getAdminAuthToken();
+  const res = await updateReportStatus(reportItem.reportId, status, technician, adminNotes, token, {
+    reportItem,
+    applyWifiChange,
+    technicianVisitDate,
+    technicianVisitSlot
+  });
+  if (!res.success) return res;
+
+  reportItem.status = status;
+  reportItem.technician = technician;
+  reportItem.adminNotes = adminNotes;
+  reportItem.technicianVisitDate = technicianVisitDate;
+  reportItem.technicianVisitSlot = technicianVisitSlot;
+  reportItem.updatedAt = new Date().toISOString();
+
+  if (res.wifiUpdated) {
+    reportItem.wifiApplied = true;
+    reportItem.wifiAppliedAt = reportItem.updatedAt;
+    if (res.updatedCustomer) {
+      reportItem.appliedWifiSSID = res.updatedCustomer.wifiSSID || reportItem.customSSID || "";
+      const regIdx = adminRegistrations.findIndex(r => r.ticketId === res.updatedCustomer.ticketId);
+      if (regIdx !== -1) {
+        adminRegistrations[regIdx] = {
+          ...adminRegistrations[regIdx],
+          wifiSSID: res.updatedCustomer.wifiSSID,
+          wifiPassword: res.updatedCustomer.wifiPassword,
+          wifiConfiguredAt: res.updatedCustomer.wifiConfiguredAt,
+          updatedAt: res.updatedCustomer.updatedAt
+        };
+        renderTable();
+        updateStats();
+      }
+    }
+  }
+
+  renderAdminReportsTable();
+  updateReportBadgeCounter();
+  return res;
+}
+
 function setupAdminReportsEvents() {
   const btnOpenModal = document.getElementById("btnOpenReportsModal");
   const modal = document.getElementById("adminReportsModal");
@@ -1371,12 +1465,27 @@ function setupAdminReportsEvents() {
   const btnCloseEdit = document.getElementById("btnCloseEditReportModal");
   const btnCancelEdit = document.getElementById("btnCancelEditReport");
   const editForm = document.getElementById("editReportForm");
+  const editStatusSel = document.getElementById("editRepStatus");
+  const editApplyWifiChk = document.getElementById("editRepApplyWifiCheckbox");
+  const editWifiBox = document.getElementById("editRepWifiRequestBox");
 
   if (btnCloseEdit && editModal) {
     btnCloseEdit.onclick = () => editModal.classList.add("hidden");
   }
   if (btnCancelEdit && editModal) {
     btnCancelEdit.onclick = () => editModal.classList.add("hidden");
+  }
+  if (editStatusSel && editApplyWifiChk) {
+    editStatusSel.addEventListener("change", () => {
+      if (
+        editStatusSel.value === "selesai" &&
+        selectedReportForModal &&
+        (selectedReportForModal.customSSID || selectedReportForModal.customPassword) &&
+        !selectedReportForModal.wifiApplied
+      ) {
+        editApplyWifiChk.checked = true;
+      }
+    });
   }
 
   if (editForm) {
@@ -1387,7 +1496,14 @@ function setupAdminReportsEvents() {
       const status = document.getElementById("editRepStatus").value;
       const technician = document.getElementById("editRepTechnician").value.trim();
       const adminNotes = document.getElementById("editRepNotes").value.trim();
-      const token = await getAdminAuthToken();
+      const technicianVisitDate = document.getElementById("editRepVisitDate")?.value?.trim() || "";
+      const technicianVisitSlot = document.getElementById("editRepVisitSlot")?.value?.trim() || "";
+      const applyWifiChange = Boolean(
+        editWifiBox &&
+        !editWifiBox.classList.contains("hidden") &&
+        editApplyWifiChk &&
+        editApplyWifiChk.checked
+      );
 
       const submitBtn = editForm.querySelector("button[type='submit']");
       const origText = submitBtn.innerHTML;
@@ -1395,20 +1511,24 @@ function setupAdminReportsEvents() {
       submitBtn.disabled = true;
 
       try {
-        const res = await updateReportStatus(selectedReportForModal.reportId, status, technician, adminNotes, token);
+        const res = await applyReportStatusAndWifiSync(selectedReportForModal, {
+          status,
+          technician,
+          adminNotes,
+          applyWifiChange,
+          technicianVisitDate,
+          technicianVisitSlot
+        });
         if (res.success) {
-          // Update state lokal
-          selectedReportForModal.status = status;
-          selectedReportForModal.technician = technician;
-          selectedReportForModal.adminNotes = adminNotes;
-          selectedReportForModal.updatedAt = new Date().toISOString();
-
           editModal.classList.add("hidden");
-          renderAdminReportsTable();
-          updateReportBadgeCounter();
-          showToast(`Status laporan ${selectedReportForModal.reportId} diperbarui!`, "success");
+          showToast(
+            res.wifiUpdated
+              ? `Disetujui! Nama & sandi WiFi baru otomatis tampil di profil ${selectedReportForModal.customerName}.`
+              : `Status laporan ${selectedReportForModal.reportId} diperbarui!`,
+            "success"
+          );
         } else {
-          showToast("Gagal memperbarui status laporan.", "error");
+          showToast(res.message || "Gagal memperbarui status laporan.", "error");
         }
       } catch (err) {
         console.error("Gagal simpan status laporan:", err);
@@ -1454,6 +1574,17 @@ function updateReportBadgeCounter() {
 
   if (totalCountElem) {
     totalCountElem.innerText = `${adminNetworkReports.length} Laporan`;
+  }
+
+  const avgRatingEl = document.getElementById("modalReportAvgRating");
+  if (avgRatingEl) {
+    const rated = adminNetworkReports.filter(r => Number(r.customerRating || 0) >= 1);
+    if (rated.length === 0) {
+      avgRatingEl.innerText = "★ Belum ada rating";
+    } else {
+      const avg = (rated.reduce((sum, r) => sum + Number(r.customerRating || 0), 0) / rated.length).toFixed(1);
+      avgRatingEl.innerText = `★ ${avg}/5 (${rated.length} ulasan)`;
+    }
   }
 }
 
@@ -1548,8 +1679,9 @@ function renderAdminReportsTable() {
         <td class="px-3.5 py-3 max-w-xs">
           <p class="text-slate-300 text-xs italic line-clamp-2">"${item.description || '-'}"</p>
           ${item.customSSID || item.customPassword ? `
-            <div class="text-[10px] font-mono text-purple-300 mt-1 bg-purple-950/40 p-1.5 rounded border border-purple-500/30">
-              WiFi Baru: <strong>${item.customSSID}</strong> / Sandi: <strong>${item.customPassword}</strong>
+            <div class="text-[10px] font-mono text-purple-300 mt-1 bg-purple-950/40 p-1.5 rounded border border-purple-500/30 space-y-0.5">
+              <div>WiFi Baru: <strong>${item.customSSID || "(Tetap)"}</strong> / Sandi: <strong>${item.customPassword || "(Tetap)"}</strong></div>
+              ${item.wifiApplied ? `<div class="text-emerald-300 font-sans font-bold"><i class="fa-solid fa-check-double mr-1"></i>Sudah diterapkan ke profil pelanggan</div>` : ""}
             </div>
           ` : ''}
         </td>
@@ -1558,9 +1690,20 @@ function renderAdminReportsTable() {
           <div class="text-[11px] text-slate-400 mt-1">
             <i class="fa-solid fa-user-gear text-[10px] text-slate-500"></i> ${item.technician || 'Belum ditugaskan'}
           </div>
+          ${item.technicianVisitDate ? `<div class="text-[10px] text-amber-300 font-semibold mt-0.5"><i class="fa-regular fa-calendar-check mr-1"></i>${item.technicianVisitDate}${item.technicianVisitSlot ? ` (${item.technicianVisitSlot})` : ""}</div>` : ""}
+          ${item.customerRating ? `
+            <div class="mt-1 px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-500/30 text-amber-300 text-[10px] font-bold max-w-[180px] whitespace-normal">
+              ${"★".repeat(Number(item.customerRating))}${"☆".repeat(5 - Number(item.customerRating))} ${item.customerFeedback ? `<span class="text-slate-300 font-normal italic">- "${item.customerFeedback}"</span>` : ""}
+            </div>
+          ` : ""}
         </td>
         <td class="px-3.5 py-3 whitespace-nowrap text-right">
           <div class="flex items-center justify-end gap-1.5">
+            ${(item.customSSID || item.customPassword) && item.status !== "selesai" ? `
+              <button type="button" class="btn-approve-wifi-rep p-1.5 px-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black" data-id="${item.reportId}" title="Setujui & Terapkan WiFi Baru ke Profil Pelanggan">
+                <i class="fa-solid fa-check mr-1"></i>Setujui WiFi
+              </button>
+            ` : ""}
             <button type="button" class="btn-edit-rep-status p-1.5 px-2 rounded-lg bg-cyan-950/60 hover:bg-cyan-900 border border-cyan-500/40 text-cyan-300 text-xs font-semibold" data-id="${item.reportId}" title="Ubah Status & Teknisi">
               <i class="fa-solid fa-pen-to-square"></i> Status
             </button>
@@ -1577,6 +1720,50 @@ function renderAdminReportsTable() {
   });
 
   tbody.innerHTML = html;
+
+  // Pasang Listener Setujui WiFi Baru (1-Klik)
+  tbody.querySelectorAll(".btn-approve-wifi-rep").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const repId = btn.getAttribute("data-id");
+      const item = adminNetworkReports.find(r => r.reportId === repId);
+      if (!item) return;
+
+      const ssidPreview = item.customSSID ? `Nama WiFi: "${item.customSSID}"` : "Nama WiFi tetap";
+      const passPreview = item.customPassword ? `Sandi: "${item.customPassword}"` : "Sandi tetap";
+      const confirmed = await showCustomConfirm(
+        "Setujui Perubahan WiFi?",
+        `Setujui permintaan ${item.customerName} (${ssidPreview}, ${passPreview}) dan terapkan ke profil & Atur WiFi pelanggan sekarang?`,
+        "Ya, Setujui & Terapkan",
+        "Batal"
+      );
+      if (!confirmed) return;
+
+      const origHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i>`;
+      try {
+        const res = await applyReportStatusAndWifiSync(item, {
+          status: "selesai",
+          technician: item.technician || "Admin / Tim WiFi",
+          adminNotes: item.adminNotes || "Permintaan ganti Nama/Sandi WiFi disetujui dan telah diterapkan ke profil akun Anda.",
+          applyWifiChange: true
+        });
+        if (res.success) {
+          showToast(
+            res.wifiUpdated
+              ? `Disetujui! WiFi baru ${item.customerName} sudah berubah di profil & Atur WiFi.`
+              : `Status laporan ${item.reportId} ditandai selesai!`,
+            res.wifiUpdated ? "success" : "info"
+          );
+        } else {
+          showToast(res.message || "Gagal menyetujui perubahan WiFi.", "error");
+        }
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+      }
+    });
+  });
 
   // Pasang Listener Ubah Status
   tbody.querySelectorAll(".btn-edit-rep-status").forEach(btn => {
@@ -1623,6 +1810,28 @@ function showEditReportModal(item) {
   document.getElementById("editRepStatus").value = item.status || "menunggu";
   document.getElementById("editRepTechnician").value = item.technician || "";
   document.getElementById("editRepNotes").value = item.adminNotes || "";
+  const repVisitDate = document.getElementById("editRepVisitDate");
+  const repVisitSlot = document.getElementById("editRepVisitSlot");
+  if (repVisitDate) repVisitDate.value = item.technicianVisitDate || "";
+  if (repVisitSlot) repVisitSlot.value = item.technicianVisitSlot || "";
+
+  const wifiBox = document.getElementById("editRepWifiRequestBox");
+  const reqSSIDEl = document.getElementById("editRepReqSSID");
+  const reqPassEl = document.getElementById("editRepReqPass");
+  const applyChk = document.getElementById("editRepApplyWifiCheckbox");
+  const hasWifiReq = Boolean(item.customSSID || item.customPassword || item.category === "ganti_wifi");
+
+  if (wifiBox) {
+    if (hasWifiReq && (item.customSSID || item.customPassword)) {
+      wifiBox.classList.remove("hidden");
+      if (reqSSIDEl) reqSSIDEl.innerText = item.customSSID || "(Tetap seperti sekarang)";
+      if (reqPassEl) reqPassEl.innerText = item.customPassword || "(Tetap seperti sekarang)";
+      if (applyChk) applyChk.checked = Boolean(item.status === "selesai" && !item.wifiApplied);
+    } else {
+      wifiBox.classList.add("hidden");
+      if (applyChk) applyChk.checked = false;
+    }
+  }
 
   editModal.classList.remove("hidden");
   editModal.classList.add("flex");
@@ -1694,13 +1903,21 @@ function buildMonthlyFinanceRows(monthKey) {
     const pendingTx = monthTxs.find(t => String(t.status || "").toLowerCase() === "pending");
 
     const baseAmount = Number(cust.packagePrice) || 180000;
+    const nf = getNetflixChargeForMonth(cust, monthKey);
+    const ex = getExtraAddonChargeForMonth(cust, monthKey);
     const isPaid = Boolean(paidTx);
+    const netflixAmount = isPaid
+      ? Number(paidTx.netflixAmount ?? nf.netflixAmount ?? 0)
+      : Number(nf.netflixAmount || 0);
+    const extraAddonAmount = isPaid
+      ? Number(paidTx.extraAddonAmount ?? ex.extraAddonAmount ?? 0)
+      : Number(ex.extraAddonAmount || 0);
     const lateFee = isPaid
       ? Number(paidTx.lateFee || 0)
       : (isMonthPastDue ? LATE_FEE_AMOUNT : 0);
     const totalAmount = isPaid
-      ? Number(paidTx.amount || (baseAmount + lateFee))
-      : (baseAmount + lateFee);
+      ? Number(paidTx.amount || (baseAmount + netflixAmount + extraAddonAmount + lateFee))
+      : (baseAmount + netflixAmount + extraAddonAmount + lateFee);
 
     return {
       customer: cust,
@@ -1715,6 +1932,10 @@ function buildMonthlyFinanceRows(monthKey) {
       monthLabel: formatMonthLabel(monthKey),
       dueDateReadable: `${DUE_DAY_OF_MONTH} ${formatMonthLabel(monthKey)}`,
       baseAmount,
+      netflixAmount,
+      netflixLabel: isPaid ? (paidTx.netflixLabel || nf.netflixLabel || "") : (nf.netflixLabel || ""),
+      extraAddonAmount,
+      extraAddonLabel: isPaid ? (paidTx.extraAddonLabel || ex.extraAddonLabel || "") : (ex.extraAddonLabel || ""),
       lateFee,
       totalAmount,
       isPaid,
@@ -1919,6 +2140,10 @@ function setupAdminPaymentsEvents() {
           monthLabel: row.monthLabel,
           dueDateReadable: row.dueDateReadable,
           baseAmount: row.baseAmount,
+          netflixAmount: row.netflixAmount || 0,
+          netflixLabel: row.netflixLabel || "",
+          extraAddonAmount: row.extraAddonAmount || 0,
+          extraAddonLabel: row.extraAddonLabel || "",
           lateFee: row.lateFee,
           totalAmount: row.totalAmount,
           isLate: row.isLate,
@@ -1931,6 +2156,64 @@ function setupAdminPaymentsEvents() {
       btnBulkEmail.disabled = false;
       btnBulkEmail.innerHTML = orig;
       showToast(`Pengingat email selesai dikirim: ${okCount} berhasil${failCount > 0 ? `, ${failCount} gagal` : ""}.`, okCount > 0 ? "success" : "error", 4500);
+    });
+  }
+
+  const btnAutoReminder = document.getElementById("btnRunAutoReminderNow");
+  if (btnAutoReminder) {
+    btnAutoReminder.addEventListener("click", async () => {
+      const monthKey = getDefaultFinanceMonth();
+      const unpaidRows = buildMonthlyFinanceRows(monthKey).filter(r => !r.isPaid);
+      const confirmed = await showCustomConfirm(
+        "Jalankan Auto-Reminder Sekarang?",
+        `Jadwal otomatis aktif tiap tanggal 12 (H-3) & 14 (H-1) pukul 09:00 WIB.\nIngin kirim pengingat otomatis sekarang ke ${unpaidRows.length} pelanggan belum lunas bulan ${formatMonthLabel(monthKey)}?`,
+        "Ya, Jalankan Sekarang",
+        "Batal"
+      );
+      if (!confirmed) return;
+
+      const token = await getAdminAuthToken();
+      const orig = btnAutoReminder.innerHTML;
+      btnAutoReminder.disabled = true;
+      btnAutoReminder.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Mengirim...`;
+      try {
+        const srvRes = await runScheduledAutoReminder(true, token);
+        if (srvRes.supported && srvRes.success && !srvRes.skipped) {
+          showToast(`Auto-Reminder selesai: ${srvRes.sent || 0} email terkirim${srvRes.failed ? `, ${srvRes.failed} gagal` : ""}.`, "success", 4500);
+        } else {
+          let ok = 0;
+          let fail = 0;
+          for (const row of unpaidRows) {
+            const r = await sendBillingReminderEmail({
+              ticketId: row.ticketId,
+              subscriptionId: row.subscriptionId,
+              fullName: row.fullName,
+              phone: row.phone,
+              toEmail: row.email,
+              packageName: row.packageName,
+              packageSpeed: row.packageSpeed,
+              billingMonth: row.billingMonth,
+              monthLabel: row.monthLabel,
+              dueDateReadable: row.dueDateReadable,
+              baseAmount: row.baseAmount,
+              netflixAmount: row.netflixAmount || 0,
+              netflixLabel: row.netflixLabel || "",
+              extraAddonAmount: row.extraAddonAmount || 0,
+              extraAddonLabel: row.extraAddonLabel || "",
+              lateFee: row.lateFee,
+              totalAmount: row.totalAmount,
+              isLate: row.isLate,
+              isolated: row.isolated
+            }, token);
+            if (r.success) ok += 1;
+            else fail += 1;
+          }
+          showToast(`Auto-Reminder Cloud selesai: ${ok} terkirim${fail > 0 ? `, ${fail} gagal` : ""}.`, ok > 0 ? "success" : "info", 4500);
+        }
+      } finally {
+        btnAutoReminder.disabled = false;
+        btnAutoReminder.innerHTML = orig;
+      }
     });
   }
 }
@@ -2021,7 +2304,7 @@ function renderAdminFinanceDashboard() {
         <td class="px-3.5 py-3 font-mono">
           <div class="font-bold text-white">Rp ${r.totalAmount.toLocaleString("id-ID")}</div>
           <div class="text-[10px] ${r.lateFee > 0 ? "text-rose-400 font-bold" : "text-slate-500"}">
-            ${r.lateFee > 0 ? `Pokok Rp ${r.baseAmount.toLocaleString("id-ID")} + Denda Rp ${r.lateFee.toLocaleString("id-ID")}` : "Tanpa denda"}
+            Pokok Rp ${r.baseAmount.toLocaleString("id-ID")}${r.netflixAmount > 0 ? ` + Netflix Rp ${r.netflixAmount.toLocaleString("id-ID")}` : ""}${r.extraAddonAmount > 0 ? ` + Add-on Rp ${r.extraAddonAmount.toLocaleString("id-ID")}` : ""}${r.lateFee > 0 ? ` + Denda Rp ${r.lateFee.toLocaleString("id-ID")}` : ""}
           </div>
         </td>
         <td class="px-3.5 py-3">${payBadge}</td>
@@ -2060,6 +2343,10 @@ function renderAdminFinanceDashboard() {
         monthLabel: row.monthLabel,
         dueDateReadable: row.dueDateReadable,
         baseAmount: row.baseAmount,
+        netflixAmount: row.netflixAmount || 0,
+        netflixLabel: row.netflixLabel || "",
+        extraAddonAmount: row.extraAddonAmount || 0,
+        extraAddonLabel: row.extraAddonLabel || "",
         lateFee: row.lateFee,
         totalAmount: row.totalAmount,
         isLate: row.isLate,
@@ -2349,6 +2636,8 @@ function renderOpsUpgradesList() {
     const req = cust.pendingPackageChange;
     const isPending = req.status === "pending";
     const isApproved = req.status === "approved";
+    const hasNetflixReq = Boolean((req.netflixBonus && req.netflixBonus.key && req.netflixBonus.key !== "none") || (cust.netflixBonus && cust.netflixBonus.status === "active"));
+    const savedCred = cust.netflixBonus?.credentials || req.netflixCredentials || {};
     const badge = isPending
       ? `<span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold uppercase">Menunggu Persetujuan</span>`
       : isApproved
@@ -2356,27 +2645,56 @@ function renderOpsUpgradesList() {
         : `<span class="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold uppercase">Ditolak</span>`;
 
     return `
-      <div class="p-4 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div class="space-y-1">
-          <div class="flex items-center gap-2 flex-wrap">
-            <span class="font-bold text-white">${cust.fullName}</span>
-            <span class="text-[10px] font-mono text-cyan-300">${cust.subscriptionId || cust.ticketId}</span>
-            ${badge}
+      <div class="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="space-y-1">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-bold text-white">${cust.fullName}</span>
+              <span class="text-[10px] font-mono text-cyan-300">${cust.subscriptionId || cust.ticketId}</span>
+              ${badge}
+            </div>
+            <div class="text-slate-300">
+              Dari <strong class="text-slate-200">${req.currentPackageName || cust.packageName}</strong>
+              &rarr; <strong class="text-emerald-300">${req.targetPackageName} (Rp ${Number(req.baseTargetPrice || req.targetPackagePrice || 0).toLocaleString("id-ID")}/bln)</strong>
+              ${req.netflixBonus && req.netflixBonus.key && req.netflixBonus.key !== "none" ? `<div class="text-rose-300 font-bold text-[11px] mt-0.5"><i class="fa-solid fa-film mr-1"></i>+ ${req.netflixBonus.label} (+Rp ${Number(req.netflixBonus.price || 0).toLocaleString("id-ID")})</div>` : ""}
+              ${req.extraAddon && req.extraAddon.key && req.extraAddon.key !== "none" ? `<div class="text-purple-300 font-bold text-[11px] mt-0.5"><i class="fa-solid fa-gamepad mr-1"></i>+ ${req.extraAddon.label} (+Rp ${Number(req.extraAddon.price || 0).toLocaleString("id-ID")})</div>` : ""}
+              ${(req.netflixBonus?.price || req.extraAddon?.price) ? `<div class="text-[11px] text-emerald-300 font-mono mt-0.5">Total Bulan Pertama: Rp ${Number(req.totalNewPrice || req.targetPackagePrice || 0).toLocaleString("id-ID")}</div>` : ""}
+            </div>
+            ${req.note ? `<div class="text-[11px] text-slate-400">Catatan: "${req.note}"</div>` : ""}
           </div>
-          <div class="text-slate-300">
-            Dari <strong class="text-slate-200">${req.currentPackageName || cust.packageName}</strong>
-            &rarr; <strong class="text-emerald-300">${req.targetPackageName} (Rp ${Number(req.targetPackagePrice || 0).toLocaleString("id-ID")}/bln)</strong>
-          </div>
-          ${req.note ? `<div class="text-[11px] text-slate-400">Catatan: "${req.note}"</div>` : ""}
+          ${isPending ? `
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" data-upg-approve="${cust.ticketId}" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black uppercase text-[11px] transition">Setujui</button>
+            <button type="button" data-upg-reject="${cust.ticketId}" class="px-3 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-500/40 text-rose-300 font-bold text-[11px] transition">Tolak</button>
+          </div>` : ""}
         </div>
-        ${isPending ? `
-        <div class="flex items-center gap-2 shrink-0">
-          <button type="button" data-upg-approve="${cust.ticketId}" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black uppercase text-[11px] transition">Setujui</button>
-          <button type="button" data-upg-reject="${cust.ticketId}" class="px-3 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-500/40 text-rose-300 font-bold text-[11px] transition">Tolak</button>
+
+        ${hasNetflixReq ? `
+        <div class="p-3 rounded-xl bg-rose-950/25 border border-rose-500/30 space-y-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-rose-300"><i class="fa-solid fa-key mr-1"></i> Brankas Akun Netflix Pelanggan</span>
+            ${!isPending && cust.netflixBonus?.status === "active" ? `<button type="button" data-save-nf-locker="${cust.ticketId}" class="px-2.5 py-1 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-[10px] font-black transition">Simpan Detail Netflix</button>` : `<span class="text-[10px] text-slate-400">Isi opsional sebelum klik Setujui</span>`}
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+            <input type="text" data-nf-field="${cust.ticketId}:email" value="${savedCred.email || ""}" placeholder="Email Akun Netflix" class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono">
+            <input type="text" data-nf-field="${cust.ticketId}:password" value="${savedCred.password || ""}" placeholder="Kata Sandi" class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono">
+            <input type="text" data-nf-field="${cust.ticketId}:profileName" value="${savedCred.profileName || ""}" placeholder="Nama Profil (e.g. User 1)" class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white">
+            <input type="text" data-nf-field="${cust.ticketId}:pin" value="${savedCred.pin || ""}" placeholder="PIN (4 digit)" class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono">
+          </div>
         </div>` : ""}
       </div>
     `;
   }).join("");
+
+  const readNetflixLockerInputs = (ticketId) => {
+    const getVal = (field) => el.querySelector(`[data-nf-field="${ticketId}:${field}"]`)?.value?.trim() || "";
+    const email = getVal("email");
+    const password = getVal("password");
+    const profileName = getVal("profileName");
+    const pin = getVal("pin");
+    if (!email && !password && !profileName && !pin) return null;
+    return { email, password, profileName, pin };
+  };
 
   el.querySelectorAll("button[data-upg-approve], button[data-upg-reject]").forEach(btn => {
     btn.addEventListener("click", async () => {
@@ -2385,7 +2703,13 @@ function renderOpsUpgradesList() {
       const cust = adminRegistrations.find(r => r.ticketId === ticketId);
       if (!cust) return;
       const token = await getAdminAuthToken();
-      const res = await resolvePackageChangeRequest(ticketId, cust.pendingPackageChange, approve, "", token);
+      const netflixCredentials = approve ? readNetflixLockerInputs(ticketId) : null;
+      const res = await resolvePackageChangeRequest(ticketId, cust.pendingPackageChange, approve, "", token, {
+        customerEmail: cust.email || "",
+        customerName: cust.fullName || "Pelanggan",
+        subscriptionId: cust.subscriptionId || cust.ticketId,
+        netflixCredentials
+      });
       if (res.success) {
         Object.assign(cust, res.fsUpdate);
         renderOpsUpgradesList();
@@ -2395,6 +2719,27 @@ function renderOpsUpgradesList() {
         showToast(`Pengajuan paket "${cust.fullName}" ${approve ? "DISETUJUI & paket diperbarui!" : "ditolak."}`, approve ? "success" : "info");
       } else {
         showToast("Gagal memproses pengajuan paket.", "error");
+      }
+    });
+  });
+
+  el.querySelectorAll("button[data-save-nf-locker]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const ticketId = btn.getAttribute("data-save-nf-locker");
+      const cust = adminRegistrations.find(r => r.ticketId === ticketId);
+      if (!cust) return;
+      const creds = readNetflixLockerInputs(ticketId);
+      if (!creds) {
+        showToast("Isi minimal Email atau Nama Profil Netflix terlebih dahulu.", "warning");
+        return;
+      }
+      const token = await getAdminAuthToken();
+      const res = await saveNetflixLockerCredentials(ticketId, cust.netflixBonus, creds, token);
+      if (res.success) {
+        cust.netflixBonus = res.netflixBonus;
+        showToast(`Brankas Akun Netflix ${cust.fullName} berhasil disimpan!`, "success");
+      } else {
+        showToast("Gagal menyimpan detail akun Netflix.", "error");
       }
     });
   });

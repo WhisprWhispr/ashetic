@@ -1,0 +1,32 @@
+{
+  "name": "Ashtatic Internet Solution",
+  "short_name": "Ashtatic WiFi",
+  "description": "Portal Akun Pelanggan, Pembayaran QRIS, Pengaturan WiFi AirPro & Laporan Jaringan Ashtatic.",
+  "start_url": "/akun",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#040816",
+  "theme_color": "#040816",
+  "lang": "id",
+  "icons": [
+    {
+      "src": "/images/ashtatic-logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/images/ashtatic-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/images/logo-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

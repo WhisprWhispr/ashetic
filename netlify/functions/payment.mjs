@@ -3,7 +3,9 @@ import {
   sendPaymentSuccessEmail,
   sendPaymentReminderEmail,
   sendNewRegistrationEmail,
-  sendNetworkReportEmail
+  sendNetworkReportEmail,
+  sendReportStatusCustomerEmail,
+  sendPackageUpgradeCustomerEmail
 } from "../../lib/resend-mailer.js";
 import { verifyFirebaseIdToken } from "../../lib/firebase-auth.js";
 
@@ -233,6 +235,34 @@ export default async (req) => {
         fromEmail: process.env.RESEND_FROM_EMAIL || "",
         toEmail: process.env.ADMIN_NOTIFY_EMAIL || ""
       });
+      return new Response(JSON.stringify(emailRes), { status: emailRes.success ? 200 : 500, headers: corsHeaders });
+    }
+
+    // 7. POST /api/notify/customer-update (Email ke Pelanggan saat Request WiFi / Laporan / Upgrade Disetujui)
+    if (req.method === "POST" && path.endsWith("/customer-update")) {
+      const authHeader = req.headers.get("authorization") || "";
+      const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+      const verifiedUser = await verifyFirebaseIdToken(token);
+      if (!verifiedUser) {
+        return new Response(JSON.stringify({ success: false, error: "Akses ditolak: Silakan login Admin terlebih dahulu." }), { status: 401, headers: corsHeaders });
+      }
+
+      const payload = await req.json();
+      const type = String(payload?.type || "").toLowerCase();
+      const mailerOpts = {
+        apiKey: process.env.RESEND_API_KEY || "",
+        fromEmail: process.env.RESEND_FROM_EMAIL || "",
+        adminEmail: process.env.ADMIN_NOTIFY_EMAIL || ""
+      };
+      let emailRes;
+      if (type === "report_status") {
+        emailRes = await sendReportStatusCustomerEmail(payload, mailerOpts);
+      } else if (type === "package_upgrade") {
+        emailRes = await sendPackageUpgradeCustomerEmail(payload, mailerOpts);
+      } else {
+        return new Response(JSON.stringify({ success: false, error: "Tipe notifikasi tidak dikenal." }), { status: 400, headers: corsHeaders });
+      }
+
       return new Response(JSON.stringify(emailRes), { status: emailRes.success ? 200 : 500, headers: corsHeaders });
     }
 

@@ -7,6 +7,10 @@
   <meta name="theme-color" content="#030714">
   
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/images/ashtatic-logo.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <script type="module" src="/js/pwa-init.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -361,6 +365,14 @@
             <div>Password WiFi: <span id="modalDetPass" class="font-bold text-yellow-300 font-mono">Belum diatur</span></div>
           </div>
         </div>
+        <div class="sm:col-span-2 p-3 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2">
+          <div class="text-[11px] font-bold text-purple-300 uppercase tracking-wider flex items-center gap-1.5">
+            <i class="fa-solid fa-clock-rotate-left"></i> Riwayat Aktivitas Akun (Audit Timeline)
+          </div>
+          <div id="modalDetTimeline" class="space-y-1.5 max-h-44 overflow-y-auto pr-1 text-[11px]">
+            <!-- Injected by admin.js -->
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -422,6 +434,28 @@
             Nama Petugas Teknisi
           </label>
           <input type="text" id="inputTechnician" placeholder="Contoh: Budi Santoso / Tim Lapangan 1" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-cyan-400">
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block font-bold uppercase tracking-wider text-slate-300 text-[10px] mb-1">
+              Tanggal Kunjungan Teknisi (Opsional)
+            </label>
+            <input type="date" id="inputVisitDate" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-cyan-400">
+          </div>
+          <div>
+            <label class="block font-bold uppercase tracking-wider text-slate-300 text-[10px] mb-1">
+              Slot Jam Kunjungan
+            </label>
+            <select id="inputVisitSlot" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-cyan-400">
+              <option value="">(Tidak ditentukan)</option>
+              <option value="09:00 - 11:00 WIB">09:00 - 11:00 WIB</option>
+              <option value="11:00 - 13:00 WIB">11:00 - 13:00 WIB</option>
+              <option value="13:00 - 15:00 WIB">13:00 - 15:00 WIB</option>
+              <option value="15:00 - 17:00 WIB">15:00 - 17:00 WIB</option>
+              <option value="19:00 - 21:00 WIB">19:00 - 21:00 WIB</option>
+            </select>
+          </div>
         </div>
 
         <div>
@@ -662,9 +696,10 @@
             <i class="fa-solid fa-triangle-exclamation"></i>
           </div>
           <div>
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
               <span class="text-[10px] uppercase font-bold text-rose-400 tracking-wider">TIKET LAPORAN GANGGUAN</span>
               <span id="modalReportTotalCount" class="text-xs px-2 py-0.2 rounded-full bg-rose-950 text-rose-300 border border-rose-500/40 font-bold">0 Laporan</span>
+              <span id="modalReportAvgRating" class="text-xs px-2 py-0.2 rounded-full bg-amber-950/80 text-amber-300 border border-amber-500/40 font-bold">★ Belum ada rating</span>
             </div>
             <h3 class="text-lg sm:text-xl font-black text-white">Kelola Kendala &amp; Layanan Pelanggan</h3>
           </div>
@@ -741,13 +776,53 @@
           <select id="editRepStatus" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
             <option value="menunggu">🟡 Menunggu Penanganan</option>
             <option value="proses">🔵 Sedang Ditangani Teknisi</option>
-            <option value="selesai">🟢 Selesai / Internet Normal</option>
+            <option value="selesai">🟢 Selesai / Disetujui</option>
           </select>
+        </div>
+
+        <div id="editRepWifiRequestBox" class="hidden p-3 rounded-xl bg-purple-950/40 border border-purple-500/40 space-y-2">
+          <div class="text-[11px] font-bold text-purple-300 flex items-center gap-1.5">
+            <i class="fa-solid fa-wifi"></i> Permintaan Nama &amp; Sandi WiFi Baru:
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-[11px] font-mono">
+            <div class="p-2 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
+              <span class="text-[9px] text-slate-400 uppercase block">SSID Baru</span>
+              <span id="editRepReqSSID" class="text-cyan-300 font-bold block truncate">-</span>
+            </div>
+            <div class="p-2 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
+              <span class="text-[9px] text-slate-400 uppercase block">Sandi Baru</span>
+              <span id="editRepReqPass" class="text-amber-300 font-bold block truncate">-</span>
+            </div>
+          </div>
+          <label class="flex items-start gap-2 pt-1 cursor-pointer select-none">
+            <input type="checkbox" id="editRepApplyWifiCheckbox" class="mt-0.5 rounded border-purple-500 bg-slate-950 text-emerald-500 focus:ring-0">
+            <span class="text-[11px] text-emerald-200 leading-snug">
+              Setujui &amp; terapkan Nama/Sandi WiFi baru ini otomatis ke profil &amp; menu Atur WiFi pelanggan
+            </span>
+          </label>
         </div>
 
         <div>
           <label class="block font-bold text-slate-300 mb-1">Nama Petugas Teknisi</label>
           <input type="text" id="editRepTechnician" placeholder="Contoh: Dedek / Tim Jaringan 1" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white">
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block font-bold text-slate-300 text-[11px] mb-1">Tanggal Kunjungan (Opsional)</label>
+            <input type="date" id="editRepVisitDate" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs">
+          </div>
+          <div>
+            <label class="block font-bold text-slate-300 text-[11px] mb-1">Slot Jam Kunjungan</label>
+            <select id="editRepVisitSlot" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs">
+              <option value="">(Tidak ditentukan)</option>
+              <option value="09:00 - 11:00 WIB">09:00 - 11:00 WIB</option>
+              <option value="11:00 - 13:00 WIB">11:00 - 13:00 WIB</option>
+              <option value="13:00 - 15:00 WIB">13:00 - 15:00 WIB</option>
+              <option value="15:00 - 17:00 WIB">15:00 - 17:00 WIB</option>
+              <option value="19:00 - 21:00 WIB">19:00 - 21:00 WIB</option>
+            </select>
+          </div>
         </div>
 
         <div>
@@ -830,6 +905,9 @@
           <input type="text" id="adminPaySearch" placeholder="Cari Nama / No. HP / ID..." class="col-span-2 sm:col-span-1 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-400">
           <button type="button" id="btnBulkEmailReminder" class="px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-950/80 hover:bg-amber-900 border border-amber-500/40 text-amber-300 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition" title="Kirim pengingat email ke semua pelanggan belum bayar bulan ini">
             <i class="fa-solid fa-envelope-open-text"></i> <span>Email Massal</span>
+          </button>
+          <button type="button" id="btnRunAutoReminderNow" class="px-2.5 sm:px-3 py-1.5 rounded-xl bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/40 text-cyan-300 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition" title="Jadwal otomatis berjalan tgl 12 (H-3) & tgl 14 (H-1) jam 09:00 WIB. Klik untuk jalankan sekarang">
+            <i class="fa-solid fa-robot"></i> <span>Auto-Reminder (Tgl 12 &amp; 14)</span>
           </button>
           <div class="flex items-center gap-1.5">
             <button type="button" id="btnExportFinanceCsv" class="flex-1 sm:flex-initial px-2.5 sm:px-3 py-1.5 rounded-xl bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition">

@@ -7,9 +7,14 @@
   <meta name="description" content="Ashtatic Internet Solution - Solusi Internet Modern Cepat & Stabil dengan Teknologi WiFi AirPro Tanpa Kabel. Bulan Pertama Gratis & Bebas Biaya Instalasi!">
   <meta name="theme-color" content="#040816">
 
-  <!-- Favicon -->
+  <!-- Favicon & PWA -->
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="alternate icon" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/images/ashtatic-logo.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <script type="module" src="/js/pwa-init.js"></script>
 
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -74,6 +79,9 @@
 
       <!-- CTA Header -->
       <div class="hidden sm:flex items-center gap-2.5">
+        <button type="button" data-pwa-install-btn class="hidden px-3 py-2 rounded-xl bg-cyan-950/70 hover:bg-cyan-900 border border-cyan-500/40 text-cyan-300 text-xs font-bold items-center gap-1.5 transition" title="Pasang ke Layar Utama HP">
+          <i class="fa-solid fa-mobile-screen-button"></i> Install App
+        </button>
         <a href="/akun" class="lg:hidden px-3.5 py-2.5 rounded-xl bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center gap-1.5">
           <i class="fa-solid fa-user-circle text-emerald-400"></i> Akun
         </a>

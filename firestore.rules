@@ -5,15 +5,17 @@ rules_version = '2';
  * FIRESTORE SECURITY RULES - ASHTATIC INTERNET SOLUTION
  * Project ID    : ashetic-93d32
  * Storage Bucket: ashetic-93d32.firebasestorage.app
- * Terakhir Diperbarui : 2 Desember 2026
+ * Terakhir Diperbarui : 8 Desember 2026
  * ==============================================================================
  * Pembaruan Security Rules:
  * - Admin wajib login dengan Email & Kata Sandi di Firebase Authentication
  * - Proteksi hapus permanen (registrations, network_reports, payments) khusus Admin
  * - Proteksi tulis Status Jaringan & Cakupan Area (settings/*) khusus Admin
- * - Proteksi pengubahan harga paket, isolir, & bonus referral khusus Admin
- * - Pelanggan tetap dapat daftar baru, lacak, bayar QRIS, atur WiFi, ajukan upgrade,
- *   lapor gangguan, serta cek status jaringan & area tanpa perlu akun Firebase Auth
+ * - Proteksi pengubahan harga paket, Netflix Locker, add-on hiburan, jadwal teknisi,
+ *   isolir, & bonus referral khusus Admin
+ * - Pelanggan tetap dapat daftar baru, lacak, bayar QRIS, atur WiFi, ajukan upgrade
+ *   Mbps/Netflix/add-on, lapor gangguan, beri rating teknisi (1x saat selesai),
+ *   serta cek status jaringan & area tanpa perlu akun Firebase Auth
  * - Sinkronisasi Live WiFi ARP dari server PC lokal tetap diizinkan
  *
  * CARA MEMASANG RULES INI DI FIREBASE CONSOLE:
@@ -49,8 +51,12 @@ service cloud.firestore {
                       && request.resource.data.phone.size() >= 9
                       && (
                         isAdmin()
-                        || !('referralRewardCount' in request.resource.data)
-                        || request.resource.data.referralRewardCount == 0
+                        || (
+                          (!('referralRewardCount' in request.resource.data) || request.resource.data.referralRewardCount == 0)
+                          && !('netflixBonus' in request.resource.data)
+                          && !('extraAddon' in request.resource.data)
+                          && (!('isolated' in request.resource.data) || request.resource.data.isolated == false)
+                        )
                       );
 
       // READ: Pelanggan (akun, tracking, wifi, lapor) & Admin
@@ -71,6 +77,7 @@ service cloud.firestore {
                           'wifiSyncSource',
                           'wifiSubnet',
                           'pendingPackageChange',
+                          'activityLog',
                           'updatedAt'
                         ])
                         && (
@@ -101,8 +108,20 @@ service cloud.firestore {
       // Pelanggan melacak riwayat laporannya & Admin memantau semua tiket
       allow read: if true;
 
-      // Update status penanganan, teknisi, & hapus laporan hanya oleh Admin
-      allow update, delete: if isAdmin();
+      // Update status penanganan, teknisi, & hapus laporan hanya oleh Admin;
+      // Pelanggan boleh memberi rating 1-5 & ulasan sekali setelah status laporan 'selesai'
+      allow update: if isAdmin()
+                      || (
+                        resource.data.status == 'selesai'
+                        && (!('customerRating' in resource.data) || resource.data.customerRating == null)
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                          'customerRating', 'customerFeedback', 'ratedAt', 'updatedAt'
+                        ])
+                        && request.resource.data.customerRating is number
+                        && request.resource.data.customerRating >= 1
+                        && request.resource.data.customerRating <= 5
+                      );
+      allow delete: if isAdmin();
     }
 
     // ==========================================================================

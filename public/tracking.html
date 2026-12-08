@@ -7,6 +7,10 @@
   <meta name="theme-color" content="#040816">
   
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/images/ashtatic-logo.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <script type="module" src="/js/pwa-init.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -338,6 +342,9 @@
         <div class="p-3.5 sm:p-4 rounded-xl sm:rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2">
           <div id="resTechnician" class="text-xs text-cyan-300 font-semibold flex items-center gap-2">
             <i class="fa-solid fa-user-gear"></i> Teknisi: Menunggu penugasan tim lapangan
+          </div>
+          <div id="resTechVisitBox" class="hidden text-xs text-amber-300 bg-amber-950/40 px-3 py-2 rounded-lg border border-amber-500/30 font-semibold flex items-center gap-2">
+            <i class="fa-regular fa-calendar-check"></i> <span id="resTechVisitText">-</span>
           </div>
           <div id="resAdminNotes" class="hidden text-xs text-slate-300 bg-slate-900/60 p-2.5 rounded-lg border border-slate-800">
           </div>

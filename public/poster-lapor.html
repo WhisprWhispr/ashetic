@@ -20,6 +20,8 @@
 
   <!-- html2canvas for instant download -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <!-- QRCodeJS untuk QR Pintasan Portal Akun & Lapor -->
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
 
   <style>
     body {
@@ -368,6 +370,28 @@
       </div>
 
       <!-- ======================================================== -->
+      <!-- 4B. QR PINTASAN KARTU PELANGGAN (BAYAR & LAPOR CEPAT) -->
+      <!-- ======================================================== -->
+      <div class="relative z-10 grid grid-cols-2 gap-5">
+        <div class="p-4 rounded-2xl glass-box flex items-center gap-4">
+          <div id="posterQrAkun" class="p-2 rounded-xl bg-white shrink-0 min-w-[104px] min-h-[104px] flex items-center justify-center"></div>
+          <div class="space-y-1">
+            <span class="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-mono text-[10px] font-bold uppercase">QR BAYAR &amp; AKUN</span>
+            <h4 class="font-black text-white text-base leading-tight">Scan Buka Portal Akun</h4>
+            <p class="text-[11px] text-slate-300 leading-snug">Cek tagihan, bayar QRIS, atur WiFi &amp; pantau Netflix.</p>
+          </div>
+        </div>
+        <div class="p-4 rounded-2xl glass-box-rose flex items-center gap-4">
+          <div id="posterQrLapor" class="p-2 rounded-xl bg-white shrink-0 min-w-[104px] min-h-[104px] flex items-center justify-center"></div>
+          <div class="space-y-1">
+            <span class="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-rose-300 font-mono text-[10px] font-bold uppercase">QR LAPOR CEPAT</span>
+            <h4 class="font-black text-white text-base leading-tight">Scan Lapor Gangguan</h4>
+            <p class="text-[11px] text-slate-300 leading-snug">Kirim tiket kendala atau request ganti sandi WiFi.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- ======================================================== -->
       <!-- 5. FOOTER: KONTAK RESMI & SCAN / KUNJUNGI WEB -->
       <!-- ======================================================== -->
       <div class="relative z-10 pt-6 border-t-2 border-cyan-500/30 flex items-center justify-between gap-6">
@@ -408,6 +432,22 @@
   </div>
 
   <script>
+    document.addEventListener("DOMContentLoaded", () => {
+      if (typeof window.QRCode !== "undefined") {
+        const origin = window.location.origin && window.location.origin.startsWith("http")
+          ? window.location.origin
+          : "https://ashtatic.netlify.app";
+        const q1 = document.getElementById("posterQrAkun");
+        const q2 = document.getElementById("posterQrLapor");
+        if (q1) {
+          new window.QRCode(q1, { text: `${origin}/akun`, width: 92, height: 92, colorDark: "#040814", colorLight: "#ffffff" });
+        }
+        if (q2) {
+          new window.QRCode(q2, { text: `${origin}/lapor`, width: 92, height: 92, colorDark: "#040814", colorLight: "#ffffff" });
+        }
+      }
+    });
+
     // Auto clean mode for headless screenshot
     if (window.location.search.includes("capture=true")) {
       const tb = document.getElementById("posterToolbar");

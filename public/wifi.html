@@ -7,6 +7,11 @@
   <meta name="theme-color" content="#040816">
   <meta name="description" content="Cek siapa saja yang memakai WiFi Anda secara realtime, kelola perangkat terhubung, serta ubah nama WiFi (SSID) dan kata sandi dengan mudah.">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/images/ashtatic-logo.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+  <script type="module" src="/js/pwa-init.js"></script>
 
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -215,6 +220,22 @@
               <i class="fa-solid fa-circle-check"></i> Unlimited Kuota Tanpa FUP
             </span>
           </div>
+        </div>
+
+        <!-- QR Code WiFi Siap Scan (WPA2) -->
+        <div class="p-3.5 sm:p-4 rounded-2xl bg-cyan-950/25 border border-cyan-500/35 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div class="flex items-center gap-3.5">
+            <div id="wifiQrContainer" class="p-2 rounded-xl bg-white shrink-0 min-w-[116px] min-h-[116px] flex items-center justify-center"></div>
+            <div class="space-y-1 text-xs">
+              <div class="font-black text-white flex items-center gap-1.5">
+                <i class="fa-solid fa-qrcode text-cyan-400"></i> QR Code WiFi Siap Scan
+              </div>
+              <p class="text-[11px] text-slate-300 leading-relaxed">Scan menggunakan kamera HP untuk langsung menyambung ke WiFi tanpa perlu mengetik sandi secara manual.</p>
+            </div>
+          </div>
+          <button type="button" id="btnWifiDownloadQr" class="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shrink-0 transition">
+            <i class="fa-solid fa-download"></i> Unduh Kartu QR WiFi
+          </button>
         </div>
       </div>
 

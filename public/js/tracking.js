@@ -122,10 +122,20 @@ document.addEventListener("DOMContentLoaded", () => {
     // Live Durasi Berlangganan
     startTrackingDurationTimer(data);
     
-    // Teknisi & Catatan
+    // Teknisi & Jadwal Kunjungan + Catatan
     const techElem = document.getElementById("resTechnician");
     if (techElem) {
       techElem.innerText = data.technician ? `Petugas Teknisi: ${data.technician}` : "Teknisi: Menunggu penugasan tim lapangan";
+    }
+    const visitBox = document.getElementById("resTechVisitBox");
+    const visitTxt = document.getElementById("resTechVisitText");
+    if (visitBox && visitTxt) {
+      if (data.technicianVisitDate) {
+        visitBox.classList.remove("hidden");
+        visitTxt.innerText = `Jadwal Kunjungan: ${data.technicianVisitDate}${data.technicianVisitSlot ? ` (${data.technicianVisitSlot})` : ""}`;
+      } else {
+        visitBox.classList.add("hidden");
+      }
     }
     const notesElem = document.getElementById("resAdminNotes");
     if (notesElem) {

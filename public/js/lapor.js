@@ -245,6 +245,24 @@ document.addEventListener("DOMContentLoaded", () => {
       const customSSID = reqNewSSID ? reqNewSSID.value.trim() : "";
       const customPass = reqNewPass ? reqNewPass.value.trim() : "";
 
+      if (category === "ganti_wifi") {
+        if (!customSSID && !customPass) {
+          showToast("Mohon isi Nama WiFi (SSID) baru atau Kata Sandi baru yang diinginkan.", "warning");
+          if (reqNewSSID) reqNewSSID.focus();
+          return;
+        }
+        if (customSSID && customSSID.length < 3) {
+          showToast("Nama WiFi (SSID) baru minimal 3 karakter.", "warning");
+          if (reqNewSSID) reqNewSSID.focus();
+          return;
+        }
+        if (customPass && customPass.length < 8) {
+          showToast("Kata sandi WiFi baru minimal 8 karakter.", "warning");
+          if (reqNewPass) reqNewPass.focus();
+          return;
+        }
+      }
+
       const originalBtnText = btnSubmitReport.innerHTML;
       btnSubmitReport.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i> Mengirim Laporan ke Teknisi...`;
       btnSubmitReport.disabled = true;
