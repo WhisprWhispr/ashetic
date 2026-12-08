@@ -539,7 +539,11 @@ document.addEventListener("DOMContentLoaded", () => {
       getPaymentHistory(activeAccount),
       getMultiMonthPromoConfig().catch(() => null)
     ]);
-    allTransactions = txList;
+    allTransactions = (Array.isArray(txList) ? txList : []).filter(t => {
+      const bm = String(t.billingMonth || "");
+      const hasCoveredOfficial = Array.isArray(t.coveredBillingMonths) && t.coveredBillingMonths.some(m => String(m) >= "2027-03");
+      return bm >= "2027-03" || hasCoveredOfficial;
+    });
     currentMultiMonthPromo = promoCfg;
     monthlyBills = generateMonthlyBills(activeAccount, allTransactions, new Date());
 

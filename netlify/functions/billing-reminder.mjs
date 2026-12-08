@@ -133,7 +133,19 @@ export default async (req) => {
       }
     }
 
-    // 2. Pengingat Tagihan Bulanan khusus H-3 (tgl 12) dan H-1 (tgl 14) sebelum jatuh tempo tgl 15
+    // 2. Pengingat Tagihan Bulanan khusus mulai Maret 2027 (H-3 tgl 12 & H-1 tgl 14 sebelum jatuh tempo tgl 15)
+    const currYM = `${jakartaNow.getFullYear()}-${String(jakartaNow.getMonth() + 1).padStart(2, "0")}`;
+    if (currYM < "2027-03") {
+      return new Response(JSON.stringify({
+        success: true,
+        skippedBilling: true,
+        dayOfMonth,
+        billingMonth: currYM,
+        addonH3Sent,
+        addonH3Failed,
+        reason: "Cek H-3 add-on selesai; penagihan bulanan resmi baru berjalan mulai Maret 2027."
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
     if (!shouldRunBillingReminder) {
       return new Response(JSON.stringify({
         success: true,
@@ -144,8 +156,6 @@ export default async (req) => {
         reason: "Cek H-3 add-on selesai; pengingat tagihan bulanan hanya berjalan pada tgl 12 & 14."
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
-
-    const currYM = `${jakartaNow.getFullYear()}-${String(jakartaNow.getMonth() + 1).padStart(2, "0")}`;
     const monthLabel = `${MONTH_NAMES[jakartaNow.getMonth()]} ${jakartaNow.getFullYear()}`;
     const dueDateReadable = `15 ${monthLabel}`;
 

@@ -1861,10 +1861,12 @@ const FINANCE_MONTH_NAMES = [
   "Januari", "Februari", "Maret", "April", "Mei", "Juni",
   "Juli", "Agustus", "September", "Oktober", "November", "Desember"
 ];
+const BILLING_START_MONTH = "2027-03";
 
 function getDefaultFinanceMonth() {
   const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const currYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  return currYm < BILLING_START_MONTH ? BILLING_START_MONTH : currYm;
 }
 
 function formatMonthLabel(ym) {
@@ -1884,18 +1886,24 @@ function normalizePhoneMatch(phone) {
 }
 
 function buildMonthlyFinanceRows(monthKey) {
+  const cleanMonthKey = String(monthKey || getDefaultFinanceMonth()).trim();
+  // Penagihan resmi baru dimulai pada Maret 2027; bulan sebelumnya tidak memunculkan tagihan
+  if (!cleanMonthKey || cleanMonthKey < BILLING_START_MONTH) {
+    return [];
+  }
+
   const activeCusts = adminRegistrations.filter(r => {
     const st = String(r.status || "").toLowerCase();
     return st === "selesai" || st === "aktif";
   });
 
-  const parts = String(monthKey || getDefaultFinanceMonth()).split("-");
-  const yr = parseInt(parts[0], 10) || new Date().getFullYear();
-  const mo = (parseInt(parts[1], 10) || (new Date().getMonth() + 1)) - 1;
+  const parts = cleanMonthKey.split("-");
+  const yr = parseInt(parts[0], 10) || 2027;
+  const mo = (parseInt(parts[1], 10) || 3) - 1;
   const now = new Date();
   const lateInfo = calculateDailyLateFee(yr, mo, now);
   const isMonthPastDue = lateInfo.isLate;
-  const isBillingLive = monthKey >= "2027-03" && now.getTime() >= new Date(2027, 2, 1).getTime();
+  const isBillingLive = cleanMonthKey >= BILLING_START_MONTH && now.getTime() >= new Date(2027, 2, 1).getTime();
 
   return activeCusts.map(cust => {
     const tId = String(cust.ticketId || "").toUpperCase();
@@ -1911,25 +1919,50 @@ function buildMonthlyFinanceRows(monthKey) {
       return (tId && pT === tId) || (sId && pS === sId) || (ph.length >= 8 && pPh === ph);
     });
 
-    const paidTx = monthTxs.find(t => String(t.status || "").toLowerCase() === "paid");
+    const paidTx = monthTxs.find(t => {
+      const st = String(t.status || "").toLowerCase();
+      return st === "paid" || st === "lunas" || st === "settlement" || st === "completed";
+    });
     const pendingTx = monthTxs.find(t => String(t.status || "").toLowerCase() === "pending");
 
-    const baseAmount = Number(cust.packagePrice) || 180000;
+    const coveredList = paidTx && Array.isArray(paidTx.coveredBillingMonths) && paidTx.coveredBillingMonths.length > 0
+      ? paidTx.coveredBillingMonths
+      : (paidTx?.billingMonth ? [String(paidTx.billingMonth)] : []);
+    const bundleIdx = paidTx ? coveredList.indexOf(monthKey) : -1;
+    const isBundleMonth = Boolean(paidTx && coveredList.length > 1);
+    const paidMonthsCount = paidTx ? Math.max(1, Number(paidTx.paidMonthsCount || 1)) : 1;
+    const isFreePromoMonth = Boolean(isBundleMonth && bundleIdx >= paidMonthsCount);
+    const isPrepaidSubsequentMonth = Boolean(isBundleMonth && bundleIdx > 0 && bundleIdx < paidMonthsCount);
+
+    const isPaid = Boolean(paidTx);
+    const baseAmount = isFreePromoMonth ? 0 : (Number(cust.basePackagePrice || cust.packagePrice) || 180000);
     const nf = getNetflixChargeForMonth(cust, monthKey);
     const ex = getExtraAddonChargeForMonth(cust, monthKey);
-    const isPaid = Boolean(paidTx);
-    const netflixAmount = isPaid
-      ? Number(paidTx.netflixAmount ?? nf.netflixAmount ?? 0)
-      : Number(nf.netflixAmount || 0);
-    const extraAddonAmount = isPaid
-      ? Number(paidTx.extraAddonAmount ?? ex.extraAddonAmount ?? 0)
-      : Number(ex.extraAddonAmount || 0);
-    const lateFee = isPaid
-      ? Number(paidTx.lateFee || 0)
-      : lateInfo.lateFee;
-    const totalAmount = isPaid
-      ? Number(paidTx.amount || (baseAmount + netflixAmount + extraAddonAmount + lateFee))
-      : (baseAmount + netflixAmount + extraAddonAmount + lateFee);
+    const netflixAmount = isFreePromoMonth || isPrepaidSubsequentMonth
+      ? 0
+      : isPaid
+        ? Number(paidTx.netflixAmount ?? nf.netflixAmount ?? 0)
+        : Number(nf.netflixAmount || 0);
+    const extraAddonAmount = isFreePromoMonth || isPrepaidSubsequentMonth
+      ? 0
+      : isPaid
+        ? Number(paidTx.extraAddonAmount ?? ex.extraAddonAmount ?? 0)
+        : Number(ex.extraAddonAmount || 0);
+    const lateFee = isFreePromoMonth || isPrepaidSubsequentMonth
+      ? 0
+      : isPaid
+        ? Number(paidTx.lateFee || 0)
+        : lateInfo.lateFee;
+    const revenueAmount = isFreePromoMonth || isPrepaidSubsequentMonth
+      ? 0
+      : isPaid
+        ? Number(paidTx.amount || (baseAmount + netflixAmount + extraAddonAmount + lateFee))
+        : 0;
+    const totalAmount = isFreePromoMonth || isPrepaidSubsequentMonth
+      ? 0
+      : isPaid
+        ? revenueAmount
+        : (baseAmount + netflixAmount + extraAddonAmount + lateFee);
 
     return {
       customer: cust,
@@ -1945,12 +1978,18 @@ function buildMonthlyFinanceRows(monthKey) {
       dueDateReadable: `${DUE_DAY_OF_MONTH} ${formatMonthLabel(monthKey)}`,
       baseAmount,
       netflixAmount,
-      netflixLabel: isPaid ? (paidTx.netflixLabel || nf.netflixLabel || "") : (nf.netflixLabel || ""),
+      netflixLabel: isFreePromoMonth ? "" : (isPaid ? (paidTx.netflixLabel || nf.netflixLabel || "") : (nf.netflixLabel || "")),
       extraAddonAmount,
-      extraAddonLabel: isPaid ? (paidTx.extraAddonLabel || ex.extraAddonLabel || "") : (ex.extraAddonLabel || ""),
+      extraAddonLabel: isFreePromoMonth ? "" : (isPaid ? (paidTx.extraAddonLabel || ex.extraAddonLabel || "") : (ex.extraAddonLabel || "")),
       lateFee,
+      revenueAmount,
       totalAmount,
       isPaid,
+      isBundleMonth,
+      isFreePromoMonth,
+      isPrepaidSubsequentMonth,
+      promoBundleLabel: paidTx?.promoBundleLabel || "",
+      bundleOriginMonth: paidTx?.billingMonth || "",
       isLate: isPaid ? lateFee > 0 : isMonthPastDue,
       isBillingLive,
       hasPending: Boolean(pendingTx),
@@ -1975,7 +2014,7 @@ async function loadAdminPayments() {
 function updateAdminPaymentsBadge() {
   const badge = document.getElementById("adminPaymentBadgeCount");
   if (!badge) return;
-  const paidCount = adminPaymentsList.filter(p => String(p.status || "").toLowerCase() === "paid").length;
+  const paidCount = adminPaymentsList.filter(p => String(p.billingMonth || "") >= BILLING_START_MONTH && String(p.status || "").toLowerCase() === "paid").length;
   if (paidCount > 0) {
     badge.innerText = paidCount;
     badge.classList.remove("hidden");
@@ -1996,11 +2035,18 @@ function setupAdminPaymentsEvents() {
   const btnBulkEmail = document.getElementById("btnBulkEmailReminder");
   const viewTabs = document.querySelectorAll(".fin-view-tab");
 
-  if (!adminFinanceMonth) adminFinanceMonth = getDefaultFinanceMonth();
+  if (!adminFinanceMonth || adminFinanceMonth < BILLING_START_MONTH) adminFinanceMonth = getDefaultFinanceMonth();
   if (monthInput) {
+    monthInput.min = BILLING_START_MONTH;
     monthInput.value = adminFinanceMonth;
     monthInput.addEventListener("change", (e) => {
-      adminFinanceMonth = e.target.value || getDefaultFinanceMonth();
+      let chosen = e.target.value || getDefaultFinanceMonth();
+      if (chosen < BILLING_START_MONTH) {
+        chosen = BILLING_START_MONTH;
+        e.target.value = BILLING_START_MONTH;
+        showToast("Tagihan resmi baru dimulai pada bulan Maret 2027.", "info", 3500);
+      }
+      adminFinanceMonth = chosen;
       renderAdminFinanceDashboard();
       renderAdminPaymentsTable();
     });
@@ -2094,7 +2140,11 @@ function setupAdminPaymentsEvents() {
           r.baseAmount,
           r.lateFee,
           r.totalAmount,
-          r.isPaid ? "LUNAS" : (r.hasPending ? "Menunggu QRIS" : "Belum Bayar"),
+          r.isFreePromoMonth
+            ? "LUNAS (GRATIS PROMO - NON PENDAPATAN)"
+            : r.isPrepaidSubsequentMonth
+              ? `LUNAS (BAYAR SEKALIGUS ${r.bundleOriginMonth})`
+              : r.isPaid ? "LUNAS" : (r.hasPending ? "Menunggu QRIS" : "Belum Bayar"),
           r.isolated ? "Terisolir Sementara" : "Aktif",
           r.paidTx?.paidAt ? new Date(r.paidTx.paidAt).toLocaleString("id-ID") : "-",
           r.paidTx?.referenceId || "-"
@@ -2234,22 +2284,29 @@ function renderAdminFinanceDashboard() {
   const monthKey = adminFinanceMonth || getDefaultFinanceMonth();
   const rows = buildMonthlyFinanceRows(monthKey);
 
-  // KPI Bulan Terpilih
+  // KPI Bulan Terpilih (tagihan bulan gratis promo tidak dihitung ke pendapatan)
   const paidRows = rows.filter(r => r.isPaid);
+  const freePromoRows = rows.filter(r => r.isFreePromoMonth);
   const unpaidRows = rows.filter(r => !r.isPaid);
-  const monthPaidTxs = adminPaymentsList.filter(p => String(p.status || "").toLowerCase() === "paid" && p.billingMonth === monthKey);
+  const isTxPaidStatus = (tx) => ["paid", "lunas", "settlement", "completed"].includes(String(tx?.status || "").toLowerCase());
+  const isOfficialBillingTx = (tx) => {
+    const bm = String(tx?.billingMonth || "");
+    const cov = Array.isArray(tx?.coveredBillingMonths) ? tx.coveredBillingMonths.some(m => String(m) >= BILLING_START_MONTH) : false;
+    return bm >= BILLING_START_MONTH || cov;
+  };
+  const monthPaidTxs = adminPaymentsList.filter(p => isOfficialBillingTx(p) && isTxPaidStatus(p) && p.billingMonth === monthKey && !p.isFreePromoMonth);
   const allTimePaidSum = adminPaymentsList
-    .filter(p => String(p.status || "").toLowerCase() === "paid")
+    .filter(p => isOfficialBillingTx(p) && isTxPaidStatus(p) && !p.isFreePromoMonth)
     .reduce((acc, p) => acc + Number(p.amount || 0), 0);
 
-  const monthPaidFromRows = paidRows.reduce((acc, r) => acc + r.totalAmount, 0);
+  const monthPaidFromRows = paidRows.reduce((acc, r) => acc + Number(r.revenueAmount || 0), 0);
   const monthPaidFromTxs = monthPaidTxs.reduce((acc, p) => acc + Number(p.amount || 0), 0);
   const displayMonthPaid = Math.max(monthPaidFromRows, monthPaidFromTxs);
 
-  const totalTarget = rows.reduce((acc, r) => acc + r.totalAmount, 0);
+  const totalTarget = rows.reduce((acc, r) => acc + (r.isFreePromoMonth || r.isPrepaidSubsequentMonth ? 0 : r.totalAmount), 0);
   const totalLateFee = rows.reduce((acc, r) => acc + (r.isPaid ? r.lateFee : 0), 0);
   const isolatedCount = rows.filter(r => r.isolated).length;
-  const pendingCnt = adminPaymentsList.filter(p => String(p.status || "").toLowerCase() === "pending").length;
+  const pendingCnt = adminPaymentsList.filter(p => isOfficialBillingTx(p) && String(p.status || "").toLowerCase() === "pending").length;
 
   const elFinPaid = document.getElementById("finTotalPaid");
   const elAllTime = document.getElementById("finAllTimePaid");
@@ -2264,7 +2321,9 @@ function renderAdminFinanceDashboard() {
   if (elAllTime) elAllTime.innerText = `Total seluruh bulan: Rp ${allTimePaidSum.toLocaleString("id-ID")}`;
   if (elTarget) elTarget.innerText = `Rp ${totalTarget.toLocaleString("id-ID")}`;
   if (elActive) elActive.innerText = `${rows.length} pelanggan aktif (${formatMonthLabel(monthKey)})`;
-  if (elRatio) elRatio.innerText = `${paidRows.length} Lunas / ${unpaidRows.length} Belum`;
+  if (elRatio) elRatio.innerText = freePromoRows.length > 0
+    ? `${paidRows.length} Lunas (${freePromoRows.length} Gratis) / ${unpaidRows.length} Belum`
+    : `${paidRows.length} Lunas / ${unpaidRows.length} Belum`;
   if (elPending) elPending.innerText = `${pendingCnt} QRIS menunggu`;
   if (elLate) elLate.innerText = `Rp ${totalLateFee.toLocaleString("id-ID")}`;
   if (elIsolir) elIsolir.innerText = `${isolatedCount} terisolir sementara`;
@@ -2292,15 +2351,61 @@ function renderAdminFinanceDashboard() {
   if (emptyState) emptyState.classList.add("hidden");
 
   tbody.innerHTML = filtered.map(r => {
-    const payBadge = r.isPaid
-      ? `<span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-black uppercase">LUNAS</span>`
-      : r.isLate
-        ? `<span class="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold uppercase">Terlambat</span>`
-        : `<span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold uppercase">Belum Bayar</span>`;
+    const payBadge = r.isFreePromoMonth
+      ? `
+        <div class="flex flex-col items-start gap-1">
+          <span class="px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/50 text-[10px] font-black uppercase inline-flex items-center gap-1">
+            <i class="fa-solid fa-gift"></i> GRATIS PROMO
+          </span>
+          <span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[9px] font-bold uppercase">
+            LUNAS &bull; NON-PENDAPATAN
+          </span>
+        </div>
+      `
+      : r.isPrepaidSubsequentMonth
+        ? `
+          <div class="flex flex-col items-start gap-1">
+            <span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-black uppercase">LUNAS</span>
+            <span class="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-[9px] font-bold inline-flex items-center gap-1">
+              <i class="fa-solid fa-bolt"></i> Bayar Sekaligus (${r.bundleOriginMonth})
+            </span>
+          </div>
+        `
+        : r.isPaid && r.isBundleMonth
+          ? `
+            <div class="flex flex-col items-start gap-1">
+              <span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-black uppercase">LUNAS</span>
+              <span class="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/40 text-[9px] font-bold inline-flex items-center gap-1">
+                <i class="fa-solid fa-layer-group"></i> ${r.promoBundleLabel || "Bayar Sekaligus"}
+              </span>
+            </div>
+          `
+          : r.isPaid
+            ? `<span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-black uppercase">LUNAS</span>`
+            : r.isLate
+              ? `<span class="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[10px] font-bold uppercase">Terlambat</span>`
+              : `<span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold uppercase">Belum Bayar</span>`;
 
     const svcBadge = r.isolated
       ? `<span class="px-2 py-0.5 rounded-full bg-rose-950 text-rose-300 border border-rose-500/50 text-[10px] font-black uppercase">Terisolir</span>`
       : `<span class="px-2 py-0.5 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-500/40 text-[10px] font-bold uppercase">Aktif</span>`;
+
+    const amountCellHtml = r.isFreePromoMonth
+      ? `
+        <div class="font-bold text-amber-300">Rp 0 <span class="text-[10px] font-normal text-amber-200/80">(Gratis Promo)</span></div>
+        <div class="text-[10px] text-slate-400">Bonus ${r.promoBundleLabel || "Bayar Sekaligus"} &bull; Tidak masuk pendapatan</div>
+      `
+      : r.isPrepaidSubsequentMonth
+        ? `
+          <div class="font-bold text-emerald-300">Rp 0 <span class="text-[10px] font-normal text-emerald-200/80">(Lunas Awal)</span></div>
+          <div class="text-[10px] text-slate-400">Sudah dibayar sekaligus di periode ${r.bundleOriginMonth}</div>
+        `
+        : `
+          <div class="font-bold text-white">Rp ${r.totalAmount.toLocaleString("id-ID")}</div>
+          <div class="text-[10px] ${r.lateFee > 0 ? "text-rose-400 font-bold" : "text-slate-500"}">
+            Pokok Rp ${r.baseAmount.toLocaleString("id-ID")}${r.netflixAmount > 0 ? ` + Netflix Rp ${r.netflixAmount.toLocaleString("id-ID")}` : ""}${r.extraAddonAmount > 0 ? ` + Add-on Rp ${r.extraAddonAmount.toLocaleString("id-ID")}` : ""}${r.lateFee > 0 ? ` + Denda Rp ${r.lateFee.toLocaleString("id-ID")}` : ""}
+          </div>
+        `;
 
     return `
       <tr class="hover:bg-slate-900/50 transition">
@@ -2314,10 +2419,7 @@ function renderAdminFinanceDashboard() {
           <div class="text-[10px] text-slate-400 font-mono">${r.packageSpeed}</div>
         </td>
         <td class="px-3.5 py-3 font-mono">
-          <div class="font-bold text-white">Rp ${r.totalAmount.toLocaleString("id-ID")}</div>
-          <div class="text-[10px] ${r.lateFee > 0 ? "text-rose-400 font-bold" : "text-slate-500"}">
-            Pokok Rp ${r.baseAmount.toLocaleString("id-ID")}${r.netflixAmount > 0 ? ` + Netflix Rp ${r.netflixAmount.toLocaleString("id-ID")}` : ""}${r.extraAddonAmount > 0 ? ` + Add-on Rp ${r.extraAddonAmount.toLocaleString("id-ID")}` : ""}${r.lateFee > 0 ? ` + Denda Rp ${r.lateFee.toLocaleString("id-ID")}` : ""}
-          </div>
+          ${amountCellHtml}
         </td>
         <td class="px-3.5 py-3">${payBadge}</td>
         <td class="px-3.5 py-3">${svcBadge}</td>
@@ -2416,6 +2518,9 @@ function renderAdminPaymentsTable() {
   if (!tbody) return;
 
   const filtered = adminPaymentsList.filter(p => {
+    if (String(p.billingMonth || "") < BILLING_START_MONTH && !(Array.isArray(p.coveredBillingMonths) && p.coveredBillingMonths.some(m => String(m) >= BILLING_START_MONTH))) {
+      return false;
+    }
     const st = String(p.status || "").toLowerCase();
     if (adminPayStatusFilter === "paid" && st !== "paid") return false;
     if (adminPayStatusFilter === "unpaid" && st === "paid") return false;
@@ -2461,7 +2566,10 @@ function renderAdminPaymentsTable() {
           <div class="font-bold text-white">${p.fullName || "-"}</div>
           <div class="text-[10px] text-slate-400 font-mono">${p.phone || "-"} • ${p.subscriptionId || "-"}</div>
         </td>
-        <td class="px-3.5 py-3 font-semibold text-slate-200">${p.monthLabel || p.billingMonth || "-"}</td>
+        <td class="px-3.5 py-3 font-semibold text-slate-200">
+          ${p.monthLabel || p.billingMonth || "-"}
+          ${p.freeMonthsCount > 0 ? `<div class="mt-0.5"><span class="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 border border-amber-400/40 text-[9px] font-bold inline-flex items-center gap-1"><i class="fa-solid fa-gift"></i> +${p.freeMonthsCount} Bln Gratis (Non-Pendapatan)</span></div>` : ""}
+        </td>
         <td class="px-3.5 py-3 font-mono">
           <div class="font-bold text-white">Rp ${Number(p.amount || 0).toLocaleString("id-ID")}</div>
           <div class="text-[10px] ${denda > 0 ? "text-rose-400 font-bold" : "text-slate-500"}">

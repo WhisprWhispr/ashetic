@@ -1858,6 +1858,18 @@ app.post("/api/billing/auto-reminder-run", verifyAdmin, async (req, res) => {
       }
     }
 
+    const currYM = `${jakartaNow.getFullYear()}-${String(jakartaNow.getMonth() + 1).padStart(2, "0")}`;
+    if (currYM < "2027-03") {
+      return res.json({
+        success: true,
+        skipped: true,
+        dayOfMonth,
+        billingMonth: currYM,
+        addonH3Sent,
+        addonH3Failed,
+        message: `Cek H-3 add-on selesai (${addonH3Sent} terkirim). Penagihan bulanan resmi baru dimulai pada Maret 2027.`
+      });
+    }
     if (!shouldRunBilling) {
       return res.json({
         success: true,
@@ -1868,8 +1880,6 @@ app.post("/api/billing/auto-reminder-run", verifyAdmin, async (req, res) => {
         message: `Cek H-3 add-on selesai (${addonH3Sent} terkirim). Pengingat tagihan dijadwalkan tgl 12 & 14.`
       });
     }
-
-    const currYM = `${jakartaNow.getFullYear()}-${String(jakartaNow.getMonth() + 1).padStart(2, "0")}`;
     const MONTH_NAMES = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
     const monthLabel = `${MONTH_NAMES[jakartaNow.getMonth()]} ${jakartaNow.getFullYear()}`;
     const dueDateReadable = `15 ${monthLabel}`;
