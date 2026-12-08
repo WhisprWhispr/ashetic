@@ -1784,6 +1784,7 @@ app.get("/api/notify/addon-decision-action", async (req, res) => {
       source: "email_h3_button",
       baseSiteUrl: reqOrigin,
       localCustomer,
+      previewCookieHeader: req.headers.cookie || "",
       saveLocalCustomer: async (_cust, patchObj) => {
         const idx = list.findIndex(r => String(r.ticketId || "").toUpperCase() === ticketId);
         if (idx !== -1) {
@@ -1793,6 +1794,9 @@ app.get("/api/notify/addon-decision-action", async (req, res) => {
       }
     });
 
+    if (result.previewLockCookie) {
+      res.setHeader("Set-Cookie", result.previewLockCookie);
+    }
     const html = buildAddonDecisionResultHtml(result);
     return res.status(result.statusCode || 200).set("Content-Type", "text/html; charset=utf-8").send(html);
   } catch (err) {

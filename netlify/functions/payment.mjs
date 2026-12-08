@@ -324,15 +324,20 @@ export default async (req) => {
         source: "email_h3_button",
         baseSiteUrl: process.env.URL || url.origin || "https://ashtatic.netlify.app",
         projectId: process.env.FIREBASE_PROJECT_ID || "ashetic-93d32",
+        previewCookieHeader: req.headers.get("cookie") || "",
         mailerConfig: mailerOpts
       });
       const html = buildAddonDecisionResultHtml(result);
+      const htmlHeaders = {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store"
+      };
+      if (result.previewLockCookie) {
+        htmlHeaders["Set-Cookie"] = result.previewLockCookie;
+      }
       return new Response(html, {
         status: result.statusCode || 200,
-        headers: {
-          "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "no-store"
-        }
+        headers: htmlHeaders
       });
     }
 
