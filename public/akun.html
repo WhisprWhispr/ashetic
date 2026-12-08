@@ -1359,6 +1359,78 @@
   </div>
 
   <!-- ======================================================== -->
+  <!-- MODAL PENGINGAT JATUH TEMPO & DENDA HARIAN TAGIHAN -->
+  <!-- ======================================================== -->
+  <div id="billDueReminderModal" class="hidden fixed inset-0 z-[74] flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-4">
+    <div id="billDueModalCard" class="bg-slate-900 border border-amber-500/45 rounded-3xl max-w-md w-full max-h-[92dvh] shadow-2xl flex flex-col overflow-hidden relative">
+      <div class="flex items-center gap-3 px-5 py-4 bg-slate-900 border-b border-slate-800 shrink-0">
+        <button type="button" id="btnCloseBillDueModalX" class="w-9 h-9 rounded-xl bg-slate-800/85 hover:bg-slate-700 border border-slate-700 text-slate-200 hover:text-amber-300 flex items-center justify-center transition shrink-0" title="Kembali">
+          <i class="fa-solid fa-arrow-left"></i>
+        </button>
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <div id="billDueIconBox" class="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-300 text-base shrink-0">
+            <i class="fa-solid fa-bell"></i>
+          </div>
+          <div class="min-w-0">
+            <h3 id="billDueModalTitle" class="font-extrabold text-white text-base leading-tight">Pengingat Tagihan WiFi</h3>
+            <p class="text-[11px] text-slate-400 mt-0.5">Jatuh tempo setiap tanggal 15</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="p-5 sm:p-6 overflow-y-auto flex-1 space-y-4">
+        <div class="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2 text-xs text-slate-300 leading-relaxed">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <p id="billDueGreeting" class="font-semibold text-white">Yth. Bapak/Ibu,</p>
+            <span id="billDueStatusBadge" class="px-2.5 py-0.5 rounded-full bg-amber-950/90 border border-amber-500/45 text-amber-300 font-mono text-[10px] font-bold">
+              Jatuh Tempo Tgl 15
+            </span>
+          </div>
+          <p id="billDueDesc">
+            Pembayaran tagihan bulanan jatuh tempo pada tanggal 15. Segera lunasi agar terhindar dari denda harian Rp 5.000/hari mulai tanggal 16.
+          </p>
+        </div>
+
+        <div id="billDueSummaryCard" class="p-4 rounded-2xl bg-amber-950/20 border border-amber-500/35 space-y-2 text-xs">
+          <div class="flex justify-between text-slate-300">
+            <span>Periode Tagihan</span>
+            <strong id="billDuePeriodLabel" class="text-white">-</strong>
+          </div>
+          <div class="flex justify-between text-slate-300">
+            <span>Tagihan Paket + Add-on</span>
+            <span id="billDueBasePlusAddon" class="font-mono text-slate-100">Rp 0</span>
+          </div>
+          <div id="billDueDiscountRow" class="hidden flex justify-between text-emerald-400 font-semibold">
+            <span>Diskon Referral (1x)</span>
+            <span id="billDueDiscountVal" class="font-mono">- Rp 0</span>
+          </div>
+          <div class="flex justify-between text-rose-300 font-semibold">
+            <span id="billDueLateFeeLabel">Denda Harian (&gt; Tgl 15)</span>
+            <span id="billDueLateFeeVal" class="font-mono">Rp 0</span>
+          </div>
+          <div class="pt-2 border-t border-slate-800 flex justify-between items-center">
+            <span class="font-bold text-white">Total Tagihan Periode Ini</span>
+            <span id="billDueTotalAmount" class="text-base font-black font-mono text-amber-300">Rp 0</span>
+          </div>
+          <p id="billDueMultiCountNote" class="hidden text-[11px] text-amber-200/90 pt-1">
+            -
+          </p>
+        </div>
+
+        <div class="space-y-2.5 pt-1">
+          <button type="button" id="btnPayFromDueModal" class="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 font-extrabold text-sm shadow-lg transition flex items-center justify-center gap-2">
+            <i class="fa-solid fa-qrcode"></i>
+            <span>Bayar QRIS Sekarang</span>
+          </button>
+          <button type="button" id="btnDismissBillDueModal" class="w-full py-2 text-[11px] text-slate-400 hover:text-slate-200 transition">
+            Bayar nanti
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================== -->
   <!-- FOOTER -->
   <!-- ======================================================== -->
   <footer class="border-t border-slate-800/80 py-6 text-center text-xs text-slate-500 mt-8">

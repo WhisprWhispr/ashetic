@@ -2511,7 +2511,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function closeEmailConfirmModal() {
     if (emailConfirmModal) emailConfirmModal.classList.add("hidden");
-    setTimeout(() => maybePromptAddonExpiryModal(), 150);
+    setTimeout(() => {
+      if (!maybePromptAddonExpiryModal()) {
+        maybePromptBillDueReminderModal();
+      }
+    }, 150);
   }
 
   function applyUpdatedCustomerEmail(nextEmail, confirmedAt) {
@@ -2553,9 +2557,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function checkAccountEntryModals() {
     const emailOpened = maybePromptEmailConfirmation();
-    if (!emailOpened) {
-      maybePromptAddonExpiryModal();
-    }
+    if (emailOpened) return;
+    const addonOpened = maybePromptAddonExpiryModal();
+    if (addonOpened) return;
+    maybePromptBillDueReminderModal();
   }
 
   if (btnProfileEditEmail) {
@@ -2783,9 +2788,16 @@ document.addEventListener("DOMContentLoaded", () => {
     addonExpiryModal.classList.remove("hidden");
   }
 
-  function closeAddonExpiryModal() {
+  function closeAddonExpiryModal(checkNextModal = true) {
     if (addonExpiryModal) addonExpiryModal.classList.add("hidden");
     currentExpiringAddonContext = null;
+    if (checkNextModal) {
+      setTimeout(() => {
+        if (!addonExpiryModal || addonExpiryModal.classList.contains("hidden")) {
+          maybePromptBillDueReminderModal();
+        }
+      }, 150);
+    }
   }
 
   function maybePromptAddonExpiryModal() {
@@ -2801,8 +2813,8 @@ document.addEventListener("DOMContentLoaded", () => {
     return true;
   }
 
-  if (btnCloseAddonExpiryModalX) btnCloseAddonExpiryModalX.addEventListener("click", closeAddonExpiryModal);
-  if (btnDismissAddonExpiryModal) btnDismissAddonExpiryModal.addEventListener("click", closeAddonExpiryModal);
+  if (btnCloseAddonExpiryModalX) btnCloseAddonExpiryModalX.addEventListener("click", () => closeAddonExpiryModal(true));
+  if (btnDismissAddonExpiryModal) btnDismissAddonExpiryModal.addEventListener("click", () => closeAddonExpiryModal(true));
 
   if (btnAddonExpiryContinue) {
     btnAddonExpiryContinue.addEventListener("click", async () => {
@@ -2869,9 +2881,11 @@ document.addEventListener("DOMContentLoaded", () => {
             localStorage.setItem(ctx.storageKey, ctx.cycleSig);
           } catch {}
           renderAccountProfile();
-          closeAddonExpiryModal();
+          closeAddonExpiryModal(false);
           showToast(`Permintaan lanjutkan ${chosenPlan.label} berhasil dikirim dan menunggu aktivasi Admin!`, "success", 4500);
-          setTimeout(() => maybePromptAddonExpiryModal(), 200);
+          setTimeout(() => {
+            if (!maybePromptAddonExpiryModal()) maybePromptBillDueReminderModal();
+          }, 200);
         } else {
           showToast("Gagal mengirim permintaan perpanjangan paket.", "error");
         }
@@ -2907,15 +2921,188 @@ document.addEventListener("DOMContentLoaded", () => {
           } catch {}
           renderAccountProfile();
           await refreshBillingAndHistory();
-          closeAddonExpiryModal();
+          closeAddonExpiryModal(false);
           showToast(`Layanan ${ctx.addonObj.label || "tambahan"} telah dihentikan.`, "success", 4500);
-          setTimeout(() => maybePromptAddonExpiryModal(), 200);
+          setTimeout(() => {
+            if (!maybePromptAddonExpiryModal()) maybePromptBillDueReminderModal();
+          }, 200);
         } else {
           showToast("Gagal menghentikan paket tambahan. Silakan coba lagi.", "error");
         }
       } finally {
         btnAddonExpiryStop.disabled = false;
         btnAddonExpiryStop.innerHTML = origHtml;
+      }
+    });
+  }
+
+  // ==========================================================
+  // 14. POP-UP PENGINGAT JATUH TEMPO (TGL 12-15) & DENDA HARIAN (TGL 16+)
+  // ==========================================================
+  const billDuePromptShownSessionKeys = new Set();
+  let currentDueReminderTargetBill = null;
+
+  const billDueReminderModal = document.getElementById("billDueReminderModal");
+  const billDueModalCard = document.getElementById("billDueModalCard");
+  const billDueIconBox = document.getElementById("billDueIconBox");
+  const billDueModalTitle = document.getElementById("billDueModalTitle");
+  const billDueGreeting = document.getElementById("billDueGreeting");
+  const billDueStatusBadge = document.getElementById("billDueStatusBadge");
+  const billDueDesc = document.getElementById("billDueDesc");
+  const billDueSummaryCard = document.getElementById("billDueSummaryCard");
+  const billDuePeriodLabel = document.getElementById("billDuePeriodLabel");
+  const billDueBasePlusAddon = document.getElementById("billDueBasePlusAddon");
+  const billDueDiscountRow = document.getElementById("billDueDiscountRow");
+  const billDueDiscountVal = document.getElementById("billDueDiscountVal");
+  const billDueLateFeeLabel = document.getElementById("billDueLateFeeLabel");
+  const billDueLateFeeVal = document.getElementById("billDueLateFeeVal");
+  const billDueTotalAmount = document.getElementById("billDueTotalAmount");
+  const billDueMultiCountNote = document.getElementById("billDueMultiCountNote");
+  const btnCloseBillDueModalX = document.getElementById("btnCloseBillDueModalX");
+  const btnDismissBillDueModal = document.getElementById("btnDismissBillDueModal");
+  const btnPayFromDueModal = document.getElementById("btnPayFromDueModal");
+
+  function findDueReminderCandidate() {
+    if (!activeAccount || !Array.isArray(monthlyBills) || monthlyBills.length === 0) return null;
+    const payableBills = monthlyBills.filter(b => b.status === "unpaid" || b.status === "pending");
+    if (payableBills.length === 0) return null;
+
+    const urgentBills = payableBills.filter(b =>
+      (b.isLate && Number(b.daysOverdue || 0) > 0) ||
+      (typeof b.daysRemaining === "number" && b.daysRemaining <= 3)
+    );
+    if (urgentBills.length === 0) return null;
+
+    urgentBills.sort((a, b) => {
+      if (Boolean(a.isLate) !== Boolean(b.isLate)) return a.isLate ? -1 : 1;
+      return String(a.billingMonth || "").localeCompare(String(b.billingMonth || ""));
+    });
+
+    return {
+      targetBill: urgentBills[0],
+      totalUnpaidMonths: payableBills.length,
+      totalUnpaidAmount: payableBills.reduce((sum, b) => sum + Number(b.totalAmount || 0), 0)
+    };
+  }
+
+  function openBillDueReminderModal(info) {
+    if (!billDueReminderModal || !activeAccount || !info?.targetBill) return;
+    const { targetBill, totalUnpaidMonths, totalUnpaidAmount } = info;
+    currentDueReminderTargetBill = targetBill;
+    const isOverdue = Boolean(targetBill.isLate && Number(targetBill.daysOverdue || 0) > 0);
+    const remDays = Number(targetBill.daysRemaining || 0);
+
+    if (billDueModalCard) {
+      billDueModalCard.className = isOverdue
+        ? "bg-slate-900 border border-rose-500/50 rounded-3xl max-w-md w-full max-h-[92dvh] shadow-2xl flex flex-col overflow-hidden relative"
+        : "bg-slate-900 border border-amber-500/45 rounded-3xl max-w-md w-full max-h-[92dvh] shadow-2xl flex flex-col overflow-hidden relative";
+    }
+    if (billDueIconBox) {
+      billDueIconBox.className = isOverdue
+        ? "w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/40 flex items-center justify-center text-rose-300 text-base shrink-0"
+        : "w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-300 text-base shrink-0";
+    }
+    if (billDueModalTitle) {
+      billDueModalTitle.innerText = isOverdue ? "Tagihan Melewati Jatuh Tempo" : "Pengingat Jatuh Tempo Tagihan";
+    }
+    if (billDueGreeting) {
+      billDueGreeting.innerText = `Yth. Bapak/Ibu ${activeAccount.fullName || "Pelanggan"},`;
+    }
+    if (billDueStatusBadge) {
+      if (isOverdue) {
+        billDueStatusBadge.innerText = `Terlambat ${targetBill.daysOverdue} Hari`;
+        billDueStatusBadge.className = "px-2.5 py-0.5 rounded-full bg-rose-950/90 border border-rose-500/50 text-rose-300 font-mono text-[10px] font-bold";
+      } else if (remDays === 0) {
+        billDueStatusBadge.innerText = "Jatuh Tempo Hari Ini (Tgl 15)";
+        billDueStatusBadge.className = "px-2.5 py-0.5 rounded-full bg-amber-950/90 border border-amber-500/55 text-amber-300 font-mono text-[10px] font-bold";
+      } else {
+        billDueStatusBadge.innerText = `${remDays} Hari Lagi • Tgl 15`;
+        billDueStatusBadge.className = "px-2.5 py-0.5 rounded-full bg-amber-950/90 border border-amber-500/45 text-amber-300 font-mono text-[10px] font-bold";
+      }
+    }
+    if (billDueDesc) {
+      if (isOverdue) {
+        billDueDesc.innerHTML = `Tagihan WiFi periode <strong>${targetBill.monthLabel}</strong> telah melewati batas jatuh tempo tanggal 15 (${targetBill.daysOverdue} hari). Saat ini dikenakan denda harian sebesar <strong class="text-rose-300">${formatRp(targetBill.lateFee)}</strong> (Rp 5.000/hari) dan terus bertambah setiap hari sampai lunas.`;
+      } else {
+        billDueDesc.innerHTML = `Tagihan WiFi periode <strong>${targetBill.monthLabel}</strong> akan jatuh tempo pada <strong>${targetBill.dueDateReadable}</strong>. Mohon lakukan pembayaran tepat waktu agar tidak terkena denda harian <strong>Rp 5.000/hari</strong> mulai tanggal 16, 17, dan seterusnya.`;
+      }
+    }
+    if (billDueSummaryCard) {
+      billDueSummaryCard.className = isOverdue
+        ? "p-4 rounded-2xl bg-rose-950/20 border border-rose-500/35 space-y-2 text-xs"
+        : "p-4 rounded-2xl bg-amber-950/20 border border-amber-500/35 space-y-2 text-xs";
+    }
+    if (billDuePeriodLabel) billDuePeriodLabel.innerText = targetBill.monthLabel || "-";
+
+    const basePlusAddon = Number(targetBill.baseAmount || 0) + Number(targetBill.netflixAmount || 0) + Number(targetBill.extraAddonAmount || 0);
+    if (billDueBasePlusAddon) billDueBasePlusAddon.innerText = formatRp(basePlusAddon);
+
+    const refDisc = Number(targetBill.referralDiscount || 0);
+    if (billDueDiscountRow && billDueDiscountVal) {
+      billDueDiscountRow.classList.toggle("hidden", refDisc <= 0);
+      billDueDiscountVal.innerText = `- ${formatRp(refDisc)}`;
+    }
+    if (billDueLateFeeLabel) {
+      billDueLateFeeLabel.innerText = isOverdue
+        ? `Denda Harian (${targetBill.daysOverdue} hr × ${formatRp(LATE_FEE_AMOUNT)})`
+        : "Denda Keterlambatan (Tgl 16+)";
+    }
+    if (billDueLateFeeVal) {
+      billDueLateFeeVal.innerText = Number(targetBill.lateFee || 0) > 0 ? `+ ${formatRp(targetBill.lateFee)}` : "Rp 0";
+    }
+    if (billDueTotalAmount) {
+      billDueTotalAmount.innerText = formatRp(targetBill.totalAmount || 0);
+      billDueTotalAmount.className = isOverdue
+        ? "text-base font-black font-mono text-rose-400"
+        : "text-base font-black font-mono text-amber-300";
+    }
+    if (billDueMultiCountNote) {
+      if (totalUnpaidMonths > 1) {
+        billDueMultiCountNote.innerText = `Terdapat ${totalUnpaidMonths} bulan tagihan belum lunas (Total keseluruhan: ${formatRp(totalUnpaidAmount)}).`;
+        billDueMultiCountNote.classList.remove("hidden");
+      } else {
+        billDueMultiCountNote.classList.add("hidden");
+      }
+    }
+
+    billDueReminderModal.classList.remove("hidden");
+  }
+
+  function closeBillDueReminderModal() {
+    if (billDueReminderModal) billDueReminderModal.classList.add("hidden");
+    currentDueReminderTargetBill = null;
+  }
+
+  function maybePromptBillDueReminderModal() {
+    if (!activeAccount || !activeAccount.ticketId) return false;
+    if (emailConfirmModal && !emailConfirmModal.classList.contains("hidden")) return false;
+    if (addonExpiryModal && !addonExpiryModal.classList.contains("hidden")) return false;
+    if (billDueReminderModal && !billDueReminderModal.classList.contains("hidden")) return false;
+
+    const candidate = findDueReminderCandidate();
+    if (!candidate) return false;
+
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const sessionKey = `${activeAccount.ticketId}_${candidate.targetBill.billingMonth}_${todayKey}`;
+    if (billDuePromptShownSessionKeys.has(sessionKey)) return false;
+
+    billDuePromptShownSessionKeys.add(sessionKey);
+    openBillDueReminderModal(candidate);
+    return true;
+  }
+
+  if (btnCloseBillDueModalX) btnCloseBillDueModalX.addEventListener("click", closeBillDueReminderModal);
+  if (btnDismissBillDueModal) btnDismissBillDueModal.addEventListener("click", closeBillDueReminderModal);
+
+  if (btnPayFromDueModal) {
+    btnPayFromDueModal.addEventListener("click", () => {
+      const target = currentDueReminderTargetBill;
+      closeBillDueReminderModal();
+      if (!target) return;
+      if (target.pendingTransaction && !isTxExpired(target.pendingTransaction)) {
+        resumeQrisModal(target.pendingTransaction);
+      } else {
+        startQrisPayment(target);
       }
     });
   }

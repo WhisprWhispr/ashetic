@@ -1392,9 +1392,12 @@ export const QRIS_ACTIVE_START_DATE = new Date(2027, 2, 1, 0, 0, 0, 0); // 1 Mar
 export function calculateDailyLateFee(dueYear, dueMonthIdx, now = new Date()) {
   const dueDayUtc = Date.UTC(dueYear, dueMonthIdx, DUE_DAY_OF_MONTH);
   const nowDayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-  const daysOverdue = Math.max(0, Math.round((nowDayUtc - dueDayUtc) / (1000 * 60 * 60 * 24)));
+  const diffDays = Math.round((nowDayUtc - dueDayUtc) / (1000 * 60 * 60 * 24));
+  const daysOverdue = Math.max(0, diffDays);
+  const daysRemaining = diffDays >= 0 ? 0 : Math.abs(diffDays);
   return {
     daysOverdue,
+    daysRemaining,
     isLate: daysOverdue > 0,
     lateFee: daysOverdue * LATE_FEE_AMOUNT
   };
@@ -1889,7 +1892,7 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
     }
 
     // Lewat tanggal 15 -> otomatis denda Rp 5.000 per hari keterlambatan (tgl 16 = Rp 5.000, tgl 17 = Rp 10.000, dst.)
-    const { daysOverdue, isLate, lateFee } = calculateDailyLateFee(year, monthIdx, now);
+    const { daysOverdue, daysRemaining, isLate, lateFee } = calculateDailyLateFee(year, monthIdx, now);
     const netflixAmount = Number(pendingTx?.netflixAmount ?? nf.netflixAmount ?? 0);
     const extraAddonAmount = Number(pendingTx?.extraAddonAmount ?? ex.extraAddonAmount ?? 0);
     const grossSubtotal = baseAmount + netflixAmount + extraAddonAmount;
@@ -1902,11 +1905,6 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
       availableRefCredits -= 1;
     }
     const totalAmount = Math.max(0, grossSubtotal + lateFee - referralDiscount);
-
-    // Hitung sisa hari sebelum jatuh tempo jika belum terlambat
-    const daysRemaining = isLate
-      ? 0
-      : Math.max(0, Math.ceil((dueDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
 
     return {
       billingMonth: ymKey,
