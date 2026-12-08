@@ -3884,7 +3884,9 @@ document.addEventListener("DOMContentLoaded", () => {
   const btnForgotPinWa = document.getElementById("btnForgotPinWa");
   const accountPinSetupForm = document.getElementById("accountPinSetupForm");
   const pinSetupInput = document.getElementById("pinSetupInput");
+  const btnTogglePinSetupVis = document.getElementById("btnTogglePinSetupVis");
   const pinSetupConfirmInput = document.getElementById("pinSetupConfirmInput");
+  const btnTogglePinSetupConfirmVis = document.getElementById("btnTogglePinSetupConfirmVis");
   const pinSetupErrorMsg = document.getElementById("pinSetupErrorMsg");
   const btnSaveAccountPin = document.getElementById("btnSaveAccountPin");
   const btnProfileEditPin = document.getElementById("btnProfileEditPin");
@@ -3928,6 +3930,8 @@ document.addEventListener("DOMContentLoaded", () => {
       if (accountPinVerifyForm) accountPinVerifyForm.classList.add("hidden");
       if (accountPinSetupForm) accountPinSetupForm.classList.remove("hidden");
       if (pinSetupErrorMsg) pinSetupErrorMsg.classList.add("hidden");
+      resetPinVisibility(btnTogglePinSetupVis, pinSetupInput);
+      resetPinVisibility(btnTogglePinSetupConfirmVis, pinSetupConfirmInput);
       if (pinSetupInput) pinSetupInput.value = "";
       if (pinSetupConfirmInput) pinSetupConfirmInput.value = "";
       setTimeout(() => pinSetupInput?.focus(), 50);
@@ -3940,8 +3944,8 @@ document.addEventListener("DOMContentLoaded", () => {
       if (accountPinSetupForm) accountPinSetupForm.classList.add("hidden");
       if (accountPinVerifyForm) accountPinVerifyForm.classList.remove("hidden");
       if (pinVerifyErrorMsg) pinVerifyErrorMsg.classList.add("hidden");
+      resetPinVisibility(btnTogglePinVerifyVis, pinVerifyInput);
       if (pinVerifyInput) {
-        pinVerifyInput.type = "password";
         pinVerifyInput.value = "";
         setTimeout(() => pinVerifyInput.focus(), 50);
       }
@@ -3954,15 +3958,31 @@ document.addEventListener("DOMContentLoaded", () => {
     if (accountPinModal) accountPinModal.classList.add("hidden");
   }
 
-  if (btnTogglePinVerifyVis && pinVerifyInput) {
-    btnTogglePinVerifyVis.addEventListener("click", () => {
-      const show = pinVerifyInput.type === "password";
-      pinVerifyInput.type = show ? "text" : "password";
-      btnTogglePinVerifyVis.innerHTML = show
-        ? `<i class="fa-regular fa-eye-slash"></i>`
-        : `<i class="fa-regular fa-eye"></i>`;
+  /** Setel ulang tampilan input PIN ke mode tersensor (ikon mata disilang). */
+  function resetPinVisibility(btnEl, inputEl) {
+    if (inputEl) inputEl.type = "password";
+    if (btnEl) {
+      btnEl.innerHTML = `<i class="fa-regular fa-eye-slash"></i>`;
+      btnEl.setAttribute("aria-pressed", "false");
+    }
+  }
+
+  /** Hubungkan tombol ikon mata: silang = tersensor, terbuka = terlihat. */
+  function bindPinVisibilityToggle(btnEl, inputEl) {
+    if (!btnEl || !inputEl) return;
+    btnEl.addEventListener("click", () => {
+      const unmask = inputEl.type === "password";
+      inputEl.type = unmask ? "text" : "password";
+      btnEl.innerHTML = unmask
+        ? `<i class="fa-regular fa-eye"></i>`
+        : `<i class="fa-regular fa-eye-slash"></i>`;
+      btnEl.setAttribute("aria-pressed", unmask ? "true" : "false");
     });
   }
+
+  bindPinVisibilityToggle(btnTogglePinVerifyVis, pinVerifyInput);
+  bindPinVisibilityToggle(btnTogglePinSetupVis, pinSetupInput);
+  bindPinVisibilityToggle(btnTogglePinSetupConfirmVis, pinSetupConfirmInput);
 
   function resetToPhoneLoginFromPin() {
     closeAccountPinModal();
