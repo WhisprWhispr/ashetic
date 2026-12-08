@@ -1947,6 +1947,51 @@ app.post("/api/account/update-email", async (req, res) => {
   }
 });
 
+async function handleCustomerAddonStopDecision(req, res, forcedAddonType = "") {
+  try {
+    const { ticketId, action, reason, addonType } = req.body || {};
+    const cleanTicket = String(ticketId || "").trim().toUpperCase();
+    const resolvedType = (forcedAddonType || addonType || "netflix") === "extra" ? "extra" : "netflix";
+    if (!cleanTicket || action !== "stop") {
+      return res.status(400).json({ success: false, message: "ticketId dan action='stop' wajib diisi." });
+    }
+    const list = await readRegistrations();
+    const idx = list.findIndex(r => String(r.ticketId || "").toUpperCase() === cleanTicket);
+    if (idx === -1) {
+      return res.status(404).json({ success: false, message: "Akun pelanggan tidak ditemukan." });
+    }
+    const nowIso = new Date().toISOString();
+    const fieldName = resolvedType === "extra" ? "extraAddon" : "netflixBonus";
+    const prevAddon = list[idx][fieldName] || {};
+    list[idx][fieldName] = {
+      ...prevAddon,
+      status: "cancelled",
+      cancelledAt: nowIso,
+      cancelReason: String(reason || "customer_stopped_before_expiry")
+    };
+    list[idx].updatedAt = nowIso;
+    appendActivityLog(list[idx], {
+      action: resolvedType === "extra" ? "extra_addon_stopped" : "netflix_addon_stopped",
+      label: resolvedType === "extra" ? "Paket Add-on Dihentikan Pelanggan" : "Paket Netflix Dihentikan Pelanggan",
+      detail: `${prevAddon.label || (resolvedType === "extra" ? "Add-on Hiburan / YouTube" : "Bonus Netflix")} dihentikan melalui konfirmasi masa aktif akun`,
+      actor: "Pelanggan",
+      timestamp: nowIso
+    });
+    await saveRegistrations(list);
+    return res.json({
+      success: true,
+      addonType: resolvedType,
+      data: list[idx],
+      [fieldName]: list[idx][fieldName]
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+}
+
+app.post("/api/account/netflix-decision", (req, res) => handleCustomerAddonStopDecision(req, res, "netflix"));
+app.post("/api/account/addon-decision", (req, res) => handleCustomerAddonStopDecision(req, res));
+
 app.put("/api/admin/upgrades/:ticketId", verifyAdmin, async (req, res) => {
   try {
     const ticketId = String(req.params.ticketId || "").toUpperCase();
@@ -1974,6 +2019,7 @@ app.put("/api/admin/upgrades/:ticketId", verifyAdmin, async (req, res) => {
       list[idx].packagePrice = baseWifiPrice;
       if (reqObj.netflixBonus && reqObj.netflixBonus.key && reqObj.netflixBonus.key !== "none") {
         const nfMonths = Math.max(1, Number(reqObj.netflixBonus.durationMonths || 1));
+        const keptCreds = list[idx].netflixBonus?.credentials;
         list[idx].netflixBonus = {
           ...reqObj.netflixBonus,
           price: addonPrice,
@@ -1981,7 +2027,9 @@ app.put("/api/admin/upgrades/:ticketId", verifyAdmin, async (req, res) => {
           status: "active",
           activatedAt: nowIso,
           expiresAt: new Date(nowDate.getTime() + nfMonths * 30 * 24 * 60 * 60 * 1000).toISOString(),
-          ...(netflixCredentials ? { credentials: { ...netflixCredentials, updatedAt: nowIso } } : {})
+          ...(netflixCredentials
+            ? { credentials: { ...netflixCredentials, updatedAt: nowIso } }
+            : (keptCreds ? { credentials: keptCreds } : {}))
         };
       } else if (reqObj.netflixBonus?.key === "none") {
         list[idx].netflixBonus = null;

@@ -1,5 +1,12 @@
 // Ashtatic Internet Solution - Main Client Script
-import { submitRegistration, getCoverageAreas, OFFICIAL_PACKAGES } from "./firebase-config.js";
+import {
+  submitRegistration,
+  getCoverageAreas,
+  OFFICIAL_PACKAGES,
+  captureReferralCodeFromUrl,
+  getSavedReferralInviteCode,
+  clearSavedReferralInviteCode
+} from "./firebase-config.js";
 import { showToast, showCustomAlert } from "./toast.js";
 
 // Data Paket Internet Sesuai Poster
@@ -132,12 +139,44 @@ function setupRegistrationModal() {
   const packageSelect = document.getElementById("regPackage");
   const form = document.getElementById("registrationForm");
   const refInput = document.getElementById("regReferralCode");
+  const refAutoNotice = document.getElementById("regReferralAutoNotice");
+  const refAutoText = document.getElementById("regReferralAutoText");
 
-  // Auto-isi kode referral jika membuka web lewat link ajakan (?ref=ASH-REF-...)
-  const urlParams = new URLSearchParams(window.location.search);
-  const refParam = (urlParams.get("ref") || "").trim().toUpperCase();
-  if (refParam && refInput) {
-    refInput.value = refParam;
+  function syncReferralCodeInput() {
+    if (!refInput) return "";
+    const inviteCode = getSavedReferralInviteCode();
+    if (inviteCode && !refInput.value.trim()) {
+      refInput.value = inviteCode;
+    }
+    const activeVal = (refInput.value || "").trim().toUpperCase();
+    if (refAutoNotice && refAutoText) {
+      if (inviteCode && activeVal === inviteCode) {
+        refAutoText.innerText = `Kode undangan ${inviteCode} terisi otomatis dari link undangan Anda.`;
+        refAutoNotice.classList.remove("hidden");
+      } else {
+        refAutoNotice.classList.add("hidden");
+      }
+    }
+    return inviteCode;
+  }
+
+  // Tangkap kode referral langsung dari link (?ref= / ?referral= / ?kode= / #ref=) dan simpan sementara
+  const directUrlRef = captureReferralCodeFromUrl();
+  syncReferralCodeInput();
+  if (refInput) {
+    refInput.addEventListener("input", () => {
+      if (!refInput.value.trim() && refAutoNotice) {
+        refAutoNotice.classList.add("hidden");
+      }
+    });
+  }
+
+  // Jika user mengklik langsung link kode undangan, buka formulir agar kode terlihat otomatis terisi
+  if (directUrlRef && modal) {
+    setTimeout(() => {
+      openModal();
+      showToast(`Kode undangan ${directUrlRef} otomatis terisi! Silakan lengkapi pendaftaran Anda.`, "success", 4200);
+    }, 250);
   }
 
   // Buka modal dari tombol
@@ -164,6 +203,7 @@ function setupRegistrationModal() {
   }
 
   function openModal() {
+    syncReferralCodeInput();
     if (modal) {
       modal.classList.remove("hidden");
       modal.classList.add("flex");
@@ -225,7 +265,9 @@ function setupRegistrationModal() {
         const res = await submitRegistration(formData);
 
         if (res.success) {
+          clearSavedReferralInviteCode();
           form.reset();
+          if (refAutoNotice) refAutoNotice.classList.add("hidden");
           closeModal();
           showToast("Pendaftaran berhasil disimpan ke sistem!", "success");
           showSuccessModal(formData);

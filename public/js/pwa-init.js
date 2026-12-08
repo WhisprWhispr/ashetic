@@ -35,9 +35,9 @@ function showIosInstallHintBanner() {
   el.className = "fixed inset-0 z-[9998] flex items-end sm:items-center justify-center p-4 bg-black/75 backdrop-blur-sm";
   el.innerHTML = `
     <div class="w-full max-w-sm bg-[#081028] border border-cyan-400/50 rounded-2xl p-5 text-xs text-slate-200 space-y-3 shadow-2xl">
-      <div class="flex items-center justify-between">
+      <div class="flex items-center gap-2.5">
+        <button type="button" id="btnCloseIosPwaHint" class="w-8 h-8 rounded-xl bg-slate-800/85 hover:bg-slate-700 border border-slate-700 text-slate-200 hover:text-cyan-300 flex items-center justify-center transition shrink-0" title="Kembali"><i class="fa-solid fa-arrow-left"></i></button>
         <strong class="text-sm text-white">Pasang Aplikasi di iPhone / iPad</strong>
-        <button type="button" id="btnCloseIosPwaHint" class="text-slate-400 hover:text-white text-base"><i class="fa-solid fa-xmark"></i></button>
       </div>
       <p class="leading-relaxed text-slate-300">
         1. Ketuk tombol <strong>Bagikan (Share)</strong> <i class="fa-solid fa-arrow-up-from-bracket text-cyan-300"></i> di bilah bawah Safari.<br>

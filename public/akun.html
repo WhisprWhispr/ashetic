@@ -842,25 +842,27 @@
   <!-- ======================================================== -->
   <!-- MODAL PEMBAYARAN QRIS -->
   <!-- ======================================================== -->
-  <div id="qrisPaymentModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
-    <div class="w-full max-w-md bg-[#081028] border-2 border-cyan-400/60 rounded-3xl shadow-[0_0_50px_rgba(0,240,255,0.3)] overflow-hidden my-auto animate-fade-in">
+  <div id="qrisPaymentModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm">
+    <div class="w-full max-w-md bg-[#081028] border-2 border-cyan-400/60 rounded-3xl shadow-[0_0_50px_rgba(0,240,255,0.3)] my-auto max-h-[92dvh] flex flex-col overflow-hidden animate-fade-in">
       
-      <!-- Modal Header -->
-      <div class="bg-gradient-to-r from-cyan-950 via-blue-950 to-indigo-950 px-5 py-4 border-b border-cyan-500/30 flex items-center justify-between">
-        <div class="flex items-center gap-2.5">
-          <div class="w-9 h-9 rounded-xl bg-cyan-400/20 border border-cyan-400/50 flex items-center justify-center text-cyan-300">
+      <!-- Sticky Non-Scrolling Modal Header -->
+      <div class="bg-gradient-to-r from-cyan-950 via-blue-950 to-indigo-950 px-4 sm:px-5 py-3.5 border-b border-cyan-500/30 flex items-center gap-3 shrink-0">
+        <button type="button" id="btnCloseQrisModal" class="w-9 h-9 rounded-xl bg-slate-900/85 hover:bg-slate-800 text-slate-200 hover:text-cyan-300 border border-slate-700 flex items-center justify-center transition shrink-0" title="Kembali">
+          <i class="fa-solid fa-arrow-left"></i>
+        </button>
+        <div class="flex items-center gap-2.5 min-w-0 flex-1">
+          <div class="w-9 h-9 rounded-xl bg-cyan-400/20 border border-cyan-400/50 flex items-center justify-center text-cyan-300 shrink-0">
             <i class="fa-solid fa-qrcode text-lg"></i>
           </div>
-          <div>
-            <h3 class="text-sm sm:text-base font-black text-white leading-tight">Pembayaran QRIS</h3>
+          <div class="min-w-0">
+            <h3 class="text-sm sm:text-base font-black text-white leading-tight truncate">Pembayaran QRIS</h3>
             <span class="text-[10px] font-mono text-cyan-300 uppercase tracking-wider">QRIS Resmi • Berlaku 1 Jam</span>
           </div>
         </div>
-        <button type="button" id="btnCloseQrisModal" class="w-8 h-8 rounded-lg bg-slate-900/80 hover:bg-rose-950 text-slate-300 hover:text-rose-400 border border-slate-700 flex items-center justify-center transition">
-          <i class="fa-solid fa-xmark"></i>
-        </button>
       </div>
 
+      <!-- Scrollable Body Container -->
+      <div class="overflow-y-auto flex-1">
       <!-- Modal Body: Active QRIS View -->
       <div id="qrisActiveView" class="p-5 sm:p-6 space-y-4">
         
@@ -1010,6 +1012,7 @@
           </button>
         </div>
       </div>
+      </div>
 
     </div>
   </div>
@@ -1108,18 +1111,19 @@
   <!-- ======================================================== -->
   <!-- MODAL PENGAJUAN UPGRADE / UBAH PAKET WIFI + BONUS NETFLIX -->
   <!-- ======================================================== -->
-  <div id="packageUpgradeModal" class="hidden fixed inset-0 z-50 flex items-start sm:items-center justify-center p-2.5 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
-    <div class="w-full max-w-md bg-[#081028] border-2 border-purple-500/50 rounded-3xl p-4 sm:p-6 shadow-[0_0_50px_rgba(168,85,247,0.3)] my-auto max-h-[92dvh] overflow-y-auto space-y-4">
-      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-        <div>
-          <span class="text-[10px] uppercase font-bold text-purple-300 tracking-wider">UPGRADE MBPS &amp; BONUS NETFLIX</span>
-          <h3 class="text-base sm:text-lg font-black text-white">Ajukan Update Paket &amp; Netflix</h3>
-        </div>
-        <button type="button" id="btnCloseUpgradeModal" class="text-slate-400 hover:text-white text-lg p-1">
-          <i class="fa-solid fa-xmark"></i>
+  <div id="packageUpgradeModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/80 backdrop-blur-sm">
+    <div class="w-full max-w-md bg-[#081028] border-2 border-purple-500/50 rounded-3xl shadow-[0_0_50px_rgba(168,85,247,0.3)] my-auto max-h-[92dvh] flex flex-col overflow-hidden">
+      <div class="flex items-center gap-3 px-4 sm:px-6 py-3.5 bg-[#081028] border-b border-slate-800 shrink-0">
+        <button type="button" id="btnCloseUpgradeModal" class="w-9 h-9 rounded-xl bg-slate-800/85 hover:bg-slate-700 border border-slate-700 text-slate-200 hover:text-purple-300 flex items-center justify-center transition shrink-0" title="Kembali">
+          <i class="fa-solid fa-arrow-left"></i>
         </button>
+        <div class="min-w-0 flex-1">
+          <span class="text-[10px] uppercase font-bold text-purple-300 tracking-wider">UPGRADE MBPS &amp; BONUS NETFLIX</span>
+          <h3 class="text-base sm:text-lg font-black text-white leading-tight">Ajukan Update Paket &amp; Netflix</h3>
+        </div>
       </div>
 
+      <div class="p-4 sm:p-6 overflow-y-auto flex-1">
       <form id="packageUpgradeForm" class="space-y-3.5 text-xs">
         <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex justify-between items-center gap-2">
           <span class="text-slate-400">Paket Saat Ini:</span>
@@ -1177,6 +1181,7 @@
           <button type="submit" id="btnSubmitUpgradePkg" class="flex-1 py-2.5 rounded-xl btn-neon-purple font-black uppercase tracking-wider">Kirim Pengajuan</button>
         </div>
       </form>
+      </div>
     </div>
   </div>
 
@@ -1184,21 +1189,23 @@
   <!-- MODAL KONFIRMASI & PEMBARUAN EMAIL PELANGGAN -->
   <!-- ======================================================== -->
   <div id="emailConfirmModal" class="hidden fixed inset-0 z-[72] flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-4">
-    <div class="bg-slate-900 border border-cyan-500/35 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-5 relative">
-      <div class="flex items-start justify-between gap-3">
-        <div class="flex items-center gap-3.5">
-          <div class="w-11 h-11 rounded-2xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-300 text-lg shrink-0">
+    <div class="bg-slate-900 border border-cyan-500/35 rounded-3xl max-w-md w-full max-h-[92dvh] shadow-2xl flex flex-col overflow-hidden relative">
+      <div class="flex items-center gap-3 px-5 py-4 bg-slate-900 border-b border-slate-800 shrink-0">
+        <button type="button" id="btnCloseEmailModalX" class="w-9 h-9 rounded-xl bg-slate-800/85 hover:bg-slate-700 border border-slate-700 text-slate-200 hover:text-cyan-300 flex items-center justify-center transition shrink-0" title="Kembali">
+          <i class="fa-solid fa-arrow-left"></i>
+        </button>
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <div class="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-300 text-base shrink-0">
             <i class="fa-solid fa-envelope-circle-check"></i>
           </div>
-          <div>
+          <div class="min-w-0">
             <h3 class="font-extrabold text-white text-base leading-tight">Konfirmasi Alamat Email</h3>
             <p class="text-[11px] text-slate-400 mt-0.5">Notifikasi resmi akun &amp; tagihan Ashtatic</p>
           </div>
         </div>
-        <button type="button" id="btnCloseEmailModalX" class="text-slate-500 hover:text-slate-200 p-1 text-base transition" title="Tutup">
-          <i class="fa-solid fa-xmark"></i>
-        </button>
       </div>
+
+      <div class="p-5 sm:p-6 overflow-y-auto flex-1 space-y-5">
 
       <div class="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2.5 text-xs text-slate-300 leading-relaxed">
         <p id="emailModalGreeting" class="font-semibold text-white">Yth. Bapak/Ibu,</p>
@@ -1267,6 +1274,71 @@
           </button>
         </div>
       </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================== -->
+  <!-- MODAL PENGINGAT H-3 MASA AKTIF NETFLIX / YOUTUBE / ADD-ON -->
+  <!-- ======================================================== -->
+  <div id="addonExpiryModal" class="hidden fixed inset-0 z-[73] flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-4">
+    <div class="bg-slate-900 border border-rose-500/40 rounded-3xl max-w-md w-full max-h-[92dvh] shadow-2xl flex flex-col overflow-hidden relative">
+      <div class="flex items-center gap-3 px-5 py-4 bg-slate-900 border-b border-slate-800 shrink-0">
+        <button type="button" id="btnCloseAddonExpiryModalX" class="w-9 h-9 rounded-xl bg-slate-800/85 hover:bg-slate-700 border border-slate-700 text-slate-200 hover:text-rose-300 flex items-center justify-center transition shrink-0" title="Kembali">
+          <i class="fa-solid fa-arrow-left"></i>
+        </button>
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <div class="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center text-rose-300 text-base shrink-0">
+            <i class="fa-solid fa-film"></i>
+          </div>
+          <div class="min-w-0">
+            <h3 id="addonExpiryModalTitle" class="font-extrabold text-white text-base leading-tight">Masa Aktif Layanan Hampir Habis</h3>
+            <p class="text-[11px] text-slate-400 mt-0.5">Konfirmasi perpanjangan atau penghentian paket</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="p-5 sm:p-6 overflow-y-auto flex-1 space-y-4">
+        <div class="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2 text-xs text-slate-300 leading-relaxed">
+          <p id="addonExpiryGreeting" class="font-semibold text-white">Yth. Bapak/Ibu,</p>
+          <p id="addonExpiryDesc">
+            Masa aktif layanan tambahan Anda tersisa kurang dari 3 hari. Silakan pilih untuk melanjutkan atau menghentikan layanan agar penagihan bulan berikutnya sesuai keinginan Bapak/Ibu.
+          </p>
+        </div>
+
+        <div class="p-3.5 rounded-2xl bg-rose-950/25 border border-rose-500/35 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] text-slate-400">Layanan Aktif Saat Ini</span>
+            <span id="addonExpiryCountdownBadge" class="px-2.5 py-0.5 rounded-full bg-amber-950/90 border border-amber-500/40 text-amber-300 font-mono text-[10px] font-bold">
+              Sisa 3 Hari
+            </span>
+          </div>
+          <p id="addonExpiryCurrentLabel" class="font-extrabold text-rose-300 text-sm">-</p>
+          <p id="addonExpiryCurrentPrice" class="text-[11px] text-slate-300 font-mono">-</p>
+        </div>
+
+        <div>
+          <label for="addonExpiryPlanSelect" class="block text-xs font-bold text-slate-200 mb-1.5">
+            Pilihan Paket Jika Melanjutkan:
+          </label>
+          <select id="addonExpiryPlanSelect" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-cyan-500/40 text-white text-xs focus:border-cyan-400 focus:outline-none">
+          </select>
+        </div>
+
+        <div class="space-y-2.5 pt-1">
+          <button type="button" id="btnAddonExpiryContinue" class="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-extrabold text-sm shadow-lg transition flex items-center justify-center gap-2">
+            <i class="fa-solid fa-rotate"></i>
+            <span>Lanjutkan Paket</span>
+          </button>
+          <button type="button" id="btnAddonExpiryStop" class="w-full py-2.5 px-4 rounded-xl bg-rose-950/80 hover:bg-rose-900 border border-rose-500/45 text-rose-200 font-bold text-xs transition flex items-center justify-center gap-2">
+            <i class="fa-solid fa-circle-stop"></i>
+            <span>Berhenti Paket Ini</span>
+          </button>
+          <button type="button" id="btnDismissAddonExpiryModal" class="w-full py-1.5 text-[11px] text-slate-400 hover:text-slate-200 transition">
+            Putuskan nanti
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 

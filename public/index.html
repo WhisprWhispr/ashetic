@@ -683,25 +683,27 @@
   <!-- ======================================================== -->
   <!-- MODAL FORM DAFTAR PASANG BARU (ULTRA RESPONSIVE & TIDY) -->
   <!-- ======================================================== -->
-  <div id="registerModal" class="hidden fixed inset-0 z-50 items-center justify-center p-3 sm:p-4 modal-backdrop overflow-y-auto">
-    <div class="relative w-full max-w-xl bg-[#09112a] border border-cyan-400/40 rounded-2xl sm:rounded-3xl p-5 sm:p-7 shadow-[0_0_50px_rgba(0,240,255,0.3)] my-auto max-h-[92vh] overflow-y-auto">
+  <div id="registerModal" class="hidden fixed inset-0 z-50 items-center justify-center p-3 sm:p-4 modal-backdrop">
+    <div class="relative w-full max-w-xl bg-[#09112a] border border-cyan-400/40 rounded-2xl sm:rounded-3xl shadow-[0_0_50px_rgba(0,240,255,0.3)] my-auto max-h-[92vh] flex flex-col overflow-hidden">
       
-      <!-- Close Button -->
-      <button class="btn-close-register absolute top-4 right-4 text-slate-400 hover:text-white text-xl p-1.5 rounded-lg hover:bg-slate-800 transition">
-        <i class="fa-solid fa-xmark"></i>
-      </button>
-
-      <!-- Modal Title -->
-      <div class="mb-5 pr-8">
-        <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-950 border border-cyan-400/30 text-cyan-400 text-[10px] sm:text-xs font-bold uppercase mb-1.5">
-          <i class="fa-solid fa-bolt"></i> Registrasi Pasang Baru
+      <!-- Sticky Non-Scrolling Modal Header -->
+      <div class="flex items-start gap-3 px-4 sm:px-6 py-4 bg-[#09112a] border-b border-slate-800/90 shrink-0">
+        <button type="button" class="btn-close-register w-9 h-9 rounded-xl bg-slate-800/85 hover:bg-slate-700 border border-slate-700 text-slate-200 hover:text-cyan-300 flex items-center justify-center transition shrink-0 mt-0.5" title="Kembali">
+          <i class="fa-solid fa-arrow-left"></i>
+        </button>
+        <div class="min-w-0 flex-1">
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-950 border border-cyan-400/30 text-cyan-400 text-[10px] sm:text-xs font-bold uppercase mb-1">
+            <i class="fa-solid fa-bolt"></i> Registrasi Pasang Baru
+          </div>
+          <h3 class="text-lg sm:text-2xl font-extrabold text-white leading-tight">Formulir Pendaftaran Ashtatic</h3>
+          <p class="text-[11px] sm:text-xs text-slate-300 mt-0.5">
+            Isi formulir di bawah ini. Tim kami akan segera memverifikasi jaringan dan menjadwalkan instalasi.
+          </p>
         </div>
-        <h3 class="text-xl sm:text-2xl font-extrabold text-white">Formulir Pendaftaran Ashtatic</h3>
-        <p class="text-xs text-slate-300 mt-0.5">
-          Isi formulir di bawah ini. Tim kami akan segera memverifikasi jaringan dan menjadwalkan instalasi.
-        </p>
       </div>
 
+      <!-- Scrollable Body -->
+      <div class="p-4 sm:p-6 overflow-y-auto flex-1">
       <!-- Form Inputs -->
       <form id="registrationForm" class="space-y-3.5">
         
@@ -813,6 +815,10 @@
             Kode Referral Tetangga / Pengajak (Opsional)
           </label>
           <input type="text" id="regReferralCode" placeholder="Contoh: ASH-REF-2611 (kosongkan jika tidak ada)" class="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-emerald-500/30 text-emerald-300 font-mono uppercase placeholder:normal-case placeholder:font-sans placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-400">
+          <p id="regReferralAutoNotice" class="hidden text-[11px] text-emerald-300 font-semibold mt-1.5 flex items-center gap-1.5">
+            <i class="fa-solid fa-circle-check text-emerald-400"></i>
+            <span id="regReferralAutoText">Kode undangan terisi otomatis dari link undangan.</span>
+          </p>
         </div>
 
         <!-- Syarat & Ketentuan Info -->
@@ -830,6 +836,7 @@
         </div>
 
       </form>
+      </div>
 
     </div>
   </div>
@@ -886,11 +893,16 @@
   <!-- MODAL LIGHTBOX POSTER RESMI -->
   <!-- ======================================================== -->
   <div id="posterModal" class="hidden fixed inset-0 z-50 items-center justify-center p-3 sm:p-4 modal-backdrop">
-    <div class="relative max-w-lg max-h-[90vh] bg-slate-950 p-2 sm:p-3 rounded-2xl sm:rounded-3xl border border-cyan-400/50 shadow-2xl flex flex-col items-center">
-      <button id="btnClosePosterModal" class="absolute top-4 right-4 z-10 w-8 h-8 rounded-full bg-slate-900/80 text-white flex items-center justify-center hover:bg-red-600 transition">
-        <i class="fa-solid fa-xmark"></i>
-      </button>
-      <img src="/images/poster.jpg" alt="Poster Resmi Ashtatic Internet Solution" class="max-h-[82vh] w-auto rounded-xl object-contain">
+    <div class="relative max-w-lg w-full max-h-[92vh] bg-slate-950 rounded-2xl sm:rounded-3xl border border-cyan-400/50 shadow-2xl flex flex-col overflow-hidden">
+      <div class="flex items-center gap-3 px-4 py-3 bg-slate-950 border-b border-slate-800 shrink-0">
+        <button type="button" id="btnClosePosterModal" class="w-9 h-9 rounded-xl bg-slate-800/85 hover:bg-slate-700 border border-slate-700 text-slate-200 hover:text-cyan-300 flex items-center justify-center transition shrink-0" title="Kembali">
+          <i class="fa-solid fa-arrow-left"></i>
+        </button>
+        <span class="text-xs sm:text-sm font-bold text-white">Poster Resmi Ashtatic Internet Solution</span>
+      </div>
+      <div class="p-2.5 sm:p-3 overflow-y-auto flex justify-center">
+        <img src="/images/poster.jpg" alt="Poster Resmi Ashtatic Internet Solution" class="max-h-[78vh] w-auto rounded-xl object-contain">
+      </div>
     </div>
   </div>
 

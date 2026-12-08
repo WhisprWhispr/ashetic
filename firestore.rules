@@ -71,6 +71,8 @@ service cloud.firestore {
                         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                           'email',
                           'emailConfirmedAt',
+                          'netflixBonus',
+                          'extraAddon',
                           'wifiSSID',
                           'wifiPassword',
                           'wifiConfiguredAt',
@@ -85,6 +87,14 @@ service cloud.firestore {
                         && (
                           !('pendingPackageChange' in request.resource.data.diff(resource.data).affectedKeys())
                           || request.resource.data.pendingPackageChange.status == 'pending'
+                        )
+                        && (
+                          !('netflixBonus' in request.resource.data.diff(resource.data).affectedKeys())
+                          || request.resource.data.netflixBonus.status == 'cancelled'
+                        )
+                        && (
+                          !('extraAddon' in request.resource.data.diff(resource.data).affectedKeys())
+                          || request.resource.data.extraAddon.status == 'cancelled'
                         )
                         && (
                           !('email' in request.resource.data.diff(resource.data).affectedKeys())

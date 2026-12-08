@@ -2744,6 +2744,112 @@ export async function updateCustomerAccountEmail(ticketId, email, options = {}) 
   };
 }
 
+const REFERRAL_INVITE_STORAGE_KEY = "ashtatic_invited_ref_code";
+
+export function extractReferralCodeFromLocation() {
+  if (typeof window === "undefined") return "";
+  try {
+    const params = new URLSearchParams(window.location.search || "");
+    const raw =
+      params.get("ref") ||
+      params.get("referral") ||
+      params.get("kode") ||
+      params.get("invite") ||
+      params.get("code") ||
+      "";
+    if (raw && raw.trim()) return raw.trim().toUpperCase();
+    const hash = String(window.location.hash || "");
+    const hashMatch = hash.match(/(?:ref|referral|kode)=([A-Za-z0-9_-]{4,32})/i);
+    return hashMatch ? hashMatch[1].trim().toUpperCase() : "";
+  } catch {
+    return "";
+  }
+}
+
+export function captureReferralCodeFromUrl() {
+  const fromUrl = extractReferralCodeFromLocation();
+  if (fromUrl && typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(REFERRAL_INVITE_STORAGE_KEY, fromUrl);
+    } catch {}
+  }
+  return fromUrl;
+}
+
+export function getSavedReferralInviteCode() {
+  const fromUrl = captureReferralCodeFromUrl();
+  if (fromUrl) return fromUrl;
+  if (typeof localStorage === "undefined") return "";
+  try {
+    return String(localStorage.getItem(REFERRAL_INVITE_STORAGE_KEY) || "").trim().toUpperCase();
+  } catch {
+    return "";
+  }
+}
+
+export function clearSavedReferralInviteCode() {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.removeItem(REFERRAL_INVITE_STORAGE_KEY);
+  } catch {}
+}
+
+captureReferralCodeFromUrl();
+
+export async function stopCustomerAddon(ticketId, addonType = "netflix", currentAddonObj = {}, options = {}) {
+  const cleanTicket = String(ticketId || "").trim().toUpperCase();
+  const resolvedType = addonType === "extra" ? "extra" : "netflix";
+  if (!cleanTicket) return { success: false, message: "ID tiket tidak ditemukan." };
+
+  const nowIso = new Date().toISOString();
+  const fieldName = resolvedType === "extra" ? "extraAddon" : "netflixBonus";
+  const nextAddon = {
+    ...(currentAddonObj || {}),
+    status: "cancelled",
+    cancelledAt: nowIso,
+    cancelReason: String(options?.reason || "customer_stopped_before_expiry")
+  };
+
+  let fsOk = false;
+  let srvOk = false;
+
+  if (isFirestoreAvailable && db) {
+    try {
+      await updateDoc(doc(db, "registrations", cleanTicket), {
+        [fieldName]: nextAddon,
+        updatedAt: nowIso
+      });
+      fsOk = true;
+    } catch {}
+  }
+
+  try {
+    const res = await fetch("/api/account/addon-decision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ticketId: cleanTicket,
+        addonType: resolvedType,
+        action: "stop",
+        reason: nextAddon.cancelReason
+      })
+    });
+    if (res.ok) srvOk = true;
+  } catch {}
+
+  if (fsOk || srvOk) {
+    appendCustomerActivityLog(cleanTicket, {
+      action: resolvedType === "extra" ? "extra_addon_stopped" : "netflix_addon_stopped",
+      label: resolvedType === "extra" ? "Paket Add-on Dihentikan Pelanggan" : "Paket Netflix Dihentikan Pelanggan",
+      detail: `${nextAddon.label || (resolvedType === "extra" ? "Add-on Hiburan / YouTube" : "Bonus Netflix")} dihentikan melalui notifikasi H-3`,
+      actor: "Pelanggan",
+      timestamp: nowIso
+    });
+  }
+
+  return { success: fsOk || srvOk, addonType: resolvedType, [fieldName]: nextAddon };
+}
+
 export async function resolvePackageChangeRequest(ticketId, upgradeObj, approve, adminNote = "", adminToken = "", options = {}) {
   const cleanTicket = String(ticketId || "").toUpperCase();
   const nowIso = new Date().toISOString();
