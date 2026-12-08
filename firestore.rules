@@ -15,8 +15,9 @@ rules_version = '2';
  *   isolir, & bonus referral khusus Admin
  * - Pelanggan tetap dapat daftar baru, lacak, bayar QRIS (termasuk multi-bulan),
  *   konfirmasi/update email, atur nomor WA cadangan, atur WiFi, hentikan add-on H-3,
- *   ajukan upgrade Mbps/Netflix/add-on, lapor gangguan, beri rating teknisi (1x saat
- *   selesai), serta cek status jaringan, promo, & area tanpa perlu akun Firebase Auth
+ *   ajukan upgrade Mbps/Netflix/add-on (dengan kunci keputusan 1x H-3 dari email/pop-up),
+ *   lapor gangguan, beri rating teknisi (1x saat selesai), serta cek status jaringan,
+ *   promo, & area tanpa perlu akun Firebase Auth
  * - Sinkronisasi Live WiFi ARP dari server PC lokal tetap diizinkan
  *
  * CARA MEMASANG RULES INI DI FIREBASE CONSOLE:
@@ -33,6 +34,22 @@ service cloud.firestore {
     // Helper: Cek apakah user sudah login sebagai Admin via Firebase Authentication
     function isAdmin() {
       return request.auth != null;
+    }
+
+    // Helper: Kunci Keputusan 1x H-3 Add-on (Netflix / YouTube) agar pilihan berlawanan tidak bisa menimpa
+    function hasPendingH3Renewal(data, addonType) {
+      return ('pendingPackageChange' in data)
+        && data.pendingPackageChange is map
+        && ('status' in data.pendingPackageChange) && data.pendingPackageChange.status == 'pending'
+        && ('renewalAddonType' in data.pendingPackageChange) && data.pendingPackageChange.renewalAddonType == addonType
+        && ('requestSource' in data.pendingPackageChange) && data.pendingPackageChange.requestSource in ['email_h3_button', 'addon_expiry_popup'];
+    }
+
+    function isAddonStopped(data, fieldName) {
+      return (fieldName in data)
+        && data[fieldName] is map
+        && ('status' in data[fieldName])
+        && data[fieldName].status == 'cancelled';
     }
 
     // ==========================================================================
@@ -92,6 +109,14 @@ service cloud.firestore {
                           || (
                             request.resource.data.pendingPackageChange is map
                             && request.resource.data.pendingPackageChange.status == 'pending'
+                            && (
+                              !('requestSource' in request.resource.data.pendingPackageChange)
+                              || !(request.resource.data.pendingPackageChange.requestSource in ['email_h3_button', 'addon_expiry_popup'])
+                              || (
+                                !(('renewalAddonType' in request.resource.data.pendingPackageChange) && request.resource.data.pendingPackageChange.renewalAddonType == 'netflix' && isAddonStopped(resource.data, 'netflixBonus'))
+                                && !(('renewalAddonType' in request.resource.data.pendingPackageChange) && request.resource.data.pendingPackageChange.renewalAddonType == 'extra' && isAddonStopped(resource.data, 'extraAddon'))
+                              )
+                            )
                           )
                         )
                         && (
@@ -106,6 +131,7 @@ service cloud.firestore {
                           || (
                             request.resource.data.netflixBonus is map
                             && request.resource.data.netflixBonus.status == 'cancelled'
+                            && !hasPendingH3Renewal(resource.data, 'netflix')
                           )
                         )
                         && (
@@ -113,6 +139,7 @@ service cloud.firestore {
                           || (
                             request.resource.data.extraAddon is map
                             && request.resource.data.extraAddon.status == 'cancelled'
+                            && !hasPendingH3Renewal(resource.data, 'extra')
                           )
                         )
                         && (
