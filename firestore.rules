@@ -10,12 +10,13 @@ rules_version = '2';
  * Pembaruan Security Rules:
  * - Admin wajib login dengan Email & Kata Sandi di Firebase Authentication
  * - Proteksi hapus permanen (registrations, network_reports, payments) khusus Admin
- * - Proteksi tulis Status Jaringan & Cakupan Area (settings/*) khusus Admin
+ * - Proteksi tulis Status Jaringan, Cakupan Area, & Promo Bayar Sekaligus (settings/*) khusus Admin
  * - Proteksi pengubahan harga paket, Netflix Locker, add-on hiburan, jadwal teknisi,
  *   isolir, & bonus referral khusus Admin
- * - Pelanggan tetap dapat daftar baru, lacak, bayar QRIS, atur WiFi, ajukan upgrade
- *   Mbps/Netflix/add-on, lapor gangguan, beri rating teknisi (1x saat selesai),
- *   serta cek status jaringan & area tanpa perlu akun Firebase Auth
+ * - Pelanggan tetap dapat daftar baru, lacak, bayar QRIS (termasuk multi-bulan),
+ *   konfirmasi/update email, atur nomor WA cadangan, atur WiFi, hentikan add-on H-3,
+ *   ajukan upgrade Mbps/Netflix/add-on, lapor gangguan, beri rating teknisi (1x saat
+ *   selesai), serta cek status jaringan, promo, & area tanpa perlu akun Firebase Auth
  * - Sinkronisasi Live WiFi ARP dari server PC lokal tetap diizinkan
  *
  * CARA MEMASANG RULES INI DI FIREBASE CONSOLE:
@@ -64,8 +65,9 @@ service cloud.firestore {
 
       // UPDATE:
       // - Admin terautentikasi bebas mengubah status, isolir, persetujuan upgrade, & referral
-      // - Pelanggan / sinkronisasi PC lokal hanya boleh mengubah konfigurasi WiFi,
-      //   daftar perangkat/blokir, atau mengajukan permintaan ganti paket (status 'pending')
+      // - Pelanggan / sinkronisasi PC lokal hanya boleh mengubah email, No. WA cadangan,
+      //   konfigurasi WiFi/perangkat, berhenti add-on (status 'cancelled'), atau mengajukan
+      //   permintaan ganti/perpanjangan paket (status 'pending')
       allow update: if isAdmin()
                       || (
                         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -87,7 +89,10 @@ service cloud.firestore {
                         ])
                         && (
                           !('pendingPackageChange' in request.resource.data.diff(resource.data).affectedKeys())
-                          || request.resource.data.pendingPackageChange.status == 'pending'
+                          || (
+                            request.resource.data.pendingPackageChange is map
+                            && request.resource.data.pendingPackageChange.status == 'pending'
+                          )
                         )
                         && (
                           !('backupPhone' in request.resource.data.diff(resource.data).affectedKeys())
@@ -98,11 +103,17 @@ service cloud.firestore {
                         )
                         && (
                           !('netflixBonus' in request.resource.data.diff(resource.data).affectedKeys())
-                          || request.resource.data.netflixBonus.status == 'cancelled'
+                          || (
+                            request.resource.data.netflixBonus is map
+                            && request.resource.data.netflixBonus.status == 'cancelled'
+                          )
                         )
                         && (
                           !('extraAddon' in request.resource.data.diff(resource.data).affectedKeys())
-                          || request.resource.data.extraAddon.status == 'cancelled'
+                          || (
+                            request.resource.data.extraAddon is map
+                            && request.resource.data.extraAddon.status == 'cancelled'
+                          )
                         )
                         && (
                           !('email' in request.resource.data.diff(resource.data).affectedKeys())
@@ -180,13 +191,13 @@ service cloud.firestore {
     }
 
     // ==========================================================================
-    // 4. KOLEKSI: settings (network_status & coverage_areas)
+    // 4. KOLEKSI: settings (network_status, coverage_areas, & multi_month_promo)
     // ==========================================================================
     match /settings/{docId} {
-      // Pengunjung & pelanggan membaca status gangguan massal & cakupan wilayah
+      // Pengunjung & pelanggan membaca status gangguan massal, cakupan wilayah, & promo bayar sekaligus
       allow read: if true;
 
-      // Hanya Admin yang dapat mengubah pengumuman gangguan massal & cakupan area
+      // Hanya Admin yang dapat mengubah pengumuman jaringan, cakupan area, & promo bayar sekaligus
       allow write: if isAdmin();
     }
 

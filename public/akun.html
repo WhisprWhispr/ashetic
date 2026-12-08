@@ -1499,17 +1499,31 @@
       </div>
 
       <div class="p-5 sm:p-6 overflow-y-auto flex-1 space-y-4">
-        <div class="p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800 text-xs text-slate-300 leading-relaxed space-y-1.5">
-          <p class="font-semibold text-white">Fungsi Nomor WA Cadangan:</p>
+        <div class="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 text-xs text-slate-300 leading-relaxed space-y-2.5">
+          <p id="backupPhoneGreeting" class="font-semibold text-white">Yth. Bapak/Ibu,</p>
           <p>
-            Nomor ini dapat digunakan oleh pasangan, orang tua, atau pengelola rumah/kos untuk ikut masuk ke portal akun ini serta menjadi kontak cadangan bagi teknisi bila nomor utama sedang sibuk.
+            Akun Anda saat ini belum memiliki <strong>Nomor WhatsApp Cadangan / Keluarga</strong>. Kami menyarankan untuk menambahkan 1 nomor alternatif agar layanan tetap terhubung apabila nomor utama sedang sibuk atau tidak aktif:
           </p>
+          <ul class="space-y-1.5 text-[11px] text-slate-300 pt-0.5">
+            <li class="flex items-center gap-2">
+              <i class="fa-solid fa-check text-emerald-400 text-[10px] shrink-0"></i>
+              <span>Pasangan / keluarga dapat ikut login ke portal tagihan &amp; WiFi ini</span>
+            </li>
+            <li class="flex items-center gap-2">
+              <i class="fa-solid fa-check text-emerald-400 text-[10px] shrink-0"></i>
+              <span>Kontak cadangan bagi teknisi saat kunjungan atau penanganan gangguan</span>
+            </li>
+            <li class="flex items-center gap-2">
+              <i class="fa-solid fa-check text-emerald-400 text-[10px] shrink-0"></i>
+              <span>Memudahkan komunikasi penting terkait layanan internet Anda</span>
+            </li>
+          </ul>
         </div>
 
         <form id="backupPhoneForm" class="space-y-3" novalidate>
           <div>
             <label for="backupPhoneInput" class="block text-xs font-bold text-slate-200 mb-1.5">
-              Nomor WhatsApp Cadangan (Kosongkan untuk menghapus)
+              Masukkan Nomor WhatsApp Cadangan / Keluarga
             </label>
             <input
               type="tel"
@@ -1522,13 +1536,16 @@
           </div>
 
           <div class="flex gap-2.5 pt-1">
-            <button type="button" id="btnClearBackupPhone" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs transition">
+            <button type="button" id="btnClearBackupPhone" class="hidden px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs transition">
               Hapus Nomor
             </button>
-            <button type="submit" id="btnSaveBackupPhone" class="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-extrabold text-xs uppercase tracking-wide shadow-lg transition">
+            <button type="submit" id="btnSaveBackupPhone" class="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-extrabold text-xs uppercase tracking-wide shadow-lg transition">
               Simpan No. WA Cadangan
             </button>
           </div>
+          <button type="button" id="btnDismissBackupPhoneModal" class="w-full py-1.5 text-[11px] text-slate-400 hover:text-slate-200 transition">
+            Atur nanti saja
+          </button>
         </form>
       </div>
     </div>

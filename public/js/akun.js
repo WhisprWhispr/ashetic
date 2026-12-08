@@ -2729,8 +2729,8 @@ document.addEventListener("DOMContentLoaded", () => {
   function closeEmailConfirmModal() {
     if (emailConfirmModal) emailConfirmModal.classList.add("hidden");
     setTimeout(() => {
-      if (!maybePromptAddonExpiryModal()) {
-        maybePromptBillDueReminderModal();
+      if (!maybePromptAddonExpiryModal() && !maybePromptBillDueReminderModal()) {
+        maybePromptBackupPhoneModal();
       }
     }, 150);
   }
@@ -2777,7 +2777,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (emailOpened) return;
     const addonOpened = maybePromptAddonExpiryModal();
     if (addonOpened) return;
-    maybePromptBillDueReminderModal();
+    const dueOpened = maybePromptBillDueReminderModal();
+    if (dueOpened) return;
+    maybePromptBackupPhoneModal();
   }
 
   if (btnProfileEditEmail) {
@@ -3010,8 +3012,8 @@ document.addEventListener("DOMContentLoaded", () => {
     currentExpiringAddonContext = null;
     if (checkNextModal) {
       setTimeout(() => {
-        if (!addonExpiryModal || addonExpiryModal.classList.contains("hidden")) {
-          maybePromptBillDueReminderModal();
+        if ((!addonExpiryModal || addonExpiryModal.classList.contains("hidden")) && !maybePromptBillDueReminderModal()) {
+          maybePromptBackupPhoneModal();
         }
       }, 150);
     }
@@ -3101,7 +3103,9 @@ document.addEventListener("DOMContentLoaded", () => {
           closeAddonExpiryModal(false);
           showToast(`Permintaan lanjutkan ${chosenPlan.label} berhasil dikirim dan menunggu aktivasi Admin!`, "success", 4500);
           setTimeout(() => {
-            if (!maybePromptAddonExpiryModal()) maybePromptBillDueReminderModal();
+            if (!maybePromptAddonExpiryModal() && !maybePromptBillDueReminderModal()) {
+              maybePromptBackupPhoneModal();
+            }
           }, 200);
         } else {
           showToast("Gagal mengirim permintaan perpanjangan paket.", "error");
@@ -3141,7 +3145,9 @@ document.addEventListener("DOMContentLoaded", () => {
           closeAddonExpiryModal(false);
           showToast(`Layanan ${ctx.addonObj.label || "tambahan"} telah dihentikan.`, "success", 4500);
           setTimeout(() => {
-            if (!maybePromptAddonExpiryModal()) maybePromptBillDueReminderModal();
+            if (!maybePromptAddonExpiryModal() && !maybePromptBillDueReminderModal()) {
+              maybePromptBackupPhoneModal();
+            }
           }, 200);
         } else {
           showToast("Gagal menghentikan paket tambahan. Silakan coba lagi.", "error");
@@ -3285,9 +3291,16 @@ document.addEventListener("DOMContentLoaded", () => {
     billDueReminderModal.classList.remove("hidden");
   }
 
-  function closeBillDueReminderModal() {
+  function closeBillDueReminderModal(checkNextModal = true) {
     if (billDueReminderModal) billDueReminderModal.classList.add("hidden");
     currentDueReminderTargetBill = null;
+    if (checkNextModal) {
+      setTimeout(() => {
+        if (!billDueReminderModal || billDueReminderModal.classList.contains("hidden")) {
+          maybePromptBackupPhoneModal();
+        }
+      }, 150);
+    }
   }
 
   function maybePromptBillDueReminderModal() {
@@ -3308,13 +3321,13 @@ document.addEventListener("DOMContentLoaded", () => {
     return true;
   }
 
-  if (btnCloseBillDueModalX) btnCloseBillDueModalX.addEventListener("click", closeBillDueReminderModal);
-  if (btnDismissBillDueModal) btnDismissBillDueModal.addEventListener("click", closeBillDueReminderModal);
+  if (btnCloseBillDueModalX) btnCloseBillDueModalX.addEventListener("click", () => closeBillDueReminderModal(true));
+  if (btnDismissBillDueModal) btnDismissBillDueModal.addEventListener("click", () => closeBillDueReminderModal(true));
 
   if (btnPayFromDueModal) {
     btnPayFromDueModal.addEventListener("click", () => {
       const target = currentDueReminderTargetBill;
-      closeBillDueReminderModal();
+      closeBillDueReminderModal(false);
       if (!target) return;
       if (target.pendingTransaction && !isTxExpired(target.pendingTransaction)) {
         resumeQrisModal(target.pendingTransaction);
@@ -3357,25 +3370,35 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btnProfShareWifiWa")?.addEventListener("click", shareWifiCredentialsToWa);
 
   // ==========================================================
-  // 16. NOMOR WHATSAPP CADANGAN / KELUARGA (#6)
+  // 16. NOMOR WHATSAPP CADANGAN / KELUARGA (#6) & AUTO-PROMPT JIKA KOSONG
   // ==========================================================
+  const backupPhonePromptShownSessionTickets = new Set();
   const backupPhoneModal = document.getElementById("backupPhoneModal");
+  const backupPhoneGreeting = document.getElementById("backupPhoneGreeting");
   const backupPhoneForm = document.getElementById("backupPhoneForm");
   const backupPhoneInput = document.getElementById("backupPhoneInput");
   const backupPhoneErrorMsg = document.getElementById("backupPhoneErrorMsg");
   const btnProfileEditBackupPhone = document.getElementById("btnProfileEditBackupPhone");
   const btnCloseBackupPhoneModalX = document.getElementById("btnCloseBackupPhoneModalX");
+  const btnDismissBackupPhoneModal = document.getElementById("btnDismissBackupPhoneModal");
   const btnClearBackupPhone = document.getElementById("btnClearBackupPhone");
   const btnSaveBackupPhone = document.getElementById("btnSaveBackupPhone");
 
   function openBackupPhoneModal() {
     if (!backupPhoneModal || !activeAccount) return;
+    if (backupPhoneGreeting) {
+      backupPhoneGreeting.innerText = `Yth. Bapak/Ibu ${activeAccount.fullName || "Pelanggan"},`;
+    }
+    const existingPhone = String(activeAccount.backupPhone || "").trim();
+    if (btnClearBackupPhone) {
+      btnClearBackupPhone.classList.toggle("hidden", !existingPhone);
+    }
     if (backupPhoneErrorMsg) {
       backupPhoneErrorMsg.classList.add("hidden");
       backupPhoneErrorMsg.innerText = "";
     }
     if (backupPhoneInput) {
-      backupPhoneInput.value = activeAccount.backupPhone || "";
+      backupPhoneInput.value = existingPhone;
       setTimeout(() => backupPhoneInput.focus(), 40);
     }
     backupPhoneModal.classList.remove("hidden");
@@ -3383,6 +3406,23 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function closeBackupPhoneModal() {
     if (backupPhoneModal) backupPhoneModal.classList.add("hidden");
+  }
+
+  function maybePromptBackupPhoneModal(forceOpen = false) {
+    if (!activeAccount || !activeAccount.ticketId) return false;
+    if (!forceOpen) {
+      if (emailConfirmModal && !emailConfirmModal.classList.contains("hidden")) return false;
+      if (addonExpiryModal && !addonExpiryModal.classList.contains("hidden")) return false;
+      if (billDueReminderModal && !billDueReminderModal.classList.contains("hidden")) return false;
+      if (backupPhoneModal && !backupPhoneModal.classList.contains("hidden")) return false;
+
+      const hasBackup = Boolean(String(activeAccount.backupPhone || "").trim());
+      if (hasBackup) return false;
+      if (backupPhonePromptShownSessionTickets.has(activeAccount.ticketId)) return false;
+      backupPhonePromptShownSessionTickets.add(activeAccount.ticketId);
+    }
+    openBackupPhoneModal();
+    return true;
   }
 
   async function saveBackupPhoneValue(rawPhone) {
@@ -3441,8 +3481,9 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  if (btnProfileEditBackupPhone) btnProfileEditBackupPhone.addEventListener("click", openBackupPhoneModal);
+  if (btnProfileEditBackupPhone) btnProfileEditBackupPhone.addEventListener("click", () => maybePromptBackupPhoneModal(true));
   if (btnCloseBackupPhoneModalX) btnCloseBackupPhoneModalX.addEventListener("click", closeBackupPhoneModal);
+  if (btnDismissBackupPhoneModal) btnDismissBackupPhoneModal.addEventListener("click", closeBackupPhoneModal);
   if (btnClearBackupPhone) {
     btnClearBackupPhone.addEventListener("click", () => {
       if (backupPhoneInput) backupPhoneInput.value = "";
