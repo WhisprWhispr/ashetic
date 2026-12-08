@@ -1387,7 +1387,8 @@ async function applyReportStatusAndWifiSync(reportItem, { status, technician, ad
     reportItem.wifiAppliedAt = reportItem.updatedAt;
     if (res.updatedCustomer) {
       reportItem.appliedWifiSSID = res.updatedCustomer.wifiSSID || reportItem.customSSID || "";
-      const regIdx = adminRegistrations.findIndex(r => r.ticketId === res.updatedCustomer.ticketId);
+      const targetTid = String(res.updatedCustomer.ticketId || "").toUpperCase();
+      const regIdx = adminRegistrations.findIndex(r => String(r.ticketId || "").toUpperCase() === targetTid);
       if (regIdx !== -1) {
         adminRegistrations[regIdx] = {
           ...adminRegistrations[regIdx],
@@ -1397,7 +1398,7 @@ async function applyReportStatusAndWifiSync(reportItem, { status, technician, ad
           updatedAt: res.updatedCustomer.updatedAt
         };
         renderTable();
-        updateStats();
+        renderMetrics(adminRegistrations);
       }
     }
   }
@@ -1758,6 +1759,9 @@ function renderAdminReportsTable() {
         } else {
           showToast(res.message || "Gagal menyetujui perubahan WiFi.", "error");
         }
+      } catch (err) {
+        console.error("Gagal menyetujui WiFi laporan:", err);
+        showToast("Terjadi kendala saat menyetujui perubahan WiFi.", "error");
       } finally {
         btn.disabled = false;
         btn.innerHTML = origHtml;
