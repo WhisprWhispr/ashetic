@@ -21,6 +21,7 @@ import {
   sendAddonDecisionAdminEmail
 } from "./lib/resend-mailer.js";
 import { verifyFirebaseIdToken } from "./lib/firebase-auth.js";
+import { applyOneClickAddonDecision, buildAddonDecisionResultHtml } from "./lib/addon-decision-service.js";
 
 const execAsync = promisify(exec);
 
@@ -1761,6 +1762,42 @@ app.post("/api/notify/addon-decision", async (req, res) => {
     return res.status(emailRes.success ? 200 : 500).json(emailRes);
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6c-5c. 1-Klik Langsung dari Tombol Email H-3 -> langsung simpan keputusan & kirim ke Panel Admin -> respon OK
+app.get("/api/notify/addon-decision-action", async (req, res) => {
+  try {
+    const ticketId = String(req.query.ticket || "").trim().toUpperCase();
+    const decision = String(req.query.decision || "").trim().toLowerCase();
+    const addonType = req.query.addonType === "extra" ? "extra" : "netflix";
+    const addonKey = String(req.query.addonKey || "").trim();
+    const reqOrigin = `${req.protocol}://${req.get("host")}`;
+    const list = await readRegistrations();
+    const localCustomer = list.find(r => String(r.ticketId || "").toUpperCase() === ticketId) || null;
+
+    const result = await applyOneClickAddonDecision({
+      ticketId,
+      decision,
+      addonType,
+      addonKey,
+      source: "email_h3_button",
+      baseSiteUrl: reqOrigin,
+      localCustomer,
+      saveLocalCustomer: async (_cust, patchObj) => {
+        const idx = list.findIndex(r => String(r.ticketId || "").toUpperCase() === ticketId);
+        if (idx !== -1) {
+          list[idx] = { ...list[idx], ...patchObj };
+          await saveRegistrations(list);
+        }
+      }
+    });
+
+    const html = buildAddonDecisionResultHtml(result);
+    return res.status(result.statusCode || 200).set("Content-Type", "text/html; charset=utf-8").send(html);
+  } catch (err) {
+    const html = buildAddonDecisionResultHtml({ ok: false, errorMessage: err.message });
+    return res.status(500).set("Content-Type", "text/html; charset=utf-8").send(html);
   }
 });
 

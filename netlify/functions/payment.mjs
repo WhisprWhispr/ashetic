@@ -10,6 +10,7 @@ import {
   sendAddonDecisionAdminEmail
 } from "../../lib/resend-mailer.js";
 import { verifyFirebaseIdToken } from "../../lib/firebase-auth.js";
+import { applyOneClickAddonDecision, buildAddonDecisionResultHtml } from "../../lib/addon-decision-service.js";
 
 const BORDERPAY_BASE_URL = "https://borderpay.id/api/v1";
 const QRIS_OPEN_TIMESTAMP = new Date("2027-03-01T00:00:00+07:00").getTime();
@@ -302,6 +303,37 @@ export default async (req) => {
         baseSiteUrl: payload.baseSiteUrl || process.env.URL || url.origin || "https://ashtatic.netlify.app"
       }, mailerOpts);
       return new Response(JSON.stringify(emailRes), { status: emailRes.success ? 200 : 500, headers: corsHeaders });
+    }
+
+    // 9b. GET /api/notify/addon-decision-action (1-Klik dari Email H-3 -> langsung update Firestore + Admin Email -> tampil OK)
+    if (req.method === "GET" && path.endsWith("/addon-decision-action")) {
+      const decision = url.searchParams.get("decision") || "";
+      const addonType = url.searchParams.get("addonType") === "extra" ? "extra" : "netflix";
+      const ticketId = url.searchParams.get("ticket") || "";
+      const addonKey = url.searchParams.get("addonKey") || "";
+      const mailerOpts = {
+        apiKey: process.env.RESEND_API_KEY || "",
+        fromEmail: process.env.RESEND_FROM_EMAIL || "",
+        adminEmail: process.env.ADMIN_NOTIFY_EMAIL || ""
+      };
+      const result = await applyOneClickAddonDecision({
+        ticketId,
+        decision,
+        addonType,
+        addonKey,
+        source: "email_h3_button",
+        baseSiteUrl: process.env.URL || url.origin || "https://ashtatic.netlify.app",
+        projectId: process.env.FIREBASE_PROJECT_ID || "ashetic-93d32",
+        mailerConfig: mailerOpts
+      });
+      const html = buildAddonDecisionResultHtml(result);
+      return new Response(html, {
+        status: result.statusCode || 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store"
+        }
+      });
     }
 
     return new Response(JSON.stringify({ error: "Not Found" }), { status: 404, headers: corsHeaders });
