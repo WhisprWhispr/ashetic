@@ -1891,6 +1891,62 @@ app.post("/api/account/upgrade-package", async (req, res) => {
   }
 });
 
+app.post("/api/account/update-email", async (req, res) => {
+  try {
+    const { ticketId, email, confirmOnly } = req.body || {};
+    const cleanTicket = String(ticketId || "").trim().toUpperCase();
+    if (!cleanTicket) {
+      return res.status(400).json({ success: false, message: "ID tiket pelanggan wajib diisi." });
+    }
+    const list = await readRegistrations();
+    const idx = list.findIndex(r => String(r.ticketId || "").toUpperCase() === cleanTicket);
+    if (idx === -1) {
+      return res.status(404).json({ success: false, message: "Akun pelanggan tidak ditemukan." });
+    }
+
+    const previousEmail = String(list[idx].email || "").trim().toLowerCase();
+    const candidateEmail = String(email !== undefined && email !== null ? email : previousEmail).trim().toLowerCase();
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+    if (!candidateEmail || candidateEmail.length < 5 || candidateEmail.length > 160 || !emailPattern.test(candidateEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: "Format alamat email tidak valid. Pastikan menggunakan email aktif (contoh: nama@gmail.com)."
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const isChanged = candidateEmail !== previousEmail;
+    if (!confirmOnly || isChanged) {
+      list[idx].email = candidateEmail;
+    }
+    list[idx].emailConfirmedAt = nowIso;
+    list[idx].updatedAt = nowIso;
+
+    if (isChanged) {
+      appendActivityLog(list[idx], {
+        action: "customer_email_updated",
+        label: "Email Pelanggan Diperbarui",
+        detail: previousEmail ? `${previousEmail} -> ${candidateEmail}` : `Ditambahkan: ${candidateEmail}`,
+        actor: "Pelanggan",
+        timestamp: nowIso
+      });
+    }
+
+    await saveRegistrations(list);
+    return res.json({
+      success: true,
+      data: {
+        ticketId: cleanTicket,
+        email: list[idx].email,
+        emailConfirmedAt: nowIso,
+        updated: isChanged
+      }
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 app.put("/api/admin/upgrades/:ticketId", verifyAdmin, async (req, res) => {
   try {
     const ticketId = String(req.params.ticketId || "").toUpperCase();

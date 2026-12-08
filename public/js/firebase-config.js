@@ -2672,6 +2672,78 @@ export async function submitPackageChangeRequest(ticketId, upgradeObj) {
   return { success: fsOk || srvOk, upgradeRequest: payload };
 }
 
+export async function updateCustomerAccountEmail(ticketId, email, options = {}) {
+  const cleanTicket = String(ticketId || "").trim().toUpperCase();
+  const confirmOnly = Boolean(options?.confirmOnly);
+  const previousEmail = String(options?.previousEmail || "").trim().toLowerCase();
+  const normalizedEmail = String(email !== undefined && email !== null ? email : previousEmail).trim().toLowerCase();
+  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+  if (!cleanTicket || !normalizedEmail || normalizedEmail.length < 5 || normalizedEmail.length > 160 || !emailPattern.test(normalizedEmail)) {
+    return {
+      success: false,
+      message: "Format alamat email tidak valid. Contoh: nama@gmail.com"
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const isChanged = !confirmOnly || normalizedEmail !== previousEmail;
+  const fsPatch = {
+    emailConfirmedAt: nowIso,
+    updatedAt: nowIso
+  };
+  if (isChanged) {
+    fsPatch.email = normalizedEmail;
+  }
+
+  let fsOk = false;
+  let srvOk = false;
+  let srvMessage = "";
+
+  if (isFirestoreAvailable && db) {
+    try {
+      await updateDoc(doc(db, "registrations", cleanTicket), fsPatch);
+      fsOk = true;
+    } catch {}
+  }
+
+  try {
+    const res = await fetch("/api/account/update-email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ticketId: cleanTicket,
+        email: normalizedEmail,
+        confirmOnly
+      })
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json?.success) {
+      srvOk = true;
+    } else if (json?.message) {
+      srvMessage = json.message;
+    }
+  } catch {}
+
+  if ((fsOk || srvOk) && isChanged) {
+    appendCustomerActivityLog(cleanTicket, {
+      action: "customer_email_updated",
+      label: "Email Pelanggan Diperbarui",
+      detail: previousEmail ? `${previousEmail} -> ${normalizedEmail}` : `Ditambahkan: ${normalizedEmail}`,
+      actor: "Pelanggan",
+      timestamp: nowIso
+    });
+  }
+
+  return {
+    success: fsOk || srvOk,
+    email: normalizedEmail,
+    emailConfirmedAt: nowIso,
+    updated: isChanged,
+    message: fsOk || srvOk ? "" : (srvMessage || "Gagal memperbarui alamat email. Silakan coba lagi.")
+  };
+}
+
 export async function resolvePackageChangeRequest(ticketId, upgradeObj, approve, adminNote = "", adminToken = "", options = {}) {
   const cleanTicket = String(ticketId || "").toUpperCase();
   const nowIso = new Date().toISOString();

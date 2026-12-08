@@ -69,6 +69,8 @@ service cloud.firestore {
       allow update: if isAdmin()
                       || (
                         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                          'email',
+                          'emailConfirmedAt',
                           'wifiSSID',
                           'wifiPassword',
                           'wifiConfiguredAt',
@@ -83,6 +85,19 @@ service cloud.firestore {
                         && (
                           !('pendingPackageChange' in request.resource.data.diff(resource.data).affectedKeys())
                           || request.resource.data.pendingPackageChange.status == 'pending'
+                        )
+                        && (
+                          !('email' in request.resource.data.diff(resource.data).affectedKeys())
+                          || (
+                            request.resource.data.email is string
+                            && request.resource.data.email.size() >= 5
+                            && request.resource.data.email.size() <= 160
+                            && request.resource.data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$')
+                          )
+                        )
+                        && (
+                          !('emailConfirmedAt' in request.resource.data.diff(resource.data).affectedKeys())
+                          || request.resource.data.emailConfirmedAt is string
                         )
                       );
 

@@ -27,6 +27,7 @@ import {
   EXTRA_ENTERTAINMENT_PLANS,
   getExtraAddonPlan,
   submitPackageChangeRequest,
+  updateCustomerAccountEmail,
   getCustomerReferralCode,
   getCustomerReferralCredits,
   REFERRAL_DISCOUNT_AMOUNT,
@@ -176,6 +177,8 @@ document.addEventListener("DOMContentLoaded", () => {
     } catch (err) {
       // Biarkan sesi lokal tetap login meski jaringan sempat lambat
       console.warn("Background session sync skipped:", err);
+    } finally {
+      maybePromptEmailConfirmation();
     }
   }
 
@@ -232,6 +235,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!isAuto) {
         showToast(`Selamat datang, ${activeAccount.fullName}!`, "success");
       }
+      maybePromptEmailConfirmation();
     } catch (err) {
       console.error("Login akun error:", err);
       if (isAuto) {
@@ -272,6 +276,7 @@ document.addEventListener("DOMContentLoaded", () => {
         renderAccountProfile();
         startAccWifiRealtimeMonitoring(activeAccount.ticketId);
         await refreshBillingAndHistory();
+        maybePromptEmailConfirmation();
       }
     });
   }
@@ -2372,6 +2377,237 @@ document.addEventListener("DOMContentLoaded", () => {
         if (submitBtn) {
           submitBtn.disabled = false;
           submitBtn.innerHTML = orig;
+        }
+      }
+    });
+  }
+
+  // ==========================================================
+  // 12. POP-UP KONFIRMASI & PEMBARUAN EMAIL NOTIFIKASI PELANGGAN
+  // ==========================================================
+  const EMAIL_CONFIRMED_STORAGE_PREFIX = "ashtatic_email_confirmed_v1_";
+  const emailPromptShownSessionTickets = new Set();
+  let emailModalOpenedFromProfile = false;
+
+  const emailConfirmModal = document.getElementById("emailConfirmModal");
+  const emailModalGreeting = document.getElementById("emailModalGreeting");
+  const emailModalCurrentVal = document.getElementById("emailModalCurrentVal");
+  const emailModalEmptyNotice = document.getElementById("emailModalEmptyNotice");
+  const emailModalConfirmActions = document.getElementById("emailModalConfirmActions");
+  const emailModalEditForm = document.getElementById("emailModalEditForm");
+  const emailModalNewInput = document.getElementById("emailModalNewInput");
+  const emailModalErrorMsg = document.getElementById("emailModalErrorMsg");
+  const btnConfirmEmailOk = document.getElementById("btnConfirmEmailOk");
+  const btnSwitchEditEmail = document.getElementById("btnSwitchEditEmail");
+  const btnDismissEmailModal = document.getElementById("btnDismissEmailModal");
+  const btnCloseEmailModalX = document.getElementById("btnCloseEmailModalX");
+  const btnBackEmailConfirm = document.getElementById("btnBackEmailConfirm");
+  const btnSaveNewEmail = document.getElementById("btnSaveNewEmail");
+  const btnProfileEditEmail = document.getElementById("btnProfileEditEmail");
+
+  function isValidCustomerEmail(email) {
+    const val = String(email || "").trim();
+    return val.length >= 5 && val.length <= 160 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(val);
+  }
+
+  function isCustomerEmailConfirmed(account) {
+    if (!account || !account.ticketId) return false;
+    const currentEmail = String(account.email || "").trim().toLowerCase();
+    if (!isValidCustomerEmail(currentEmail)) return false;
+    if (account.emailConfirmedAt) return true;
+    try {
+      const savedConfirmed = localStorage.getItem(EMAIL_CONFIRMED_STORAGE_PREFIX + account.ticketId);
+      return Boolean(savedConfirmed && savedConfirmed.toLowerCase() === currentEmail);
+    } catch {
+      return false;
+    }
+  }
+
+  function setEmailModalView(editMode) {
+    if (!emailModalConfirmActions || !emailModalEditForm) return;
+    if (emailModalErrorMsg) {
+      emailModalErrorMsg.classList.add("hidden");
+      emailModalErrorMsg.innerText = "";
+    }
+    const currentEmail = String(activeAccount?.email || "").trim();
+    const hasValidEmail = isValidCustomerEmail(currentEmail);
+
+    if (editMode) {
+      emailModalConfirmActions.classList.add("hidden");
+      emailModalEditForm.classList.remove("hidden");
+      if (btnBackEmailConfirm) {
+        btnBackEmailConfirm.innerText = emailModalOpenedFromProfile || !hasValidEmail ? "Batal" : "Kembali";
+      }
+      if (emailModalNewInput) {
+        emailModalNewInput.value = hasValidEmail ? currentEmail : "";
+        setTimeout(() => emailModalNewInput.focus(), 40);
+      }
+    } else {
+      emailModalEditForm.classList.add("hidden");
+      emailModalConfirmActions.classList.remove("hidden");
+    }
+  }
+
+  function openEmailConfirmModal({ startInEditMode = false, openedFromProfile = false } = {}) {
+    if (!emailConfirmModal || !activeAccount) return;
+    emailModalOpenedFromProfile = Boolean(openedFromProfile);
+
+    const currentEmail = String(activeAccount.email || "").trim();
+    const hasValidEmail = isValidCustomerEmail(currentEmail);
+
+    if (emailModalGreeting) {
+      emailModalGreeting.innerText = `Yth. Bapak/Ibu ${activeAccount.fullName || "Pelanggan"},`;
+    }
+    if (emailModalCurrentVal) {
+      emailModalCurrentVal.innerText = hasValidEmail ? currentEmail : "Belum ada alamat email aktif terdaftar";
+      emailModalCurrentVal.className = hasValidEmail
+        ? "font-mono font-bold text-cyan-300 text-sm break-all"
+        : "font-semibold text-amber-300 text-xs";
+    }
+    if (emailModalEmptyNotice) {
+      emailModalEmptyNotice.classList.toggle("hidden", hasValidEmail);
+    }
+
+    setEmailModalView(startInEditMode || !hasValidEmail);
+    emailConfirmModal.classList.remove("hidden");
+  }
+
+  function closeEmailConfirmModal() {
+    if (emailConfirmModal) emailConfirmModal.classList.add("hidden");
+  }
+
+  function applyUpdatedCustomerEmail(nextEmail, confirmedAt) {
+    if (!activeAccount) return;
+    const cleanEmail = String(nextEmail || "").trim().toLowerCase();
+    const nowIso = confirmedAt || new Date().toISOString();
+
+    activeAccount.email = cleanEmail;
+    activeAccount.emailConfirmedAt = nowIso;
+
+    const matchIdx = allAccounts.findIndex(a => a.ticketId === activeAccount.ticketId);
+    if (matchIdx !== -1) {
+      allAccounts[matchIdx].email = cleanEmail;
+      allAccounts[matchIdx].emailConfirmedAt = nowIso;
+    }
+
+    try {
+      localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts));
+      localStorage.setItem(EMAIL_CONFIRMED_STORAGE_PREFIX + activeAccount.ticketId, cleanEmail);
+    } catch {}
+
+    renderAccountProfile();
+    renderFullProfileSection();
+  }
+
+  function maybePromptEmailConfirmation(forceOpen = false, startInEditMode = false) {
+    if (!activeAccount || !activeAccount.ticketId) return;
+    if (!forceOpen) {
+      if (emailPromptShownSessionTickets.has(activeAccount.ticketId)) return;
+      if (isCustomerEmailConfirmed(activeAccount)) return;
+      emailPromptShownSessionTickets.add(activeAccount.ticketId);
+    }
+    openEmailConfirmModal({
+      startInEditMode: startInEditMode || !isValidCustomerEmail(activeAccount.email),
+      openedFromProfile: forceOpen
+    });
+  }
+
+  if (btnProfileEditEmail) {
+    btnProfileEditEmail.addEventListener("click", () => {
+      maybePromptEmailConfirmation(true, true);
+    });
+  }
+
+  if (btnSwitchEditEmail) {
+    btnSwitchEditEmail.addEventListener("click", () => setEmailModalView(true));
+  }
+
+  if (btnBackEmailConfirm) {
+    btnBackEmailConfirm.addEventListener("click", () => {
+      if (emailModalOpenedFromProfile || !isValidCustomerEmail(activeAccount?.email)) {
+        closeEmailConfirmModal();
+      } else {
+        setEmailModalView(false);
+      }
+    });
+  }
+
+  if (btnCloseEmailModalX) btnCloseEmailModalX.addEventListener("click", closeEmailConfirmModal);
+  if (btnDismissEmailModal) btnDismissEmailModal.addEventListener("click", closeEmailConfirmModal);
+
+  if (btnConfirmEmailOk) {
+    btnConfirmEmailOk.addEventListener("click", async () => {
+      if (!activeAccount?.ticketId) return;
+      const origHtml = btnConfirmEmailOk.innerHTML;
+      btnConfirmEmailOk.disabled = true;
+      btnConfirmEmailOk.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Menyimpan konfirmasi...`;
+      try {
+        const res = await updateCustomerAccountEmail(activeAccount.ticketId, activeAccount.email, {
+          confirmOnly: true,
+          previousEmail: activeAccount.email
+        });
+        if (res.success) {
+          applyUpdatedCustomerEmail(res.email, res.emailConfirmedAt);
+          closeEmailConfirmModal();
+          showToast("Terima kasih! Email notifikasi Anda telah dikonfirmasi.", "success", 3800);
+        } else {
+          showToast(res.message || "Gagal mengonfirmasi email. Silakan coba lagi.", "error");
+        }
+      } finally {
+        btnConfirmEmailOk.disabled = false;
+        btnConfirmEmailOk.innerHTML = origHtml;
+      }
+    });
+  }
+
+  if (emailModalEditForm) {
+    emailModalEditForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!activeAccount?.ticketId) return;
+      const candidate = String(emailModalNewInput?.value || "").trim().toLowerCase();
+      if (!isValidCustomerEmail(candidate)) {
+        if (emailModalErrorMsg) {
+          emailModalErrorMsg.innerText = "Format alamat email belum sesuai. Contoh yang benar: nama@gmail.com";
+          emailModalErrorMsg.classList.remove("hidden");
+        }
+        if (emailModalNewInput) emailModalNewInput.focus();
+        return;
+      }
+
+      if (emailModalErrorMsg) emailModalErrorMsg.classList.add("hidden");
+      const origHtml = btnSaveNewEmail ? btnSaveNewEmail.innerHTML : "";
+      if (btnSaveNewEmail) {
+        btnSaveNewEmail.disabled = true;
+        btnSaveNewEmail.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Menyimpan...`;
+      }
+
+      try {
+        const prevEmail = String(activeAccount.email || "").trim().toLowerCase();
+        const res = await updateCustomerAccountEmail(activeAccount.ticketId, candidate, {
+          confirmOnly: false,
+          previousEmail: prevEmail
+        });
+        if (res.success) {
+          applyUpdatedCustomerEmail(res.email, res.emailConfirmedAt);
+          closeEmailConfirmModal();
+          showToast(
+            res.updated
+              ? `Email berhasil diperbarui menjadi ${res.email}. Notifikasi tagihan & info layanan akan dikirim ke email ini.`
+              : `Alamat email (${res.email}) telah terkonfirmasi aktif.`,
+            "success",
+            4500
+          );
+        } else {
+          if (emailModalErrorMsg) {
+            emailModalErrorMsg.innerText = res.message || "Gagal memperbarui alamat email. Silakan coba lagi.";
+            emailModalErrorMsg.classList.remove("hidden");
+          }
+          showToast(res.message || "Gagal memperbarui alamat email.", "error");
+        }
+      } finally {
+        if (btnSaveNewEmail) {
+          btnSaveNewEmail.disabled = false;
+          btnSaveNewEmail.innerHTML = origHtml;
         }
       }
     });
