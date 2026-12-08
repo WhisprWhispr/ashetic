@@ -2218,7 +2218,7 @@ document.addEventListener("DOMContentLoaded", () => {
           <div class="p-6 rounded-xl bg-slate-950/60 border border-slate-800 text-center text-xs text-slate-400 space-y-2">
             <i class="fa-solid ${isCloudOffline ? "fa-cloud-slash text-amber-400" : "fa-laptop text-slate-600"} text-xl"></i>
             <p class="font-semibold text-slate-300">${isCloudOffline ? "Scanner WiFi Real-Time PC Lokal Sedang Offline" : "Belum ada perangkat nyata yang terdeteksi saat ini."}</p>
-            <p class="text-[11px] text-slate-500">Hanya perangkat aktif nyata yang tampil di sini (tanpa data dummy). Jalankan server PC lokal & aktifkan Auto-Sync di Panel Admin untuk pemantauan live dari Netlify.</p>
+            <p class="text-[11px] text-slate-500">Hanya perangkat aktif nyata yang tampil di sini (tanpa data dummy). Pastikan perangkat router dalam kondisi online untuk pemantauan live.</p>
           </div>
         `;
       } else {
