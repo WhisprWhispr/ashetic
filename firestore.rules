@@ -14,11 +14,11 @@ rules_version = '2';
  * - Proteksi pengubahan harga paket, Netflix Locker, add-on hiburan, jadwal teknisi,
  *   isolir, & bonus referral khusus Admin
  * - Pelanggan tetap dapat daftar baru, lacak, bayar QRIS (termasuk multi-bulan),
- *   konfirmasi/update email, atur nomor WA cadangan, atur WiFi, hentikan add-on H-3,
- *   ajukan upgrade Mbps/Netflix/add-on (dengan kunci 1x: bila sudah Terkonfirmasi
- *   Lanjutkan tidak bisa Berhenti, dan bila sudah Terkonfirmasi Berhenti tidak bisa
- *   Lanjutkan), lapor gangguan, beri rating teknisi (1x saat selesai), serta cek status
- *   jaringan, promo, & area tanpa perlu akun Firebase Auth
+ *   konfirmasi/update email, atur nomor WA cadangan, buat/ganti PIN keamanan 6 angka,
+ *   sinkronisasi status isolir otomatis tgl 27 / buka isolir otomatis saat QRIS lunas,
+ *   atur WiFi, hentikan add-on H-3, ajukan upgrade Mbps/Netflix/add-on (dengan kunci 1x),
+ *   lapor gangguan, beri rating teknisi (1x saat selesai), serta cek status jaringan,
+ *   promo, & area tanpa perlu akun Firebase Auth
  * - Sinkronisasi Live WiFi ARP dari server PC lokal tetap diizinkan
  *
  * CARA MEMASANG RULES INI DI FIREBASE CONSOLE:
@@ -92,6 +92,15 @@ service cloud.firestore {
                           'email',
                           'emailConfirmedAt',
                           'backupPhone',
+                          'accountPin',
+                          'accountPinUpdatedAt',
+                          'isolated',
+                          'isolationReason',
+                          'autoIsolatedMonth',
+                          'autoIsolatedReason',
+                          'autoIsolatedAt',
+                          'isolationLiftedAt',
+                          'isolationUpdatedAt',
                           'netflixBonus',
                           'extraAddon',
                           'wifiSSID',
@@ -126,6 +135,29 @@ service cloud.firestore {
                             request.resource.data.backupPhone is string
                             && request.resource.data.backupPhone.size() <= 25
                           )
+                        )
+                        && (
+                          !('accountPin' in request.resource.data.diff(resource.data).affectedKeys())
+                          || (
+                            request.resource.data.accountPin is string
+                            && request.resource.data.accountPin.matches('^\\d{6}$')
+                          )
+                        )
+                        && (
+                          !('accountPinUpdatedAt' in request.resource.data.diff(resource.data).affectedKeys())
+                          || request.resource.data.accountPinUpdatedAt is string
+                        )
+                        && (
+                          !('isolated' in request.resource.data.diff(resource.data).affectedKeys())
+                          || request.resource.data.isolated is bool
+                        )
+                        && (
+                          !('isolationReason' in request.resource.data.diff(resource.data).affectedKeys())
+                          || (request.resource.data.isolationReason is string && request.resource.data.isolationReason.size() <= 250)
+                        )
+                        && (
+                          !('autoIsolatedReason' in request.resource.data.diff(resource.data).affectedKeys())
+                          || (request.resource.data.autoIsolatedReason is string && request.resource.data.autoIsolatedReason.size() <= 80)
                         )
                         && (
                           !('netflixBonus' in request.resource.data.diff(resource.data).affectedKeys())

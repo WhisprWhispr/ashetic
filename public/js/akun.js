@@ -34,6 +34,8 @@ import {
   getMultiMonthPromoConfig,
   buildMultiMonthPromoBundle,
   updateCustomerBackupPhone,
+  saveCustomerAccountPin,
+  syncAutoIsolationStatus,
   getCustomerReferralCode,
   getCustomerReferralCredits,
   REFERRAL_DISCOUNT_AMOUNT,
@@ -46,6 +48,7 @@ const OFFICIAL_CS_PHONE = "62895393903656";
 const SESSION_PHONE_KEY = "ashtatic_account_phone";
 const SESSION_TICKET_KEY = "ashtatic_account_ticket";
 const SESSION_ACCOUNTS_CACHE_KEY = "ashtatic_account_cache";
+const SESSION_PIN_VERIFIED_KEY = "ashtatic_account_pin_verified_v1";
 const ONE_HOUR_MS = 60 * 60 * 1000;
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -164,17 +167,48 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const savedPhone = paramPhone || localStorage.getItem(SESSION_PHONE_KEY);
 
+  let pendingPinAuthContext = null;
+
+  function normalizePinPhone(phone) {
+    let digits = String(phone || "").replace(/[^0-9]/g, "");
+    if (digits.startsWith("62")) digits = "0" + digits.slice(2);
+    else if (digits.startsWith("8")) digits = "0" + digits;
+    return digits;
+  }
+
+  function getExistingAccountPin(accounts = []) {
+    const found = (Array.isArray(accounts) ? accounts : []).find(a => /^\d{6}$/.test(String(a?.accountPin || "").trim()));
+    return found ? String(found.accountPin).trim() : "";
+  }
+
+  function isPinSessionVerified(accounts = [], phone = "") {
+    const existingPin = getExistingAccountPin(accounts);
+    if (!existingPin) return false;
+    try {
+      const saved = localStorage.getItem(SESSION_PIN_VERIFIED_KEY) || "";
+      return saved === `${normalizePinPhone(phone)}:${existingPin}`;
+    } catch {
+      return false;
+    }
+  }
+
+  function markPinSessionVerified(phone, pin) {
+    try {
+      localStorage.setItem(SESSION_PIN_VERIFIED_KEY, `${normalizePinPhone(phone)}:${String(pin || "").trim()}`);
+    } catch {}
+  }
+
   if (savedPhone) {
     if (loginPhoneInput) loginPhoneInput.value = savedPhone;
 
-    // Cek cache akun terlebih dahulu agar langsung masuk tanpa tunggu/tampil form login
+    // Cek cache akun & verifikasi PIN terlebih dahulu agar tetap aman
     let restoredFromCache = false;
     if (!paramPhone && !pendingEmailAddonAction) {
       try {
         const cachedRaw = localStorage.getItem(SESSION_ACCOUNTS_CACHE_KEY);
         if (cachedRaw) {
           const cachedAccounts = JSON.parse(cachedRaw);
-          if (Array.isArray(cachedAccounts) && cachedAccounts.length > 0) {
+          if (Array.isArray(cachedAccounts) && cachedAccounts.length > 0 && isPinSessionVerified(cachedAccounts, savedPhone)) {
             allAccounts = cachedAccounts;
             const savedTicket = localStorage.getItem(SESSION_TICKET_KEY);
             activeAccount = allAccounts.find(a => a.ticketId === savedTicket) || allAccounts[0];
@@ -207,12 +241,7 @@ document.addEventListener("DOMContentLoaded", () => {
             await performLogin(reg.phone, true);
             return;
           }
-          allAccounts = [reg];
-          activeAccount = reg;
-          setupMultiAccountSelector();
-          showDashboard();
-          await refreshBillingAndHistory();
-          checkAccountEntryModals();
+          await completeAuthenticatedLogin(reg.phone || "", [reg], true);
         } else {
           showToast("Akun tidak ditemukan. Silakan masuk dengan nomor HP terdaftar Anda.", "error", 5000);
           pendingEmailAddonAction = null;
@@ -224,10 +253,46 @@ document.addEventListener("DOMContentLoaded", () => {
     })();
   }
 
+  async function completeAuthenticatedLogin(phone, accounts, isAuto = false) {
+    allAccounts = accounts;
+    const savedTicket = localStorage.getItem(SESSION_TICKET_KEY);
+    activeAccount = allAccounts.find(a => a.ticketId === savedTicket) || allAccounts[0];
+
+    const validPin = getExistingAccountPin(allAccounts);
+    if (validPin && phone) {
+      markPinSessionVerified(phone, validPin);
+    }
+
+    if (phone) localStorage.setItem(SESSION_PHONE_KEY, phone);
+    localStorage.setItem(SESSION_TICKET_KEY, activeAccount.ticketId);
+    localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts));
+
+    setupMultiAccountSelector();
+    showDashboard();
+    await refreshBillingAndHistory();
+
+    if (!isAuto) {
+      showToast(`Selamat datang, ${activeAccount.fullName}!`, "success");
+    }
+    checkAccountEntryModals();
+  }
+
   async function syncSessionInBackground(phone) {
     try {
       const res = await loginCustomerByPhone(phone);
       if (res.success && Array.isArray(res.accounts) && res.accounts.length > 0) {
+        const existingPin = getExistingAccountPin(res.accounts);
+        if (!existingPin || !isPinSessionVerified(res.accounts, phone)) {
+          if (dashboardSection) dashboardSection.classList.add("hidden");
+          if (loginSection) loginSection.classList.remove("hidden");
+          pendingPinAuthContext = { phone, accounts: res.accounts, isAuto: true };
+          openAccountPinModal({
+            mode: existingPin ? "verify" : "setup",
+            phone,
+            accounts: res.accounts
+          });
+          return;
+        }
         allAccounts = res.accounts;
         const savedTicket = localStorage.getItem(SESSION_TICKET_KEY);
         activeAccount = allAccounts.find(a => a.ticketId === savedTicket) || allAccounts[0];
@@ -241,7 +306,9 @@ document.addEventListener("DOMContentLoaded", () => {
       // Biarkan sesi lokal tetap login meski jaringan sempat lambat
       console.warn("Background session sync skipped:", err);
     } finally {
-      checkAccountEntryModals();
+      if (!pendingPinAuthContext) {
+        checkAccountEntryModals();
+      }
     }
   }
 
@@ -270,7 +337,6 @@ document.addEventListener("DOMContentLoaded", () => {
       const res = await loginCustomerByPhone(phone);
       if (!res.success || !res.accounts || res.accounts.length === 0) {
         if (isAuto) {
-          // Hanya tampilkan form login jika benar-benar tidak ada akun & tidak ada cache
           if (loginSection) loginSection.classList.remove("hidden");
           if (dashboardSection) dashboardSection.classList.add("hidden");
           return;
@@ -283,22 +349,21 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
 
-      allAccounts = res.accounts;
-      const savedTicket = localStorage.getItem(SESSION_TICKET_KEY);
-      activeAccount = allAccounts.find(a => a.ticketId === savedTicket) || allAccounts[0];
-
-      localStorage.setItem(SESSION_PHONE_KEY, phone);
-      localStorage.setItem(SESSION_TICKET_KEY, activeAccount.ticketId);
-      localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts));
-
-      setupMultiAccountSelector();
-      showDashboard();
-      await refreshBillingAndHistory();
-
-      if (!isAuto) {
-        showToast(`Selamat datang, ${activeAccount.fullName}!`, "success");
+      const existingPin = getExistingAccountPin(res.accounts);
+      if (isAuto && existingPin && isPinSessionVerified(res.accounts, phone)) {
+        await completeAuthenticatedLogin(phone, res.accounts, true);
+        return;
       }
-      checkAccountEntryModals();
+
+      // Wajib masukkan PIN 6 angka (atau buat PIN baru jika belum punya) sebelum masuk dashboard
+      if (dashboardSection) dashboardSection.classList.add("hidden");
+      if (loginSection) loginSection.classList.remove("hidden");
+      pendingPinAuthContext = { phone, accounts: res.accounts, isAuto };
+      openAccountPinModal({
+        mode: existingPin ? "verify" : "setup",
+        phone,
+        accounts: res.accounts
+      });
     } catch (err) {
       console.error("Login akun error:", err);
       if (isAuto) {
@@ -489,6 +554,7 @@ document.addEventListener("DOMContentLoaded", () => {
       localStorage.removeItem(SESSION_PHONE_KEY);
       localStorage.removeItem(SESSION_TICKET_KEY);
       localStorage.removeItem(SESSION_ACCOUNTS_CACHE_KEY);
+      localStorage.removeItem(SESSION_PIN_VERIFIED_KEY);
       allAccounts = [];
       activeAccount = null;
       allTransactions = [];
@@ -546,6 +612,29 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     currentMultiMonthPromo = promoCfg;
     monthlyBills = generateMonthlyBills(activeAccount, allTransactions, new Date());
+
+    // Otomatis isolir jika ada tagihan aktif yang melewati tanggal 27 (denda dihentikan)
+    const past27Bill = monthlyBills.find(b => (b.status === "unpaid" || b.status === "pending") && !b.isLockedBeforeLaunch && b.shouldAutoIsolate);
+    if (past27Bill && !activeAccount.isolated) {
+      activeAccount.isolated = true;
+      activeAccount.isolationReason = "Tagihan melewati batas tanggal 27 (denda harian dihentikan)";
+      const mIdx = allAccounts.findIndex(a => a.ticketId === activeAccount.ticketId);
+      if (mIdx !== -1) allAccounts[mIdx].isolated = true;
+      try { localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts)); } catch {}
+      renderAccountProfile();
+      syncAutoIsolationStatus(activeAccount.ticketId, true, { autoIsolatedMonth: past27Bill.billingMonth }).catch(() => {});
+    } else if (activeAccount.isolated && allTransactions.some(t => String(t.status || "").toLowerCase() === "paid") && !monthlyBills.some(b => b.status !== "paid" && !b.isLockedBeforeLaunch)) {
+      activeAccount.isolated = false;
+      activeAccount.isolationReason = "";
+      const mIdx = allAccounts.findIndex(a => a.ticketId === activeAccount.ticketId);
+      if (mIdx !== -1) {
+        allAccounts[mIdx].isolated = false;
+        allAccounts[mIdx].isolationReason = "";
+      }
+      try { localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts)); } catch {}
+      renderAccountProfile();
+      syncAutoIsolationStatus(activeAccount.ticketId, false, { reason: "auto_unisolated_paid_fallback" }).catch(() => {});
+    }
 
     renderKpiSummary();
     renderMultiMonthPromoBanner();
@@ -679,16 +768,23 @@ document.addEventListener("DOMContentLoaded", () => {
     const container = document.getElementById("monthlyBillsList");
     if (!container) return;
 
-    if (!monthlyBills.length) {
+    const qrisStatus = getQrisActivationStatus(new Date());
+    const visibleBills = monthlyBills.filter(b => !b.isLockedBeforeLaunch);
+
+    if (!visibleBills.length) {
+      if (!qrisStatus.isActive && currentMultiMonthPromo?.enabled) {
+        container.innerHTML = "";
+        return;
+      }
       container.innerHTML = `
         <div class="col-span-full p-8 rounded-2xl glass-card border border-slate-800 text-center text-xs text-slate-400">
-          Belum ada tagihan bulanan untuk akun ini.
+          ${!qrisStatus.isActive ? "Belum ada tagihan aktif. Tagihan bulanan otomatis muncul mulai 1 Maret 2027." : "Belum ada tagihan bulanan untuk akun ini."}
         </div>
       `;
       return;
     }
 
-    container.innerHTML = monthlyBills.map(bill => {
+    container.innerHTML = visibleBills.map(bill => {
       const isPaid = bill.status === "paid";
       const isLocked = bill.status === "locked" || bill.isLockedBeforeLaunch;
       const isLate = bill.isLate;
@@ -724,7 +820,9 @@ document.addEventListener("DOMContentLoaded", () => {
               ? `<span class="text-amber-300 font-semibold"><i class="fa-solid fa-gift mr-1"></i>Bonus Gratis Promo Bayar Sekaligus (${bill.promoBundleLabel || "Gratis Bulan"})</span>`
               : `<span class="text-emerald-400"><i class="fa-solid fa-circle-check mr-1"></i>Dibayar Lunas</span>`)
           : isLate
-            ? `<span class="text-rose-400 font-semibold"><i class="fa-solid fa-clock mr-1"></i>Lewat jatuh tempo ${bill.daysOverdue} hari (+Denda ${formatRp(bill.lateFee)} • ${formatRp(LATE_FEE_AMOUNT)}/hari)</span>`
+            ? (bill.isLateFeeCapped
+                ? `<span class="text-rose-400 font-semibold"><i class="fa-solid fa-ban mr-1"></i>Melewati Tgl 27 &bull; Denda berhenti di ${formatRp(bill.lateFee)} (Status Terisolir)</span>`
+                : `<span class="text-rose-400 font-semibold"><i class="fa-solid fa-clock mr-1"></i>Lewat jatuh tempo ${bill.daysOverdue} hari (+Denda ${formatRp(bill.lateFee)} &bull; ${formatRp(LATE_FEE_AMOUNT)}/hari)</span>`)
             : `<span class="text-cyan-300"><i class="fa-regular fa-calendar mr-1"></i>Jatuh tempo ${bill.dueDateReadable}</span>`;
 
       let actionBtnHtml = "";
@@ -1436,6 +1534,34 @@ document.addEventListener("DOMContentLoaded", () => {
             amount: result.data.amount || 0
           });
           await refreshBillingAndHistory();
+          // Fitur #1: Auto-Buka Isolir Instan Saat QRIS Lunas
+          if (activeAccount?.isolated) {
+            const stillOverdue = monthlyBills.some(b =>
+              b.status !== "paid" &&
+              !b.isLockedBeforeLaunch &&
+              (b.shouldAutoIsolate || b.isLate)
+            );
+            if (!stillOverdue) {
+              const liftRes = await syncAutoIsolationStatus(activeAccount.ticketId, false, {
+                reason: "qris_paid_auto_unisolate",
+                referenceId
+              });
+              if (liftRes.success) {
+                activeAccount.isolated = false;
+                activeAccount.isolationReason = "";
+                const mIdx = allAccounts.findIndex(a => a.ticketId === activeAccount.ticketId);
+                if (mIdx !== -1) {
+                  allAccounts[mIdx].isolated = false;
+                  allAccounts[mIdx].isolationReason = "";
+                }
+                try { localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts)); } catch {}
+                if (isolationNoticeModal) isolationNoticeModal.classList.add("hidden");
+                renderAccountProfile();
+                showToast("Pembayaran QRIS Lunas! Status isolir layanan Anda otomatis dibuka kembali.", "success", 6000);
+                return;
+              }
+            }
+          }
           showToast("Pembayaran QRIS berhasil dikonfirmasi LUNAS!", "success", 5000);
           return;
         }
@@ -2376,6 +2502,8 @@ document.addEventListener("DOMContentLoaded", () => {
     setEl("profSubId", subId);
     setEl("profEmail", activeAccount.email || "-");
     setEl("profBackupPhone", activeAccount.backupPhone || "Belum diatur");
+    const hasAccountPin = /^\d{6}$/.test(String(activeAccount.accountPin || "").trim());
+    setEl("profAccountPinStatus", hasAccountPin ? "Aktif (••••••)" : "Belum diatur");
     setEl("profStartDate", dur.startReadable || activeAccount.createdAtReadable || "-");
     setEl("profDurationLive", dur.label);
     setEl("profContractRem", `${dur.days} hari berjalan • ${remainingDays} hari tersisa`);
@@ -2791,7 +2919,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function closeEmailConfirmModal() {
     if (emailConfirmModal) emailConfirmModal.classList.add("hidden");
     setTimeout(() => {
-      if (!maybePromptAddonExpiryModal() && !maybePromptBillDueReminderModal()) {
+      if (!maybePromptIsolationNoticeModal() && !maybePromptAddonExpiryModal() && !maybePromptBillDueReminderModal()) {
         maybePromptBackupPhoneModal();
       }
     }, 150);
@@ -2838,6 +2966,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (maybeHandlePendingEmailAddonAction()) return;
     const emailOpened = maybePromptEmailConfirmation();
     if (emailOpened) return;
+    const isoOpened = maybePromptIsolationNoticeModal();
+    if (isoOpened) return;
     const addonOpened = maybePromptAddonExpiryModal();
     if (addonOpened) return;
     const dueOpened = maybePromptBillDueReminderModal();
@@ -3649,6 +3779,8 @@ document.addEventListener("DOMContentLoaded", () => {
   function maybePromptBackupPhoneModal(forceOpen = false) {
     if (!activeAccount || !activeAccount.ticketId) return false;
     if (!forceOpen) {
+      if (accountPinModal && !accountPinModal.classList.contains("hidden")) return false;
+      if (isolationNoticeModal && !isolationNoticeModal.classList.contains("hidden")) return false;
       if (emailConfirmModal && !emailConfirmModal.classList.contains("hidden")) return false;
       if (addonExpiryModal && !addonExpiryModal.classList.contains("hidden")) return false;
       if (billDueReminderModal && !billDueReminderModal.classList.contains("hidden")) return false;
@@ -3732,6 +3864,289 @@ document.addEventListener("DOMContentLoaded", () => {
     backupPhoneForm.addEventListener("submit", (e) => {
       e.preventDefault();
       saveBackupPhoneValue(backupPhoneInput?.value || "");
+    });
+  }
+
+  // ==========================================================
+  // 16. PIN KEAMANAN AKUN (6 ANGKA) & POP-UP STATUS TERISOLIR TGL 27
+  // ==========================================================
+  const accountPinModal = document.getElementById("accountPinModal");
+  const btnCloseAccountPinModalX = document.getElementById("btnCloseAccountPinModalX");
+  const accountPinModalTitle = document.getElementById("accountPinModalTitle");
+  const accountPinModalSubtitle = document.getElementById("accountPinModalSubtitle");
+  const accountPinGreeting = document.getElementById("accountPinGreeting");
+  const accountPinDesc = document.getElementById("accountPinDesc");
+  const accountPinVerifyForm = document.getElementById("accountPinVerifyForm");
+  const pinVerifyInput = document.getElementById("pinVerifyInput");
+  const btnTogglePinVerifyVis = document.getElementById("btnTogglePinVerifyVis");
+  const pinVerifyErrorMsg = document.getElementById("pinVerifyErrorMsg");
+  const btnPinSwitchPhone = document.getElementById("btnPinSwitchPhone");
+  const btnForgotPinWa = document.getElementById("btnForgotPinWa");
+  const accountPinSetupForm = document.getElementById("accountPinSetupForm");
+  const pinSetupInput = document.getElementById("pinSetupInput");
+  const pinSetupConfirmInput = document.getElementById("pinSetupConfirmInput");
+  const pinSetupErrorMsg = document.getElementById("pinSetupErrorMsg");
+  const btnSaveAccountPin = document.getElementById("btnSaveAccountPin");
+  const btnProfileEditPin = document.getElementById("btnProfileEditPin");
+
+  let pinModalFromProfile = false;
+
+  function enforceDigitsOnly(inputEl) {
+    if (!inputEl) return;
+    inputEl.addEventListener("input", () => {
+      inputEl.value = inputEl.value.replace(/[^0-9]/g, "").slice(0, 6);
+    });
+  }
+  enforceDigitsOnly(pinVerifyInput);
+  enforceDigitsOnly(pinSetupInput);
+  enforceDigitsOnly(pinSetupConfirmInput);
+
+  function openAccountPinModal({ mode = "verify", phone = "", accounts = [], fromProfile = false } = {}) {
+    if (!accountPinModal) return;
+    pinModalFromProfile = Boolean(fromProfile);
+    const primaryAcc = (Array.isArray(accounts) && accounts[0]) || activeAccount || {};
+    const custName = primaryAcc.fullName || "Pelanggan";
+    const isSetup = mode === "setup";
+
+    if (accountPinGreeting) {
+      accountPinGreeting.innerText = `Yth. Bapak/Ibu ${custName},`;
+    }
+    if (btnForgotPinWa) {
+      const msg = encodeURIComponent(`Halo CS Ashtatic, saya lupa PIN akun (${primaryAcc.subscriptionId || primaryAcc.ticketId || phone}). Mohon bantuannya.`);
+      btnForgotPinWa.href = `https://wa.me/${OFFICIAL_CS_PHONE}?text=${msg}`;
+    }
+
+    if (isSetup) {
+      const isUpdatingExisting = Boolean(getExistingAccountPin(accounts));
+      if (accountPinModalTitle) accountPinModalTitle.innerText = isUpdatingExisting ? "Ganti PIN Keamanan (6 Angka)" : "Buat PIN Akun (6 Angka)";
+      if (accountPinModalSubtitle) accountPinModalSubtitle.innerText = "Wajib untuk keamanan akses tagihan & WiFi Anda";
+      if (accountPinDesc) {
+        accountPinDesc.innerHTML = isUpdatingExisting
+          ? "Masukkan <strong>6 angka PIN baru</strong> untuk mengganti PIN keamanan akun Anda."
+          : "Akun Anda belum memiliki PIN keamanan. Silakan buat <strong>PIN 6 angka</strong> terlebih dahulu untuk melindungi data akun &amp; tagihan Anda.";
+      }
+      if (accountPinVerifyForm) accountPinVerifyForm.classList.add("hidden");
+      if (accountPinSetupForm) accountPinSetupForm.classList.remove("hidden");
+      if (pinSetupErrorMsg) pinSetupErrorMsg.classList.add("hidden");
+      if (pinSetupInput) pinSetupInput.value = "";
+      if (pinSetupConfirmInput) pinSetupConfirmInput.value = "";
+      setTimeout(() => pinSetupInput?.focus(), 50);
+    } else {
+      if (accountPinModalTitle) accountPinModalTitle.innerText = "Masukkan PIN Akun (6 Angka)";
+      if (accountPinModalSubtitle) accountPinModalSubtitle.innerText = `Akun ${primaryAcc.subscriptionId || phone || "Pelanggan"}`;
+      if (accountPinDesc) {
+        accountPinDesc.innerHTML = "Masukkan <strong>6 angka PIN keamanan</strong> akun Anda untuk melanjutkan ke dashboard tagihan &amp; WiFi.";
+      }
+      if (accountPinSetupForm) accountPinSetupForm.classList.add("hidden");
+      if (accountPinVerifyForm) accountPinVerifyForm.classList.remove("hidden");
+      if (pinVerifyErrorMsg) pinVerifyErrorMsg.classList.add("hidden");
+      if (pinVerifyInput) {
+        pinVerifyInput.type = "password";
+        pinVerifyInput.value = "";
+        setTimeout(() => pinVerifyInput.focus(), 50);
+      }
+    }
+
+    accountPinModal.classList.remove("hidden");
+  }
+
+  function closeAccountPinModal() {
+    if (accountPinModal) accountPinModal.classList.add("hidden");
+  }
+
+  if (btnTogglePinVerifyVis && pinVerifyInput) {
+    btnTogglePinVerifyVis.addEventListener("click", () => {
+      const show = pinVerifyInput.type === "password";
+      pinVerifyInput.type = show ? "text" : "password";
+      btnTogglePinVerifyVis.innerHTML = show
+        ? `<i class="fa-regular fa-eye-slash"></i>`
+        : `<i class="fa-regular fa-eye"></i>`;
+    });
+  }
+
+  function resetToPhoneLoginFromPin() {
+    closeAccountPinModal();
+    pendingPinAuthContext = null;
+    if (!pinModalFromProfile) {
+      localStorage.removeItem(SESSION_PHONE_KEY);
+      localStorage.removeItem(SESSION_PIN_VERIFIED_KEY);
+      if (dashboardSection) dashboardSection.classList.add("hidden");
+      if (loginSection) loginSection.classList.remove("hidden");
+      loginPhoneInput?.focus();
+    }
+  }
+
+  if (btnCloseAccountPinModalX) btnCloseAccountPinModalX.addEventListener("click", resetToPhoneLoginFromPin);
+  if (btnPinSwitchPhone) btnPinSwitchPhone.addEventListener("click", resetToPhoneLoginFromPin);
+
+  if (accountPinVerifyForm) {
+    accountPinVerifyForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!pendingPinAuthContext) return;
+      const entered = String(pinVerifyInput?.value || "").trim();
+      const expected = getExistingAccountPin(pendingPinAuthContext.accounts);
+      if (!/^\d{6}$/.test(entered)) {
+        if (pinVerifyErrorMsg) {
+          pinVerifyErrorMsg.innerText = "Masukkan tepat 6 angka PIN keamanan.";
+          pinVerifyErrorMsg.classList.remove("hidden");
+        }
+        return;
+      }
+      if (entered !== expected) {
+        if (pinVerifyErrorMsg) {
+          pinVerifyErrorMsg.innerText = "PIN yang Anda masukkan salah. Silakan periksa kembali atau hubungi CS jika lupa.";
+          pinVerifyErrorMsg.classList.remove("hidden");
+        }
+        if (pinVerifyInput) {
+          pinVerifyInput.value = "";
+          pinVerifyInput.focus();
+        }
+        return;
+      }
+      if (pinVerifyErrorMsg) pinVerifyErrorMsg.classList.add("hidden");
+      const ctx = pendingPinAuthContext;
+      pendingPinAuthContext = null;
+      markPinSessionVerified(ctx.phone, expected);
+      closeAccountPinModal();
+      await completeAuthenticatedLogin(ctx.phone, ctx.accounts, ctx.isAuto);
+    });
+  }
+
+  if (accountPinSetupForm) {
+    accountPinSetupForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const p1 = String(pinSetupInput?.value || "").trim();
+      const p2 = String(pinSetupConfirmInput?.value || "").trim();
+      if (!/^\d{6}$/.test(p1)) {
+        if (pinSetupErrorMsg) {
+          pinSetupErrorMsg.innerText = "PIN harus terdiri dari tepat 6 angka (0-9).";
+          pinSetupErrorMsg.classList.remove("hidden");
+        }
+        return;
+      }
+      if (p1 !== p2) {
+        if (pinSetupErrorMsg) {
+          pinSetupErrorMsg.innerText = "Konfirmasi PIN tidak sama. Pastikan kedua input 6 angka identik.";
+          pinSetupErrorMsg.classList.remove("hidden");
+        }
+        return;
+      }
+      if (pinSetupErrorMsg) pinSetupErrorMsg.classList.add("hidden");
+
+      const targetAccounts = pinModalFromProfile ? allAccounts : (pendingPinAuthContext?.accounts || []);
+      const primaryTicket = activeAccount?.ticketId || targetAccounts[0]?.ticketId;
+      const phone = pinModalFromProfile ? (activeAccount?.phone || localStorage.getItem(SESSION_PHONE_KEY) || "") : (pendingPinAuthContext?.phone || "");
+      const allTickets = targetAccounts.map(a => a.ticketId).filter(Boolean);
+      const isUpdate = Boolean(getExistingAccountPin(targetAccounts));
+
+      const origHtml = btnSaveAccountPin ? btnSaveAccountPin.innerHTML : "";
+      if (btnSaveAccountPin) {
+        btnSaveAccountPin.disabled = true;
+        btnSaveAccountPin.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Menyimpan PIN...`;
+      }
+      try {
+        const res = await saveCustomerAccountPin(primaryTicket, p1, allTickets, { isUpdate });
+        if (!res.success) {
+          if (pinSetupErrorMsg) {
+            pinSetupErrorMsg.innerText = res.message || "Gagal menyimpan PIN. Silakan coba lagi.";
+            pinSetupErrorMsg.classList.remove("hidden");
+          }
+          return;
+        }
+        targetAccounts.forEach(a => {
+          a.accountPin = res.accountPin;
+          a.accountPinUpdatedAt = res.accountPinUpdatedAt;
+        });
+        if (phone) markPinSessionVerified(phone, res.accountPin);
+        closeAccountPinModal();
+        showToast(isUpdate ? "PIN keamanan berhasil diperbarui!" : "PIN 6 angka berhasil dibuat & aktif!", "success", 4000);
+
+        if (pinModalFromProfile) {
+          try { localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts)); } catch {}
+          renderFullProfileSection();
+        } else if (pendingPinAuthContext) {
+          const ctx = pendingPinAuthContext;
+          pendingPinAuthContext = null;
+          await completeAuthenticatedLogin(ctx.phone, ctx.accounts, ctx.isAuto);
+        }
+      } finally {
+        if (btnSaveAccountPin) {
+          btnSaveAccountPin.disabled = false;
+          btnSaveAccountPin.innerHTML = origHtml;
+        }
+      }
+    });
+  }
+
+  if (btnProfileEditPin) {
+    btnProfileEditPin.addEventListener("click", () => {
+      if (!activeAccount) return;
+      openAccountPinModal({
+        mode: "setup",
+        phone: activeAccount.phone || "",
+        accounts: allAccounts,
+        fromProfile: true
+      });
+    });
+  }
+
+  // POP-UP NOTIFIKASI TERISOLIR TGL 27
+  const isolationNoticeModal = document.getElementById("isolationNoticeModal");
+  const btnCloseIsolationModalX = document.getElementById("btnCloseIsolationModalX");
+  const btnDismissIsolationModal = document.getElementById("btnDismissIsolationModal");
+  const btnPayFromIsolationModal = document.getElementById("btnPayFromIsolationModal");
+  const isolationGreeting = document.getElementById("isolationGreeting");
+  const isolationPeriodText = document.getElementById("isolationPeriodText");
+  const isolationTotalText = document.getElementById("isolationTotalText");
+  const isolationPromptShownSessionTickets = new Set();
+
+  function maybePromptIsolationNoticeModal() {
+    if (!activeAccount || !activeAccount.ticketId || !activeAccount.isolated) return false;
+    if (emailConfirmModal && !emailConfirmModal.classList.contains("hidden")) return false;
+    if (isolationNoticeModal && !isolationNoticeModal.classList.contains("hidden")) return false;
+    if (isolationPromptShownSessionTickets.has(activeAccount.ticketId)) return false;
+
+    const unpaidBills = monthlyBills.filter(b => b.status !== "paid" && !b.isLockedBeforeLaunch);
+    const totalUnpaid = unpaidBills.reduce((s, b) => s + Number(b.totalAmount || 0), 0);
+    const periodsText = unpaidBills.length > 0
+      ? unpaidBills.map(b => b.monthLabel).join(", ")
+      : "Tagihan Tertunggak";
+
+    if (isolationGreeting) {
+      isolationGreeting.innerText = `Yth. Bapak/Ibu ${activeAccount.fullName || "Pelanggan"},`;
+    }
+    if (isolationPeriodText) isolationPeriodText.innerText = periodsText;
+    if (isolationTotalText) isolationTotalText.innerText = formatRp(totalUnpaid);
+
+    isolationPromptShownSessionTickets.add(activeAccount.ticketId);
+    if (isolationNoticeModal) isolationNoticeModal.classList.remove("hidden");
+    return true;
+  }
+
+  function closeIsolationNoticeModal() {
+    if (isolationNoticeModal) isolationNoticeModal.classList.add("hidden");
+    setTimeout(() => {
+      if (!maybePromptAddonExpiryModal() && !maybePromptBillDueReminderModal()) {
+        maybePromptBackupPhoneModal();
+      }
+    }, 150);
+  }
+
+  if (btnCloseIsolationModalX) btnCloseIsolationModalX.addEventListener("click", closeIsolationNoticeModal);
+  if (btnDismissIsolationModal) btnDismissIsolationModal.addEventListener("click", closeIsolationNoticeModal);
+  if (btnPayFromIsolationModal) {
+    btnPayFromIsolationModal.addEventListener("click", () => {
+      if (isolationNoticeModal) isolationNoticeModal.classList.add("hidden");
+      const targetBill = monthlyBills.find(b => b.status !== "paid" && !b.isLockedBeforeLaunch);
+      if (targetBill) {
+        if (targetBill.status === "pending" && targetBill.pendingTransaction && !isTxExpired(targetBill.pendingTransaction)) {
+          openExistingQrisModal(targetBill.pendingTransaction);
+        } else {
+          startQrisPayment(targetBill);
+        }
+      } else {
+        showToast("Tidak ada tagihan QRIS aktif saat ini.", "info");
+      }
     });
   }
 });

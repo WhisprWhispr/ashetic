@@ -21,7 +21,7 @@ import {
   sendAddonDecisionAdminEmail
 } from "./lib/resend-mailer.js";
 import { verifyFirebaseIdToken } from "./lib/firebase-auth.js";
-import { applyOneClickAddonDecision, buildAddonDecisionResultHtml } from "./lib/addon-decision-service.js";
+import { applyOneClickAddonDecision, buildAddonDecisionResultHtml, patchFirestoreRegistration } from "./lib/addon-decision-service.js";
 
 const execAsync = promisify(exec);
 
@@ -1859,6 +1859,54 @@ app.post("/api/billing/auto-reminder-run", verifyAdmin, async (req, res) => {
     }
 
     const currYM = `${jakartaNow.getFullYear()}-${String(jakartaNow.getMonth() + 1).padStart(2, "0")}`;
+    let autoIsolatedCount = 0;
+    if (currYM >= "2027-03" && dayOfMonth >= 27) {
+      const paidForCurr = new Set(
+        payments
+          .filter(p => {
+            const covered = Array.isArray(p.coveredBillingMonths) && p.coveredBillingMonths.includes(currYM);
+            return (covered || p.billingMonth === currYM) && ["paid", "lunas", "settlement", "completed"].includes(String(p.status || "").toLowerCase());
+          })
+          .map(p => String(p.ticketId || "").toUpperCase())
+      );
+      const nowIso = new Date().toISOString();
+      let regsDirty = false;
+      for (const cust of activeCustomers) {
+        const tId = String(cust.ticketId || "").toUpperCase();
+        if (!tId || paidForCurr.has(tId) || cust.isolated) continue;
+        const idx = regs.findIndex(r => String(r.ticketId || "").toUpperCase() === tId);
+        if (idx !== -1) {
+          regs[idx].isolated = true;
+          regs[idx].isolationReason = "Tagihan melewati batas tanggal 27 (denda harian dihentikan)";
+          regs[idx].autoIsolatedMonth = currYM;
+          regs[idx].autoIsolatedReason = "unpaid_past_day_27";
+          regs[idx].autoIsolatedAt = nowIso;
+          regs[idx].isolationUpdatedAt = nowIso;
+          regs[idx].updatedAt = nowIso;
+          appendActivityLog(regs[idx], {
+            action: "auto_isolated_day27",
+            label: "Akun Terisolir Otomatis (Lewat Tgl 27)",
+            detail: `Belum ada pembayaran untuk ${currYM} hingga tgl ${dayOfMonth}; denda dihentikan.`,
+            actor: "Sistem",
+            timestamp: nowIso
+          });
+          regsDirty = true;
+          autoIsolatedCount += 1;
+          patchFirestoreRegistration(tId, {
+            isolated: true,
+            isolationReason: regs[idx].isolationReason,
+            autoIsolatedMonth: currYM,
+            autoIsolatedReason: "unpaid_past_day_27",
+            autoIsolatedAt: nowIso,
+            isolationUpdatedAt: nowIso,
+            activityLog: regs[idx].activityLog,
+            updatedAt: nowIso
+          }).catch(() => {});
+        }
+      }
+      if (regsDirty) await saveRegistrations(regs);
+    }
+
     if (currYM < "2027-03") {
       return res.json({
         success: true,
@@ -1867,6 +1915,7 @@ app.post("/api/billing/auto-reminder-run", verifyAdmin, async (req, res) => {
         billingMonth: currYM,
         addonH3Sent,
         addonH3Failed,
+        autoIsolatedCount,
         message: `Cek H-3 add-on selesai (${addonH3Sent} terkirim). Penagihan bulanan resmi baru dimulai pada Maret 2027.`
       });
     }
@@ -1877,7 +1926,8 @@ app.post("/api/billing/auto-reminder-run", verifyAdmin, async (req, res) => {
         dayOfMonth,
         addonH3Sent,
         addonH3Failed,
-        message: `Cek H-3 add-on selesai (${addonH3Sent} terkirim). Pengingat tagihan dijadwalkan tgl 12 & 14.`
+        autoIsolatedCount,
+        message: `Cek H-3 add-on selesai (${addonH3Sent} terkirim, ${autoIsolatedCount} terisolir otomatis). Pengingat tagihan dijadwalkan tgl 12 & 14.`
       });
     }
     const MONTH_NAMES = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
@@ -2074,6 +2124,91 @@ app.post("/api/account/update-backup-phone", async (req, res) => {
       success: true,
       data: { ticketId: cleanTicket, backupPhone: cleanPhone, updatedAt: nowIso }
     });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Simpan PIN Keamanan 6 Angka Pelanggan
+app.post("/api/account/set-pin", async (req, res) => {
+  try {
+    const { ticketId, ticketIds, pin } = req.body || {};
+    const cleanPin = String(pin || "").trim();
+    const cleanTicket = String(ticketId || "").trim().toUpperCase();
+    if (!cleanTicket || !/^\d{6}$/.test(cleanPin)) {
+      return res.status(400).json({ success: false, message: "PIN harus terdiri dari tepat 6 angka." });
+    }
+    const targetSet = new Set([
+      cleanTicket,
+      ...(Array.isArray(ticketIds) ? ticketIds : []).map(t => String(t || "").trim().toUpperCase()).filter(Boolean)
+    ]);
+    const list = await readRegistrations();
+    const nowIso = new Date().toISOString();
+    let updatedCount = 0;
+    for (let i = 0; i < list.length; i += 1) {
+      const tId = String(list[i].ticketId || "").toUpperCase();
+      if (!targetSet.has(tId)) continue;
+      list[i].accountPin = cleanPin;
+      list[i].accountPinUpdatedAt = nowIso;
+      list[i].updatedAt = nowIso;
+      appendActivityLog(list[i], {
+        action: "account_pin_updated",
+        label: "PIN Keamanan Akun (6 Angka) Diatur",
+        detail: "Pelanggan mengatur PIN 6 angka untuk akses portal akun",
+        actor: "Pelanggan",
+        timestamp: nowIso
+      });
+      updatedCount += 1;
+    }
+    if (updatedCount === 0) {
+      return res.status(404).json({ success: false, message: "Akun pelanggan tidak ditemukan." });
+    }
+    await saveRegistrations(list);
+    return res.json({ success: true, data: { ticketId: cleanTicket, accountPin: cleanPin, accountPinUpdatedAt: nowIso } });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Sinkronisasi Status Auto-Isolir Tgl 27 / Auto-Buka Isolir Saat Lunas
+app.post("/api/account/auto-isolate", async (req, res) => {
+  try {
+    const { ticketId, isolated, reason, autoIsolatedMonth, referenceId } = req.body || {};
+    const cleanTicket = String(ticketId || "").trim().toUpperCase();
+    if (!cleanTicket) {
+      return res.status(400).json({ success: false, message: "ID tiket pelanggan wajib diisi." });
+    }
+    const list = await readRegistrations();
+    const idx = list.findIndex(r => String(r.ticketId || "").toUpperCase() === cleanTicket);
+    if (idx === -1) {
+      return res.status(404).json({ success: false, message: "Akun pelanggan tidak ditemukan." });
+    }
+    const nowIso = new Date().toISOString();
+    const isIso = Boolean(isolated);
+    list[idx].isolated = isIso;
+    list[idx].isolationUpdatedAt = nowIso;
+    list[idx].updatedAt = nowIso;
+    if (isIso) {
+      list[idx].isolationReason = String(reason || "Tagihan melewati batas tanggal 27 (denda harian dihentikan)");
+      list[idx].autoIsolatedMonth = String(autoIsolatedMonth || "");
+      list[idx].autoIsolatedReason = "unpaid_past_day_27";
+      list[idx].autoIsolatedAt = nowIso;
+    } else {
+      list[idx].isolationReason = "";
+      list[idx].autoIsolatedReason = "";
+      list[idx].isolationLiftedAt = nowIso;
+    }
+    appendActivityLog(list[idx], {
+      action: isIso ? "auto_isolated_day27" : "auto_unisolated_paid",
+      label: isIso ? "Akun Terisolir Otomatis (Lewat Tgl 27)" : "Isolir Otomatis Dibuka (QRIS Lunas)",
+      detail: isIso
+        ? "Pembayaran belum diterima sampai tanggal 27. Denda harian otomatis dihentikan."
+        : `Pembayaran QRIS${referenceId ? ` (${referenceId})` : ""} lunas, layanan aktif kembali.`,
+      actor: "Sistem",
+      timestamp: nowIso
+    });
+    await saveRegistrations(list);
+    return res.json({ success: true, data: list[idx] });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -2335,6 +2470,69 @@ app.post("/api/admin/referral/grant", verifyAdmin, async (req, res) => {
   }
 });
 
+async function applyAutoUnisolateIfEligible(txRecord, allPayments = []) {
+  if (!txRecord || String(txRecord.status || "").toLowerCase() !== "paid") return false;
+  const list = await readRegistrations();
+  const txTicket = String(txRecord.ticketId || "").toUpperCase();
+  const txSub = String(txRecord.subscriptionId || "").toUpperCase();
+  const txPhone = normalizePhoneDigits(txRecord.phone);
+
+  const idx = list.findIndex(r => {
+    const tId = String(r.ticketId || "").toUpperCase();
+    const sId = String(r.subscriptionId || "").toUpperCase();
+    const ph = normalizePhoneDigits(r.phone);
+    return (txTicket && tId === txTicket) || (txSub && sId === txSub) || (txPhone.length >= 8 && ph === txPhone);
+  });
+  if (idx === -1 || !list[idx].isolated) return false;
+
+  const cust = list[idx];
+  const custTicket = String(cust.ticketId || "").toUpperCase();
+  const now = new Date();
+  const currYM = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const paidMonths = new Set();
+  for (const p of allPayments) {
+    const st = String(p.status || "").toLowerCase();
+    if (!["paid", "lunas", "settlement", "completed"].includes(st)) continue;
+    const pT = String(p.ticketId || "").toUpperCase();
+    if (pT && custTicket && pT !== custTicket) continue;
+    const cov = Array.isArray(p.coveredBillingMonths) && p.coveredBillingMonths.length > 0
+      ? p.coveredBillingMonths
+      : (p.billingMonth ? [p.billingMonth] : []);
+    cov.forEach(m => paidMonths.add(String(m)));
+  }
+
+  // Pastikan bulan berjalan >= 2027-03 yang sudah melewati tanggal 27 tidak lagi menunggak
+  if (currYM >= "2027-03" && now.getDate() >= 27 && !paidMonths.has(currYM)) {
+    return false;
+  }
+
+  const nowIso = new Date().toISOString();
+  list[idx].isolated = false;
+  list[idx].isolationReason = "";
+  list[idx].autoIsolatedReason = "";
+  list[idx].isolationLiftedAt = nowIso;
+  list[idx].isolationUpdatedAt = nowIso;
+  list[idx].updatedAt = nowIso;
+  appendActivityLog(list[idx], {
+    action: "auto_unisolated_paid",
+    label: "Isolir Otomatis Dibuka (QRIS Lunas)",
+    detail: `Pembayaran ${txRecord.referenceId || "QRIS"} lunas; layanan langsung aktif kembali.`,
+    actor: "Sistem",
+    timestamp: nowIso
+  });
+  await saveRegistrations(list);
+  patchFirestoreRegistration(custTicket, {
+    isolated: false,
+    isolationReason: "",
+    autoIsolatedReason: "",
+    isolationLiftedAt: nowIso,
+    isolationUpdatedAt: nowIso,
+    activityLog: list[idx].activityLog,
+    updatedAt: nowIso
+  }).catch(() => {});
+  return true;
+}
+
 // 6d. Webhook BorderPay (POST /api/payment/webhook)
 app.post("/api/payment/webhook", async (req, res) => {
   try {
@@ -2358,6 +2556,7 @@ app.post("/api/payment/webhook", async (req, res) => {
         payments[idx].updatedAt = new Date().toISOString();
         payments[idx].webhookPayload = body;
         await savePayments(payments);
+        await applyAutoUnisolateIfEligible(payments[idx], payments);
         await dispatchPaidEmailOnce(payments[idx], payments);
       } else {
         await sendPaymentSuccessEmail({
@@ -2404,6 +2603,7 @@ app.post("/api/payments", async (req, res) => {
     await savePayments(payments);
 
     if (String(savedRecord.status || "").toLowerCase() === "paid") {
+      await applyAutoUnisolateIfEligible(savedRecord, payments);
       await dispatchPaidEmailOnce(savedRecord, payments);
     }
 
@@ -2436,6 +2636,7 @@ app.put("/api/payments/:referenceId", async (req, res) => {
     await savePayments(payments);
 
     if (String(payments[idx].status || "").toLowerCase() === "paid") {
+      await applyAutoUnisolateIfEligible(payments[idx], payments);
       await dispatchPaidEmailOnce(payments[idx], payments);
     }
 

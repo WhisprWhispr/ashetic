@@ -1,5 +1,6 @@
-// Netlify Scheduled Function: Auto-Reminder Tagihan (H-3 tgl 12 & H-1 tgl 14) + H-3 Add-on Netflix/YouTube WIB
+// Netlify Scheduled Function: Auto-Reminder Tagihan (H-3 tgl 12 & H-1 tgl 14) + Auto-Isolir Tgl 27 + H-3 Add-on WIB
 import { sendPaymentReminderEmail, sendAddonExpiryH3CustomerEmail } from "../../lib/resend-mailer.js";
+import { patchFirestoreRegistration } from "../../lib/addon-decision-service.js";
 
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || "ashetic-93d32";
 const MONTH_NAMES = [
@@ -133,8 +134,35 @@ export default async (req) => {
       }
     }
 
-    // 2. Pengingat Tagihan Bulanan khusus mulai Maret 2027 (H-3 tgl 12 & H-1 tgl 14 sebelum jatuh tempo tgl 15)
+    // 2. Auto-Isolir tgl 27+ & Pengingat Tagihan Bulanan khusus mulai Maret 2027 (H-3 tgl 12 & H-1 tgl 14)
     const currYM = `${jakartaNow.getFullYear()}-${String(jakartaNow.getMonth() + 1).padStart(2, "0")}`;
+    let autoIsolatedCount = 0;
+    if (currYM >= "2027-03" && dayOfMonth >= 27) {
+      const paidForCurr = new Set(
+        payments
+          .filter(p => {
+            const covered = Array.isArray(p.coveredBillingMonths) && p.coveredBillingMonths.includes(currYM);
+            return (covered || p.billingMonth === currYM) && ["paid", "lunas", "settlement", "completed"].includes(String(p.status || "").toLowerCase());
+          })
+          .map(p => String(p.ticketId || "").toUpperCase())
+      );
+      const nowIso = new Date().toISOString();
+      for (const cust of activeCustomers) {
+        const ticketId = String(cust.ticketId || cust._id || "").toUpperCase();
+        if (!ticketId || paidForCurr.has(ticketId) || cust.isolated) continue;
+        const ok = await patchFirestoreRegistration(ticketId, {
+          isolated: true,
+          isolationReason: "Tagihan melewati batas tanggal 27 (denda harian dihentikan)",
+          autoIsolatedMonth: currYM,
+          autoIsolatedReason: "unpaid_past_day_27",
+          autoIsolatedAt: nowIso,
+          isolationUpdatedAt: nowIso,
+          updatedAt: nowIso
+        }, FIREBASE_PROJECT_ID);
+        if (ok) autoIsolatedCount += 1;
+      }
+    }
+
     if (currYM < "2027-03") {
       return new Response(JSON.stringify({
         success: true,
@@ -143,6 +171,7 @@ export default async (req) => {
         billingMonth: currYM,
         addonH3Sent,
         addonH3Failed,
+        autoIsolatedCount,
         reason: "Cek H-3 add-on selesai; penagihan bulanan resmi baru berjalan mulai Maret 2027."
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
@@ -153,6 +182,7 @@ export default async (req) => {
         dayOfMonth,
         addonH3Sent,
         addonH3Failed,
+        autoIsolatedCount,
         reason: "Cek H-3 add-on selesai; pengingat tagihan bulanan hanya berjalan pada tgl 12 & 14."
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     }

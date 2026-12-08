@@ -360,6 +360,9 @@ function renderTable() {
           <a href="https://wa.me/${waPhone}?text=${waMessage}" target="_blank" class="inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 font-semibold bg-emerald-950/40 px-2.5 py-1 rounded-lg border border-emerald-500/30">
             <i class="fa-brands fa-whatsapp text-sm"></i> ${item.phone}
           </a>
+          <div class="text-[10px] font-mono mt-1 ${item.accountPin ? "text-amber-300 font-bold" : "text-slate-500"}">
+            <i class="fa-solid fa-key mr-1"></i>PIN: ${item.accountPin || "Belum dibuat"}
+          </div>
         </td>
         <td class="px-3.5 py-3 whitespace-nowrap">
           <span class="inline-block px-2 py-0.5 rounded text-[11px] font-bold ${item.packageId === '150mbps' ? 'bg-purple-950/70 border border-purple-500/50 text-purple-300' : 'bg-cyan-950/70 border border-cyan-500/50 text-cyan-300'}">
@@ -429,6 +432,10 @@ function renderTable() {
             <div class="flex items-center justify-between gap-2 min-w-0">
               <span class="text-slate-400 shrink-0">Paket:</span>
               <span class="font-semibold text-cyan-300 text-right truncate">${item.packageName || 'Paket'} (Rp ${(item.packagePrice || 0).toLocaleString('id-ID')})</span>
+            </div>
+            <div class="flex items-center justify-between gap-2 min-w-0">
+              <span class="text-slate-400 shrink-0">PIN Akun:</span>
+              <span class="font-mono font-bold ${item.accountPin ? "text-amber-300" : "text-slate-500"} text-right">${item.accountPin || "Belum dibuat"}</span>
             </div>
             <div class="text-slate-300 text-[11px] flex items-start gap-1.5 leading-snug min-w-0">
               <i class="fa-solid fa-location-dot text-[11px] text-cyan-400 mt-0.5 shrink-0"></i>
@@ -579,6 +586,13 @@ function showDetailModal(item) {
   document.getElementById("modalDetEmail").innerText = item.email || "-";
   const backupPhoneEl = document.getElementById("modalDetBackupPhone");
   if (backupPhoneEl) backupPhoneEl.innerText = item.backupPhone || "Belum ditambahkan";
+  const pinEl = document.getElementById("modalDetAccountPin");
+  if (pinEl) {
+    pinEl.innerText = item.accountPin || "Belum dibuat pelanggan";
+    pinEl.className = item.accountPin
+      ? "font-mono font-bold text-amber-300 text-sm tracking-widest mt-0.5"
+      : "text-slate-500 italic text-xs mt-0.5";
+  }
   const nfDetail = item.netflixBonus && item.netflixBonus.status === "active"
     ? ` + ${item.netflixBonus.label} (+Rp ${Number(item.netflixBonus.price || 0).toLocaleString("id-ID")})`
     : "";
@@ -1964,6 +1978,8 @@ function buildMonthlyFinanceRows(monthKey) {
         ? revenueAmount
         : (baseAmount + netflixAmount + extraAddonAmount + lateFee);
 
+    const isAutoIsolatedPast27 = Boolean(!isPaid && isBillingLive && lateInfo.shouldAutoIsolate);
+
     return {
       customer: cust,
       ticketId: tId,
@@ -1988,12 +2004,14 @@ function buildMonthlyFinanceRows(monthKey) {
       isBundleMonth,
       isFreePromoMonth,
       isPrepaidSubsequentMonth,
+      isLateFeeCapped: Boolean(!isPaid && lateInfo.isLateFeeCapped),
+      isAutoIsolatedPast27,
       promoBundleLabel: paidTx?.promoBundleLabel || "",
       bundleOriginMonth: paidTx?.billingMonth || "",
       isLate: isPaid ? lateFee > 0 : isMonthPastDue,
       isBillingLive,
       hasPending: Boolean(pendingTx),
-      isolated: Boolean(cust.isolated),
+      isolated: Boolean(cust.isolated || isAutoIsolatedPast27),
       paidTx: paidTx || null
     };
   });
@@ -2387,7 +2405,7 @@ function renderAdminFinanceDashboard() {
               : `<span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold uppercase">Belum Bayar</span>`;
 
     const svcBadge = r.isolated
-      ? `<span class="px-2 py-0.5 rounded-full bg-rose-950 text-rose-300 border border-rose-500/50 text-[10px] font-black uppercase">Terisolir</span>`
+      ? `<span class="px-2 py-0.5 rounded-full bg-rose-950 text-rose-300 border border-rose-500/50 text-[10px] font-black uppercase">${r.isAutoIsolatedPast27 ? "Terisolir (Tgl 27)" : "Terisolir"}</span>`
       : `<span class="px-2 py-0.5 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-500/40 text-[10px] font-bold uppercase">Aktif</span>`;
 
     const amountCellHtml = r.isFreePromoMonth
@@ -2601,7 +2619,18 @@ function renderAdminPaymentsTable() {
         paymentMethod: "Konfirmasi Admin"
       });
       if (res.success) {
-        showToast(`Transaksi ${refId} ditandai LUNAS!`, "success");
+        const custTarget = adminRegistrations.find(c =>
+          String(c.ticketId || "").toUpperCase() === String(txObj.ticketId || "").toUpperCase()
+        );
+        if (custTarget && custTarget.isolated) {
+          const token = await getAdminAuthToken();
+          const liftRes = await updateCustomerIsolationStatus(custTarget.ticketId, false, "", token);
+          if (liftRes.success) {
+            custTarget.isolated = false;
+            renderTable();
+          }
+        }
+        showToast(`Transaksi ${refId} ditandai LUNAS & status isolir diperbarui!`, "success");
         await loadAdminPayments();
       } else {
         showToast("Gagal memperbarui transaksi.", "error");

@@ -1383,22 +1383,30 @@ export function calculateSubscriptionDuration(dateInput, ticketIdFallback = "") 
 
 export const LATE_FEE_AMOUNT = 5000;
 export const DUE_DAY_OF_MONTH = 15;
+export const ISOLATION_DAY_OF_MONTH = 27;
+export const MAX_LATE_FEE_DAYS_BEFORE_ISOLATION = ISOLATION_DAY_OF_MONTH - DUE_DAY_OF_MONTH; // 12 hari (Rp 60.000 maks)
 export const QRIS_ACTIVE_START_MONTH = "2027-03";
 export const QRIS_ACTIVE_START_DATE = new Date(2027, 2, 1, 0, 0, 0, 0); // 1 Maret 2027
 
 /**
- * Hitung denda harian keterlambatan: jatuh tempo tgl 15, mulai tgl 16 (+Rp 5.000), tgl 17 (+Rp 10.000), dst.
+ * Hitung denda harian keterlambatan: jatuh tempo tgl 15, mulai tgl 16 (+Rp 5.000/hari),
+ * dan berhenti pada tgl 27 (otomatis terisolir jika belum bayar).
  */
 export function calculateDailyLateFee(dueYear, dueMonthIdx, now = new Date()) {
   const dueDayUtc = Date.UTC(dueYear, dueMonthIdx, DUE_DAY_OF_MONTH);
   const nowDayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
   const diffDays = Math.round((nowDayUtc - dueDayUtc) / (1000 * 60 * 60 * 24));
-  const daysOverdue = Math.max(0, diffDays);
+  const rawDaysOverdue = Math.max(0, diffDays);
+  const daysOverdue = Math.min(rawDaysOverdue, MAX_LATE_FEE_DAYS_BEFORE_ISOLATION);
   const daysRemaining = diffDays >= 0 ? 0 : Math.abs(diffDays);
+  const shouldAutoIsolate = rawDaysOverdue >= MAX_LATE_FEE_DAYS_BEFORE_ISOLATION;
   return {
     daysOverdue,
+    rawDaysOverdue,
     daysRemaining,
     isLate: daysOverdue > 0,
+    isLateFeeCapped: shouldAutoIsolate,
+    shouldAutoIsolate,
     lateFee: daysOverdue * LATE_FEE_AMOUNT
   };
 }
@@ -1938,8 +1946,8 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
       };
     }
 
-    // Lewat tanggal 15 -> otomatis denda Rp 5.000 per hari keterlambatan (tgl 16 = Rp 5.000, tgl 17 = Rp 10.000, dst.)
-    const { daysOverdue, daysRemaining, isLate, lateFee } = calculateDailyLateFee(year, monthIdx, now);
+    // Lewat tanggal 15 -> otomatis denda Rp 5.000 per hari keterlambatan hingga batas isolir tanggal 27 (maks. Rp 60.000)
+    const { daysOverdue, daysRemaining, isLate, isLateFeeCapped, shouldAutoIsolate, lateFee } = calculateDailyLateFee(year, monthIdx, now);
     const netflixAmount = Number(pendingTx?.netflixAmount ?? nf.netflixAmount ?? 0);
     const extraAddonAmount = Number(pendingTx?.extraAddonAmount ?? ex.extraAddonAmount ?? 0);
     const grossSubtotal = baseAmount + netflixAmount + extraAddonAmount;
@@ -1969,10 +1977,12 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
       referralDiscount,
       totalAmount,
       isLate,
+      isLateFeeCapped,
+      shouldAutoIsolate,
       daysOverdue,
       daysRemaining,
       status: pendingTx ? "pending" : isLate ? "overdue" : "unpaid",
-      statusLabel: isLate ? "Terlambat (Melewati Tgl 15)" : "Belum Dibayar",
+      statusLabel: shouldAutoIsolate ? "Terisolir (Melewati Tgl 27)" : isLate ? "Terlambat (Melewati Tgl 15)" : "Belum Dibayar",
       pendingTransaction: pendingTx || null
     };
   });
@@ -2166,6 +2176,129 @@ export async function runScheduledAutoReminder(force = false, adminToken = "") {
   } catch {
     return { supported: false, success: false };
   }
+}
+
+export async function saveCustomerAccountPin(ticketId, pin, relatedTickets = [], options = {}) {
+  const cleanPin = String(pin || "").trim();
+  const cleanTicket = String(ticketId || "").trim().toUpperCase();
+  if (!cleanTicket || !/^\d{6}$/.test(cleanPin)) {
+    return { success: false, message: "PIN harus terdiri dari tepat 6 angka." };
+  }
+
+  const targetTickets = Array.from(new Set([
+    cleanTicket,
+    ...(Array.isArray(relatedTickets) ? relatedTickets : []).map(t => String(t || "").trim().toUpperCase()).filter(Boolean)
+  ]));
+  const nowIso = new Date().toISOString();
+  let fsOk = false;
+  let srvOk = false;
+
+  if (isFirestoreAvailable && db) {
+    for (const tId of targetTickets) {
+      try {
+        await updateDoc(doc(db, "registrations", tId), {
+          accountPin: cleanPin,
+          accountPinUpdatedAt: nowIso,
+          updatedAt: nowIso
+        });
+        fsOk = true;
+      } catch {}
+    }
+  }
+
+  try {
+    const res = await fetch("/api/account/set-pin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ticketId: cleanTicket,
+        ticketIds: targetTickets,
+        pin: cleanPin
+      })
+    });
+    if (res.ok) srvOk = true;
+  } catch {}
+
+  if (fsOk || srvOk) {
+    appendCustomerActivityLog(cleanTicket, {
+      action: "account_pin_updated",
+      label: options?.isUpdate ? "PIN Keamanan Akun Diperbarui" : "PIN Keamanan Akun (6 Angka) Dibuat",
+      detail: "PIN 6 angka aktif untuk perlindungan login akun pelanggan",
+      actor: "Pelanggan",
+      timestamp: nowIso
+    });
+  }
+
+  return {
+    success: fsOk || srvOk,
+    accountPin: cleanPin,
+    accountPinUpdatedAt: nowIso
+  };
+}
+
+export async function syncAutoIsolationStatus(ticketId, isolated, meta = {}) {
+  const cleanTicket = String(ticketId || "").trim().toUpperCase();
+  if (!cleanTicket) return { success: false };
+
+  const nowIso = new Date().toISOString();
+  const isIso = Boolean(isolated);
+  const fsPayload = isIso
+    ? {
+        isolated: true,
+        isolationReason: String(meta.reason || "Tagihan melewati batas tanggal 27 (denda dihentikan)"),
+        autoIsolatedMonth: String(meta.autoIsolatedMonth || ""),
+        autoIsolatedReason: "unpaid_past_day_27",
+        autoIsolatedAt: nowIso,
+        isolationUpdatedAt: nowIso,
+        updatedAt: nowIso
+      }
+    : {
+        isolated: false,
+        isolationReason: "",
+        autoIsolatedReason: "",
+        isolationLiftedAt: nowIso,
+        isolationUpdatedAt: nowIso,
+        updatedAt: nowIso
+      };
+
+  let fsOk = false;
+  let srvOk = false;
+
+  if (isFirestoreAvailable && db) {
+    try {
+      await updateDoc(doc(db, "registrations", cleanTicket), fsPayload);
+      fsOk = true;
+    } catch {}
+  }
+
+  try {
+    const res = await fetch("/api/account/auto-isolate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ticketId: cleanTicket,
+        isolated: isIso,
+        reason: fsPayload.isolationReason,
+        autoIsolatedMonth: meta.autoIsolatedMonth || "",
+        referenceId: meta.referenceId || ""
+      })
+    });
+    if (res.ok) srvOk = true;
+  } catch {}
+
+  if (fsOk || srvOk) {
+    appendCustomerActivityLog(cleanTicket, {
+      action: isIso ? "auto_isolated_day27" : "auto_unisolated_paid",
+      label: isIso ? "Akun Terisolir Otomatis (Lewat Tgl 27)" : "Isolir Otomatis Dibuka (QRIS Lunas)",
+      detail: isIso
+        ? "Pembayaran belum diterima sampai tanggal 27. Denda harian otomatis dihentikan."
+        : `Pembayaran QRIS${meta.referenceId ? ` (${meta.referenceId})` : ""} lunas, layanan aktif kembali.`,
+      actor: "Sistem",
+      timestamp: nowIso
+    });
+  }
+
+  return { success: fsOk || srvOk, isolated: isIso, ...fsPayload };
 }
 
 /**
