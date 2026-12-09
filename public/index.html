@@ -367,6 +367,54 @@
         </p>
       </div>
 
+      <!-- KALKULATOR REKOMENDASI PAKET OTOMATIS -->
+      <div id="packageRecommenderCard" class="mb-8 sm:mb-10 p-4 sm:p-6 rounded-2xl sm:rounded-3xl glass-card border border-cyan-500/35 bg-gradient-to-br from-slate-900/90 via-[#081229]/90 to-slate-950/95 shadow-[0_0_30px_rgba(0,240,255,0.12)]">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-center">
+          <div class="lg:col-span-7 space-y-3.5">
+            <div class="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-cyan-300">
+              <i class="fa-solid fa-wand-magic-sparkles text-sm"></i>
+              <span>Bingung Pilih Kecepatan? Hitung Paket Ideal Anda</span>
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="text-[11px] font-bold text-slate-300">1. Berapa perkiraan perangkat tersambung bersamaan?</div>
+              <div class="grid grid-cols-3 gap-2 text-[11px] sm:text-xs">
+                <button type="button" data-calc-devices="small" class="pkg-calc-dev px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold transition">1–4 Perangkat</button>
+                <button type="button" data-calc-devices="medium" class="pkg-calc-dev px-2.5 py-2 rounded-xl bg-cyan-500 text-slate-950 font-black transition">5–9 Perangkat</button>
+                <button type="button" data-calc-devices="large" class="pkg-calc-dev px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold transition">10+ / Usaha</button>
+              </div>
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="text-[11px] font-bold text-slate-300">2. Aktivitas internet yang paling sering dipakai?</div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] sm:text-xs">
+                <button type="button" data-calc-usage="basic" class="pkg-calc-use px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold transition">Sosmed &amp; Streaming HD</button>
+                <button type="button" data-calc-usage="family" class="pkg-calc-use px-3 py-2 rounded-xl bg-cyan-500 text-slate-950 font-black transition">WFH, Zoom &amp; TV Keluarga</button>
+                <button type="button" data-calc-usage="heavy" class="pkg-calc-use px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold transition">Gaming, 4K &amp; Konten</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="lg:col-span-5 p-4 sm:p-5 rounded-2xl bg-slate-950/90 border border-emerald-500/40 flex flex-col justify-between gap-3">
+            <div class="space-y-1">
+              <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-950 border border-emerald-500/40 text-emerald-300 text-[10px] font-black uppercase">
+                <i class="fa-solid fa-star"></i> Rekomendasi Untuk Anda
+              </span>
+              <div class="flex items-baseline justify-between gap-2 pt-1">
+                <h3 id="pkgCalcResultName" class="text-lg sm:text-xl font-black text-white">Paket 150 Mbps</h3>
+                <span id="pkgCalcResultPrice" class="font-mono font-black text-cyan-300 text-sm sm:text-base">Rp 180.000/bln</span>
+              </div>
+              <p id="pkgCalcResultReason" class="text-[11px] text-slate-300 leading-relaxed">
+                Pas untuk 5–9 perangkat sekaligus dengan meeting online, streaming TV, dan unduhan cepat tanpa lag.
+              </p>
+            </div>
+            <button type="button" id="btnPkgCalcChoose" data-package="150mbps" class="btn-open-register w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-black text-xs uppercase tracking-wider shadow-lg flex items-center justify-center gap-1.5 transition">
+              <i class="fa-solid fa-bolt"></i> Pilih Paket Ini &amp; Pasang Gratis
+            </button>
+          </div>
+        </div>
+      </div>
+
       <!-- Pricing Cards Grid -->
       <div class="grid grid-cols-1 md:grid-cols-3 gap-6 sm:gap-8 items-stretch">
 

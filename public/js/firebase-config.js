@@ -2877,6 +2877,134 @@ export async function saveMultiMonthPromoConfig(promoObj = {}, adminToken = "") 
   return { success: fsOk || srvOk, promo: payload };
 }
 
+/**
+ * KODE VOUCHER / KUPON PROMO FLEKSIBEL (settings/promo_vouchers)
+ */
+export async function getPromoVouchersConfig() {
+  if (isFirestoreAvailable && db) {
+    try {
+      const snap = await getDoc(doc(db, "settings", "promo_vouchers"));
+      if (snap.exists() && Array.isArray(snap.data()?.vouchers)) {
+        return snap.data().vouchers;
+      }
+    } catch {}
+  }
+  try {
+    const res = await fetch("/api/promo/vouchers");
+    if (res.ok && (res.headers.get("content-type") || "").includes("application/json")) {
+      const json = await res.json();
+      if (json?.success && Array.isArray(json.vouchers)) {
+        return json.vouchers;
+      }
+    }
+  } catch {}
+  return [];
+}
+
+export async function savePromoVouchersConfig(vouchersList = [], adminToken = "") {
+  const sanitized = (Array.isArray(vouchersList) ? vouchersList : [])
+    .map(v => ({
+      id: String(v.id || `v_${Date.now()}`),
+      code: String(v.code || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 24),
+      title: String(v.title || "Potongan Promo").trim().slice(0, 80),
+      discountType: v.discountType === "percent" ? "percent" : "fixed",
+      discountValue: Math.max(1, Math.round(Number(v.discountValue || 0))),
+      minSubtotal: Math.max(0, Math.round(Number(v.minSubtotal || 0))),
+      maxDiscount: Math.max(0, Math.round(Number(v.maxDiscount || 0))),
+      expiresAt: String(v.expiresAt || "").trim().slice(0, 10),
+      perCustomerOnce: v.perCustomerOnce !== false,
+      active: Boolean(v.active),
+      createdAt: v.createdAt || new Date().toISOString()
+    }))
+    .filter(v => Boolean(v.code));
+
+  const payload = { vouchers: sanitized, updatedAt: new Date().toISOString() };
+  let fsOk = false;
+  let srvOk = false;
+
+  if (isFirestoreAvailable && db) {
+    try {
+      await setDoc(doc(db, "settings", "promo_vouchers"), payload, { merge: true });
+      fsOk = true;
+    } catch {}
+  }
+  try {
+    const res = await fetch("/api/admin/promo/vouchers", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ vouchers: sanitized })
+    });
+    if (res.ok) srvOk = true;
+  } catch {}
+  return { success: fsOk || srvOk, vouchers: sanitized };
+}
+
+export function evaluateVoucherDiscount(rawCode, totalBeforeVoucher, vouchers = [], customerTransactions = [], now = new Date()) {
+  const code = String(rawCode || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+  if (!code) return { valid: false, reason: "Masukkan kode voucher terlebih dahulu." };
+
+  const voucher = (Array.isArray(vouchers) ? vouchers : []).find(
+    v => String(v.code || "").trim().toUpperCase() === code
+  );
+  if (!voucher) return { valid: false, reason: `Kode voucher "${code}" tidak ditemukan.` };
+  if (!voucher.active) return { valid: false, reason: `Kode voucher "${code}" sedang nonaktif.` };
+
+  if (voucher.expiresAt) {
+    const expEnd = new Date(`${voucher.expiresAt}T23:59:59+07:00`);
+    if (!Number.isNaN(expEnd.getTime()) && now.getTime() > expEnd.getTime()) {
+      return { valid: false, reason: `Kode voucher "${code}" sudah melewati batas berlaku (${voucher.expiresAt}).` };
+    }
+  }
+
+  const amount = Math.max(0, Number(totalBeforeVoucher || 0));
+  const minSub = Math.max(0, Number(voucher.minSubtotal || 0));
+  if (minSub > 0 && amount < minSub) {
+    return { valid: false, reason: `Minimal tagihan Rp ${minSub.toLocaleString("id-ID")} untuk kode ${code}.` };
+  }
+
+  if (voucher.perCustomerOnce !== false) {
+    const usedTx = (Array.isArray(customerTransactions) ? customerTransactions : []).some(tx => {
+      const txCode = String(tx.voucherCode || "").trim().toUpperCase();
+      if (txCode !== code) return false;
+      const st = String(tx.status || "").toLowerCase();
+      const notExpiredPending = st === "pending" && (!tx.expiredAtISO || new Date(tx.expiredAtISO).getTime() > now.getTime());
+      return st === "paid" || st === "lunas" || st === "settlement" || st === "completed" || notExpiredPending;
+    });
+    if (usedTx) {
+      return { valid: false, reason: `Voucher "${code}" sudah pernah Anda gunakan.` };
+    }
+  }
+
+  let rawDiscount = 0;
+  if (voucher.discountType === "percent") {
+    const pct = Math.min(90, Math.max(1, Number(voucher.discountValue || 0)));
+    rawDiscount = Math.round((amount * pct) / 100);
+    if (Number(voucher.maxDiscount || 0) > 0) {
+      rawDiscount = Math.min(rawDiscount, Number(voucher.maxDiscount));
+    }
+  } else {
+    rawDiscount = Math.max(0, Number(voucher.discountValue || 0));
+  }
+
+  // Minimal QRIS adalah Rp 1.000
+  const maxAllowed = Math.max(0, amount - 1000);
+  const discountAmount = Math.min(rawDiscount, maxAllowed);
+  const finalTotal = Math.max(0, amount - discountAmount);
+
+  return {
+    valid: discountAmount > 0,
+    voucher,
+    code,
+    title: voucher.title || "Voucher Promo",
+    discountAmount,
+    finalTotal,
+    reason: discountAmount > 0 ? "" : "Potongan tidak dapat diterapkan pada nominal ini."
+  };
+}
+
 export function buildMultiMonthPromoBundle(customer, bills = [], promoConfig = {}, now = new Date()) {
   if (!customer || !promoConfig || !promoConfig.enabled) return null;
   const MONTH_NAMES_SHORT = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];

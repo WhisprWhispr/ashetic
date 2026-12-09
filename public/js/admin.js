@@ -35,6 +35,8 @@ import {
   calculateDailyLateFee,
   getMultiMonthPromoConfig,
   saveMultiMonthPromoConfig,
+  getPromoVouchersConfig,
+  savePromoVouchersConfig,
   subscribeAllAdminCsChats,
   sendCsChatMessage,
   markCsChatRead,
@@ -2724,6 +2726,7 @@ function setupAdminOperationsEvents() {
       document.getElementById("opsPaneCoverage")?.classList.toggle("hidden", target !== "coverage");
       document.getElementById("opsPaneReferrals")?.classList.toggle("hidden", target !== "referrals");
       document.getElementById("opsPanePromo")?.classList.toggle("hidden", target !== "promo");
+      document.getElementById("opsPaneVouchers")?.classList.toggle("hidden", target !== "vouchers");
     });
   });
 
@@ -2843,6 +2846,133 @@ function setupAdminOperationsEvents() {
       }
     });
   }
+
+  const voucherForm = document.getElementById("adminAddVoucherForm");
+  if (voucherForm) {
+    voucherForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const rawCode = document.getElementById("voucherNewCode")?.value?.trim() || "";
+      const code = rawCode.toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+      const title = document.getElementById("voucherNewTitle")?.value?.trim() || "Voucher Diskon Ashtatic";
+      const discountType = document.getElementById("voucherNewType")?.value === "percent" ? "percent" : "fixed";
+      const discountValue = Math.max(1, Math.round(Number(document.getElementById("voucherNewValue")?.value || 0)));
+      const minSubtotal = Math.max(0, Math.round(Number(document.getElementById("voucherNewMinSub")?.value || 0)));
+      const expiresAt = document.getElementById("voucherNewExpires")?.value || "";
+      const perCustomerOnce = Boolean(document.getElementById("voucherNewOncePerCust")?.checked);
+
+      if (!code || discountValue <= 0) {
+        showToast("Kode voucher dan nilai potongan wajib diisi.", "warning");
+        return;
+      }
+      if (adminVouchersList.some(v => String(v.code || "").toUpperCase() === code)) {
+        showToast(`Kode voucher "${code}" sudah ada.`, "warning");
+        return;
+      }
+
+      adminVouchersList.unshift({
+        id: `v_${Date.now()}`,
+        code,
+        title,
+        discountType,
+        discountValue,
+        minSubtotal,
+        maxDiscount: discountType === "percent" ? 150000 : 0,
+        expiresAt,
+        perCustomerOnce,
+        active: true,
+        createdAt: new Date().toISOString()
+      });
+
+      const token = await getAdminAuthToken();
+      const res = await savePromoVouchersConfig(adminVouchersList, token);
+      if (res.success) {
+        adminVouchersList = res.vouchers;
+        voucherForm.reset();
+        const onceCb = document.getElementById("voucherNewOncePerCust");
+        if (onceCb) onceCb.checked = true;
+        renderOpsVouchersList();
+        showToast(`Voucher "${code}" berhasil dibuat & aktif!`, "success");
+      } else {
+        showToast("Gagal menyimpan voucher promo.", "error");
+      }
+    });
+  }
+}
+
+let adminVouchersList = [];
+
+function renderOpsVouchersList() {
+  const el = document.getElementById("opsVouchersList");
+  const badge = document.getElementById("opsVoucherCountBadge");
+  const activeCount = adminVouchersList.filter(v => v.active).length;
+  if (badge) badge.innerText = String(activeCount);
+  if (!el) return;
+
+  if (adminVouchersList.length === 0) {
+    el.innerHTML = `<div class="p-6 rounded-xl bg-slate-950/70 border border-slate-800 text-center text-slate-400">Belum ada kode voucher promo yang dibuat.</div>`;
+    return;
+  }
+
+  el.innerHTML = adminVouchersList.map((v, idx) => {
+    const valStr = v.discountType === "percent"
+      ? `${v.discountValue}%`
+      : `Rp ${Number(v.discountValue || 0).toLocaleString("id-ID")}`;
+    return `
+      <div class="p-3.5 rounded-xl bg-slate-950/85 border ${v.active ? "border-amber-500/40" : "border-slate-800 opacity-75"} flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="space-y-1 min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="px-2.5 py-0.5 rounded-lg bg-amber-950 text-amber-300 border border-amber-500/50 font-mono font-black text-xs">${escapeAdminHtml(v.code)}</span>
+            <span class="font-bold text-white">${escapeAdminHtml(v.title || "Promo")}</span>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${v.active ? "bg-emerald-950 text-emerald-300 border border-emerald-500/40" : "bg-slate-800 text-slate-400"}">${v.active ? "AKTIF" : "NONAKTIF"}</span>
+          </div>
+          <div class="text-[11px] text-slate-300">
+            Potongan: <strong class="text-emerald-300 font-mono">${valStr}</strong>
+            ${v.minSubtotal > 0 ? ` • Min. Tagihan Rp ${Number(v.minSubtotal).toLocaleString("id-ID")}` : ""}
+            ${v.expiresAt ? ` • Berlaku s/d ${escapeAdminHtml(v.expiresAt)}` : " • Tanpa batas tanggal"}
+            • ${v.perCustomerOnce !== false ? "1x/pelanggan" : "Berkali-kali"}
+          </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" data-voucher-toggle="${idx}" class="px-3 py-1.5 rounded-lg ${v.active ? "bg-slate-800 text-amber-300 border border-slate-700" : "bg-emerald-950 text-emerald-300 border border-emerald-500/40"} font-bold text-[11px] transition">
+            ${v.active ? "Nonaktifkan" : "Aktifkan"}
+          </button>
+          <button type="button" data-voucher-del="${idx}" class="px-3 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-500/40 text-rose-300 font-bold text-[11px] transition">
+            Hapus
+          </button>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  el.querySelectorAll("[data-voucher-toggle]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const i = parseInt(btn.getAttribute("data-voucher-toggle"), 10);
+      if (Number.isNaN(i) || !adminVouchersList[i]) return;
+      adminVouchersList[i].active = !adminVouchersList[i].active;
+      const token = await getAdminAuthToken();
+      const res = await savePromoVouchersConfig(adminVouchersList, token);
+      if (res.success) {
+        adminVouchersList = res.vouchers;
+        renderOpsVouchersList();
+        showToast(`Status voucher ${adminVouchersList[i].code} diperbarui.`, "info");
+      }
+    });
+  });
+
+  el.querySelectorAll("[data-voucher-del]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const i = parseInt(btn.getAttribute("data-voucher-del"), 10);
+      if (Number.isNaN(i) || !adminVouchersList[i]) return;
+      adminVouchersList.splice(i, 1);
+      const token = await getAdminAuthToken();
+      const res = await savePromoVouchersConfig(adminVouchersList, token);
+      if (res.success) {
+        adminVouchersList = res.vouchers;
+        renderOpsVouchersList();
+        showToast("Voucher dihapus.", "info");
+      }
+    });
+  });
 }
 
 async function loadOperationsModalData() {
@@ -2860,6 +2990,7 @@ async function loadOperationsModalData() {
   if (msg) msg.value = net.message || "";
 
   adminCoverageList = await getCoverageAreas();
+  adminVouchersList = await getPromoVouchersConfig();
   const promo = await getMultiMonthPromoConfig();
   const pEn = document.getElementById("opsPromoEnabled");
   const pTitle = document.getElementById("opsPromoTitle");
@@ -2874,6 +3005,7 @@ async function loadOperationsModalData() {
   renderOpsUpgradesList();
   renderOpsCoverageList();
   renderOpsReferralsList();
+  renderOpsVouchersList();
   updateAdminOperationsBadges();
 }
 

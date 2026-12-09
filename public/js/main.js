@@ -81,11 +81,87 @@ function generateTicketId() {
 // Inisialisasi saat DOM siap
 document.addEventListener("DOMContentLoaded", () => {
   setupNavigation();
+  setupPackageRecommender();
   setupRegistrationModal();
   setupPosterLightbox();
   setupGeolocation();
   setupCoverageChecker();
 });
+
+// Kalkulator Rekomendasi Paket Otomatis
+function setupPackageRecommender() {
+  const devBtns = document.querySelectorAll(".pkg-calc-dev");
+  const useBtns = document.querySelectorAll(".pkg-calc-use");
+  const nameEl = document.getElementById("pkgCalcResultName");
+  const priceEl = document.getElementById("pkgCalcResultPrice");
+  const reasonEl = document.getElementById("pkgCalcResultReason");
+  const chooseBtn = document.getElementById("btnPkgCalcChoose");
+  if (!nameEl || !chooseBtn) return;
+
+  let selDev = "medium";
+  let selUse = "family";
+
+  const RECS = {
+    "100mbps": {
+      name: "Paket 100 Mbps",
+      price: "Rp 105.000/bln",
+      reason: "Hemat & stabil untuk 1–4 perangkat browsing, media sosial, dan streaming HD harian."
+    },
+    "150mbps": {
+      name: "Paket 150 Mbps",
+      price: "Rp 180.000/bln",
+      reason: "Pas untuk 5–9 perangkat sekaligus dengan meeting online, streaming TV, dan unduhan cepat tanpa lag."
+    },
+    "200mbps": {
+      name: "Paket 200 Mbps",
+      price: "Rp 205.000/bln",
+      reason: "Performa ultra-tinggi untuk 10+ perangkat, gaming kompetitif latensi rendah, streaming 4K & kebutuhan usaha."
+    }
+  };
+
+  function resolveRecommendation() {
+    let key = "150mbps";
+    if (selDev === "large" || selUse === "heavy") {
+      key = "200mbps";
+    } else if (selDev === "small" && selUse === "basic") {
+      key = "100mbps";
+    }
+    const info = RECS[key];
+    nameEl.innerText = info.name;
+    if (priceEl) priceEl.innerText = info.price;
+    if (reasonEl) reasonEl.innerText = info.reason;
+    chooseBtn.setAttribute("data-package", key);
+
+    devBtns.forEach(b => {
+      const active = b.getAttribute("data-calc-devices") === selDev;
+      b.className = active
+        ? "pkg-calc-dev px-2.5 py-2 rounded-xl bg-cyan-500 text-slate-950 font-black transition"
+        : "pkg-calc-dev px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold transition";
+    });
+    useBtns.forEach(b => {
+      const active = b.getAttribute("data-calc-usage") === selUse;
+      b.className = active
+        ? "pkg-calc-use px-3 py-2 rounded-xl bg-cyan-500 text-slate-950 font-black transition"
+        : "pkg-calc-use px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 hover:text-white font-bold transition";
+    });
+  }
+
+  devBtns.forEach(btn => {
+    btn.addEventListener("click", () => {
+      selDev = btn.getAttribute("data-calc-devices") || "medium";
+      resolveRecommendation();
+    });
+  });
+
+  useBtns.forEach(btn => {
+    btn.addEventListener("click", () => {
+      selUse = btn.getAttribute("data-calc-usage") || "family";
+      resolveRecommendation();
+    });
+  });
+
+  resolveRecommendation();
+}
 
 // Mobile navigation
 function setupNavigation() {

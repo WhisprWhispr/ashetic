@@ -33,6 +33,8 @@ import {
   notifyAdminAddonDecisionEmail,
   getMultiMonthPromoConfig,
   buildMultiMonthPromoBundle,
+  getPromoVouchersConfig,
+  evaluateVoucherDiscount,
   updateCustomerBackupPhone,
   saveCustomerAccountPin,
   syncAutoIsolationStatus,
@@ -120,6 +122,8 @@ document.addEventListener("DOMContentLoaded", () => {
   let currentActiveTx = null;
   let currentBillForModal = null;
   let currentMultiMonthPromo = null;
+  let availablePromoVouchers = [];
+  let appliedVoucherCode = "";
 
   // Helpers
   const formatRp = (num) => `Rp ${Number(num || 0).toLocaleString("id-ID")}`;
@@ -612,9 +616,10 @@ document.addEventListener("DOMContentLoaded", () => {
       // Tetap lanjutkan pakai data cache jika jaringan sedang melambat
     }
 
-    const [txList, promoCfg] = await Promise.all([
+    const [txList, promoCfg, voucherList] = await Promise.all([
       getPaymentHistory(activeAccount),
-      getMultiMonthPromoConfig().catch(() => null)
+      getMultiMonthPromoConfig().catch(() => null),
+      getPromoVouchersConfig().catch(() => [])
     ]);
     allTransactions = (Array.isArray(txList) ? txList : []).filter(t => {
       const bm = String(t.billingMonth || "");
@@ -622,6 +627,7 @@ document.addEventListener("DOMContentLoaded", () => {
       return bm >= "2027-03" || hasCoveredOfficial;
     });
     currentMultiMonthPromo = promoCfg;
+    availablePromoVouchers = Array.isArray(voucherList) ? voucherList : [];
     monthlyBills = generateMonthlyBills(activeAccount, allTransactions, new Date());
 
     // Otomatis isolir jika ada tagihan aktif yang melewati tanggal 27 (denda dihentikan)
@@ -649,6 +655,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     renderKpiSummary();
     renderMultiMonthPromoBanner();
+    renderCustomerVoucherBox();
     renderMonthlyBills();
     renderTransactionHistory();
     renderFullProfileSection();
@@ -1224,6 +1231,20 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     currentBillForModal = bill;
+    let appliedVoucherEval = null;
+    if (appliedVoucherCode) {
+      const checkV = evaluateVoucherDiscount(appliedVoucherCode, bill.totalAmount, availablePromoVouchers, allTransactions, new Date());
+      if (checkV.valid) {
+        appliedVoucherEval = checkV;
+      } else {
+        appliedVoucherCode = "";
+        renderCustomerVoucherBox();
+      }
+    }
+    const finalPayAmount = appliedVoucherEval ? appliedVoucherEval.finalTotal : bill.totalAmount;
+    const appliedVoucherDisc = appliedVoucherEval ? appliedVoucherEval.discountAmount : 0;
+    const appliedVoucherTag = appliedVoucherEval ? appliedVoucherEval.code : "";
+
     const randomCode = Math.random().toString(36).substring(2, 7).toUpperCase();
     const ymClean = bill.billingMonth.replace("-", "");
     const referenceId = bill.isMultiMonthBundle
@@ -1240,7 +1261,9 @@ document.addEventListener("DOMContentLoaded", () => {
       extraAddonLabel: bill.extraAddonLabel || "",
       lateFee: bill.lateFee,
       referralDiscount: bill.referralDiscount || 0,
-      totalAmount: bill.totalAmount,
+      voucherCode: appliedVoucherTag,
+      voucherDiscount: appliedVoucherDisc,
+      totalAmount: finalPayAmount,
       isLoading: true
     });
 
@@ -1249,7 +1272,7 @@ document.addEventListener("DOMContentLoaded", () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          amount: bill.totalAmount,
+          amount: finalPayAmount,
           reference_id: referenceId,
           customer_name: activeAccount.fullName || "Pelanggan Ashtatic"
         })
@@ -1291,7 +1314,9 @@ document.addEventListener("DOMContentLoaded", () => {
         extraAddonLabel: bill.extraAddonLabel || "",
         lateFee: bill.lateFee,
         referralDiscount: bill.referralDiscount || 0,
-        amount: bill.totalAmount,
+        voucherCode: appliedVoucherTag,
+        voucherDiscount: appliedVoucherDisc,
+        amount: finalPayAmount,
         paymentMethod: "QRIS",
         status: "pending",
         qrString: qrisData.qrString || "",
@@ -1344,6 +1369,8 @@ document.addEventListener("DOMContentLoaded", () => {
       extraAddonLabel: tx.extraAddonLabel || "",
       lateFee: tx.lateFee || 0,
       referralDiscount: tx.referralDiscount || 0,
+      voucherCode: tx.voucherCode || "",
+      voucherDiscount: tx.voucherDiscount || 0,
       totalAmount: tx.amount,
       isLoading: false
     });
@@ -1358,7 +1385,7 @@ document.addEventListener("DOMContentLoaded", () => {
     startQrisPollingAndCountdown(tx);
   }
 
-  function openQrisModalShell({ referenceId, monthLabel, baseAmount, netflixAmount = 0, netflixLabel = "", extraAddonAmount = 0, extraAddonLabel = "", lateFee, referralDiscount = 0, totalAmount, isLoading }) {
+  function openQrisModalShell({ referenceId, monthLabel, baseAmount, netflixAmount = 0, netflixLabel = "", extraAddonAmount = 0, extraAddonLabel = "", lateFee, referralDiscount = 0, voucherCode = "", voucherDiscount = 0, totalAmount, isLoading }) {
     stopPaymentTimers();
 
     document.getElementById("qrisPeriodLabel").innerText = monthLabel;
@@ -1409,6 +1436,19 @@ document.addEventListener("DOMContentLoaded", () => {
         refDiscEl.innerText = `- ${formatRp(referralDiscount)}`;
       } else {
         refDiscRow.classList.add("hidden");
+      }
+    }
+
+    const vRow = document.getElementById("qrisVoucherRow");
+    const vLbl = document.getElementById("qrisVoucherLabel");
+    const vAmt = document.getElementById("qrisVoucherAmount");
+    if (vRow && vAmt) {
+      if (Number(voucherDiscount) > 0) {
+        vRow.classList.remove("hidden");
+        if (vLbl) vLbl.innerText = voucherCode ? `Voucher (${voucherCode})` : "Voucher Promo";
+        vAmt.innerText = `- ${formatRp(voucherDiscount)}`;
+      } else {
+        vRow.classList.add("hidden");
       }
     }
 
@@ -3922,18 +3962,57 @@ document.addEventListener("DOMContentLoaded", () => {
   const pinSetupErrorMsg = document.getElementById("pinSetupErrorMsg");
   const btnSaveAccountPin = document.getElementById("btnSaveAccountPin");
   const btnProfileEditPin = document.getElementById("btnProfileEditPin");
+  const pinVerifyDots = document.getElementById("pinVerifyDots");
+  const pinVerifyCounterText = document.getElementById("pinVerifyCounterText");
+  const pinSetupMatchBadge = document.getElementById("pinSetupMatchBadge");
 
   let pinModalFromProfile = false;
 
-  function enforceDigitsOnly(inputEl) {
+  function updatePinVerifyProgressUi() {
+    const len = String(pinVerifyInput?.value || "").length;
+    if (pinVerifyCounterText) pinVerifyCounterText.innerText = `${len} / 6`;
+    if (pinVerifyDots) {
+      Array.from(pinVerifyDots.children).forEach((dot, idx) => {
+        if (idx < len) {
+          dot.className = "h-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.65)] transition-all";
+        } else {
+          dot.className = "h-1.5 rounded-full bg-slate-800 border border-slate-700/70 transition-all";
+        }
+      });
+    }
+  }
+
+  function updatePinSetupMatchUi() {
+    if (!pinSetupMatchBadge) return;
+    const p1 = String(pinSetupInput?.value || "");
+    const p2 = String(pinSetupConfirmInput?.value || "");
+    if (!p1 && !p2) {
+      pinSetupMatchBadge.classList.add("hidden");
+      return;
+    }
+    pinSetupMatchBadge.classList.remove("hidden");
+    if (p1.length === 6 && p1 === p2) {
+      pinSetupMatchBadge.className = "px-3 py-2 rounded-xl bg-emerald-950/75 border border-emerald-500/45 text-emerald-300 text-[11px] font-semibold text-center";
+      pinSetupMatchBadge.innerHTML = `<i class="fa-solid fa-circle-check mr-1"></i> PIN 6 angka cocok &amp; siap disimpan`;
+    } else if (p2.length > 0 && p1 !== p2) {
+      pinSetupMatchBadge.className = "px-3 py-2 rounded-xl bg-amber-950/70 border border-amber-500/40 text-amber-300 text-[11px] font-semibold text-center";
+      pinSetupMatchBadge.innerText = "Ulangi PIN harus sama persis dengan PIN baru.";
+    } else {
+      pinSetupMatchBadge.className = "px-3 py-2 rounded-xl bg-slate-950/80 border border-slate-800 text-slate-400 text-[11px] font-semibold text-center";
+      pinSetupMatchBadge.innerText = `Terisi ${p1.length}/6 angka`;
+    }
+  }
+
+  function enforceDigitsOnly(inputEl, onChange) {
     if (!inputEl) return;
     inputEl.addEventListener("input", () => {
       inputEl.value = inputEl.value.replace(/[^0-9]/g, "").slice(0, 6);
+      if (typeof onChange === "function") onChange();
     });
   }
-  enforceDigitsOnly(pinVerifyInput);
-  enforceDigitsOnly(pinSetupInput);
-  enforceDigitsOnly(pinSetupConfirmInput);
+  enforceDigitsOnly(pinVerifyInput, updatePinVerifyProgressUi);
+  enforceDigitsOnly(pinSetupInput, updatePinSetupMatchUi);
+  enforceDigitsOnly(pinSetupConfirmInput, updatePinSetupMatchUi);
 
   function openAccountPinModal({ mode = "verify", phone = "", accounts = [], fromProfile = false } = {}) {
     if (!accountPinModal) return;
@@ -3966,6 +4045,7 @@ document.addEventListener("DOMContentLoaded", () => {
       resetPinVisibility(btnTogglePinSetupConfirmVis, pinSetupConfirmInput);
       if (pinSetupInput) pinSetupInput.value = "";
       if (pinSetupConfirmInput) pinSetupConfirmInput.value = "";
+      updatePinSetupMatchUi();
       setTimeout(() => pinSetupInput?.focus(), 50);
     } else {
       if (accountPinModalTitle) accountPinModalTitle.innerText = "Masukkan PIN Akun (6 Angka)";
@@ -3979,6 +4059,7 @@ document.addEventListener("DOMContentLoaded", () => {
       resetPinVisibility(btnTogglePinVerifyVis, pinVerifyInput);
       if (pinVerifyInput) {
         pinVerifyInput.value = "";
+        updatePinVerifyProgressUi();
         setTimeout(() => pinVerifyInput.focus(), 50);
       }
     }
@@ -4051,6 +4132,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         if (pinVerifyInput) {
           pinVerifyInput.value = "";
+          updatePinVerifyProgressUi();
           pinVerifyInput.focus();
         }
         return;
@@ -4229,6 +4311,73 @@ document.addEventListener("DOMContentLoaded", () => {
   let csTickInterval = null;
   let lastCustomerWatchdogPingAt = 0;
   let isCsFullscreen = false;
+
+  function renderCustomerVoucherBox() {
+    const box = document.getElementById("customerVoucherBox");
+    const banner = document.getElementById("voucherAppliedBanner");
+    const bannerText = document.getElementById("voucherAppliedText");
+    const errEl = document.getElementById("voucherErrorMsg");
+    if (!box) return;
+
+    const hasActiveVoucher = availablePromoVouchers.some(v => v.active);
+    const hasPayableBill = monthlyBills.some(b => b.status !== "paid" && !b.isLockedBeforeLaunch);
+    const bundleActive = currentMultiMonthPromo?.enabled;
+    if (!hasActiveVoucher || (!hasPayableBill && !bundleActive)) {
+      box.classList.add("hidden");
+      return;
+    }
+
+    box.classList.remove("hidden");
+    if (errEl) errEl.classList.add("hidden");
+
+    if (appliedVoucherCode) {
+      const sampleBill = monthlyBills.find(b => b.status !== "paid" && !b.isLockedBeforeLaunch);
+      const sampleAmount = sampleBill?.totalAmount || Number(activeAccount?.basePackagePrice || 180000);
+      const res = evaluateVoucherDiscount(appliedVoucherCode, sampleAmount, availablePromoVouchers, allTransactions, new Date());
+      if (res.valid) {
+        if (bannerText) bannerText.innerText = `Voucher ${res.code} aktif: ${res.title} (-${formatRp(res.discountAmount)})`;
+        banner?.classList.remove("hidden");
+      } else {
+        appliedVoucherCode = "";
+        banner?.classList.add("hidden");
+      }
+    } else {
+      banner?.classList.add("hidden");
+    }
+  }
+
+  const customerVoucherForm = document.getElementById("customerVoucherForm");
+  const voucherCodeInput = document.getElementById("voucherCodeInput");
+  const btnClearVoucherCode = document.getElementById("btnClearVoucherCode");
+  if (customerVoucherForm) {
+    customerVoucherForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const raw = String(voucherCodeInput?.value || "").trim().toUpperCase();
+      const errEl = document.getElementById("voucherErrorMsg");
+      const sampleBill = monthlyBills.find(b => b.status !== "paid" && !b.isLockedBeforeLaunch);
+      const sampleAmount = sampleBill?.totalAmount || Number(activeAccount?.basePackagePrice || 180000);
+      const res = evaluateVoucherDiscount(raw, sampleAmount, availablePromoVouchers, allTransactions, new Date());
+      if (!res.valid) {
+        if (errEl) {
+          errEl.innerText = res.reason || "Kode voucher tidak valid.";
+          errEl.classList.remove("hidden");
+        }
+        return;
+      }
+      appliedVoucherCode = res.code;
+      if (voucherCodeInput) voucherCodeInput.value = res.code;
+      renderCustomerVoucherBox();
+      showToast(`Voucher ${res.code} dipasang (-${formatRp(res.discountAmount)})!`, "success");
+    });
+  }
+  if (btnClearVoucherCode) {
+    btnClearVoucherCode.addEventListener("click", () => {
+      appliedVoucherCode = "";
+      if (voucherCodeInput) voucherCodeInput.value = "";
+      renderCustomerVoucherBox();
+      showToast("Voucher dilepas.", "info");
+    });
+  }
 
   function escapeHtml(str) {
     return String(str ?? "").replace(/[&<>"']/g, s => ({

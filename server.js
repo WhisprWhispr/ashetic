@@ -47,6 +47,7 @@ const NETWORK_STATUS_FILE = path.join(__dirname, "data", "network-status.json");
 const CS_CHATS_FILE = path.join(__dirname, "data", "cs-chats.json");
 const COVERAGE_AREAS_FILE = path.join(__dirname, "data", "coverage-areas.json");
 const MULTI_MONTH_PROMO_FILE = path.join(__dirname, "data", "multi-month-promo.json");
+const PROMO_VOUCHERS_FILE = path.join(__dirname, "data", "promo-vouchers.json");
 const DEFAULT_MULTI_MONTH_PROMO = {
   enabled: false,
   title: "Promo Bayar Sekaligus Hemat",
@@ -2086,6 +2087,22 @@ app.post("/api/admin/promo/multi-month", verifyAdmin, async (req, res) => {
     await fs.mkdir(path.dirname(MULTI_MONTH_PROMO_FILE), { recursive: true });
     await fs.writeFile(MULTI_MONTH_PROMO_FILE, JSON.stringify(payload, null, 2), "utf-8");
     return res.json({ success: true, promo: payload });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get("/api/promo/vouchers", async (req, res) => {
+  const vouchers = await readJsonSafe(PROMO_VOUCHERS_FILE, []);
+  return res.json({ success: true, vouchers: Array.isArray(vouchers) ? vouchers : [] });
+});
+
+app.post("/api/admin/promo/vouchers", verifyAdmin, async (req, res) => {
+  try {
+    const list = Array.isArray(req.body?.vouchers) ? req.body.vouchers : [];
+    await fs.mkdir(path.dirname(PROMO_VOUCHERS_FILE), { recursive: true });
+    await fs.writeFile(PROMO_VOUCHERS_FILE, JSON.stringify(list, null, 2), "utf-8");
+    return res.json({ success: true, vouchers: list });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
