@@ -1072,6 +1072,9 @@
         <button type="button" class="ops-tab-btn px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 font-bold transition" data-ops-tab="vouchers">
           <i class="fa-solid fa-ticket mr-1 text-amber-400"></i> Voucher Promo <span id="opsVoucherCountBadge" class="ml-1 px-1.5 py-0.2 rounded-full bg-slate-800 text-amber-300 font-mono text-[10px]">0</span>
         </button>
+        <button type="button" class="ops-tab-btn px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 font-bold transition" data-ops-tab="reviews">
+          <i class="fa-solid fa-star mr-1 text-purple-400"></i> Cuti &amp; Testimoni <span id="opsPauseBadgeCount" class="ml-1 px-1.5 py-0.2 rounded-full bg-purple-950 text-purple-300 font-mono text-[10px]">0</span>
+        </button>
       </div>
 
       <!-- Tab 1: Status Jaringan -->
@@ -1240,6 +1243,36 @@
           </div>
         </form>
         <div id="opsVouchersList" class="space-y-2.5 text-xs"></div>
+      </div>
+
+      <!-- Tab 7: Persetujuan Cuti WiFi & Kurasi Testimoni Publik -->
+      <div id="opsPaneReviews" class="ops-pane hidden space-y-5">
+        <div class="p-4 sm:p-5 rounded-2xl bg-slate-950/80 border border-purple-500/35 space-y-3 text-xs">
+          <div class="font-extrabold text-purple-300 text-sm flex items-center gap-1.5">
+            <i class="fa-solid fa-pause-circle"></i> Pengajuan Cuti / Jeda Layanan WiFi
+          </div>
+          <div id="opsPauseRequestsList" class="space-y-2.5"></div>
+        </div>
+
+        <form id="adminAddReviewForm" class="p-4 sm:p-5 rounded-2xl bg-slate-950/80 border border-cyan-500/35 space-y-3 text-xs">
+          <div class="font-extrabold text-cyan-300 text-sm flex items-center gap-1.5">
+            <i class="fa-solid fa-star"></i> Tambah Testimoni Pelanggan ke Beranda
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+            <input type="text" id="revNewName" required maxlength="60" placeholder="Nama Pelanggan" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
+            <input type="text" id="revNewPackage" placeholder="Paket (cth: 150 Mbps)" value="Paket 150 Mbps" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
+            <input type="text" id="revNewArea" placeholder="Wilayah (cth: Mataram)" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
+            <select id="revNewRating" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-amber-300 font-bold">
+              <option value="5">★★★★★ (5/5)</option>
+              <option value="4">★★★★☆ (4/5)</option>
+            </select>
+          </div>
+          <div class="flex flex-col sm:flex-row gap-2.5">
+            <input type="text" id="revNewComment" required maxlength="240" placeholder="Komentar atau ulasan pelanggan..." class="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
+            <button type="submit" class="px-4 py-2 rounded-xl btn-neon-cyan font-black uppercase shrink-0">Publikasikan</button>
+          </div>
+        </form>
+        <div id="opsReviewsList" class="space-y-2 text-xs"></div>
       </div>
       </div>
       </div>

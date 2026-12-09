@@ -37,6 +37,9 @@ import {
   saveMultiMonthPromoConfig,
   getPromoVouchersConfig,
   savePromoVouchersConfig,
+  resolvePauseServiceRequest,
+  getPublicReviews,
+  savePublicReviews,
   subscribeAllAdminCsChats,
   sendCsChatMessage,
   markCsChatRead,
@@ -2727,6 +2730,7 @@ function setupAdminOperationsEvents() {
       document.getElementById("opsPaneReferrals")?.classList.toggle("hidden", target !== "referrals");
       document.getElementById("opsPanePromo")?.classList.toggle("hidden", target !== "promo");
       document.getElementById("opsPaneVouchers")?.classList.toggle("hidden", target !== "vouchers");
+      document.getElementById("opsPaneReviews")?.classList.toggle("hidden", target !== "reviews");
     });
   });
 
@@ -2959,7 +2963,7 @@ function renderOpsVouchersList() {
     });
   });
 
-  el.querySelectorAll("[data-voucher-del]").forEach(btn => {
+    el.querySelectorAll("[data-voucher-del]").forEach(btn => {
     btn.addEventListener("click", async () => {
       const i = parseInt(btn.getAttribute("data-voucher-del"), 10);
       if (Number.isNaN(i) || !adminVouchersList[i]) return;
@@ -2974,6 +2978,136 @@ function renderOpsVouchersList() {
     });
   });
 }
+
+let adminPublicReviewsList = [];
+
+function renderOpsPauseAndReviewsList() {
+  const pauseEl = document.getElementById("opsPauseRequestsList");
+  const pauseBadge = document.getElementById("opsPauseBadgeCount");
+  const pauseCandidates = adminRegistrations.filter(
+    r => r.servicePaused || (r.pendingPauseRequest && r.pendingPauseRequest.status === "pending")
+  );
+  if (pauseBadge) pauseBadge.innerText = String(pauseCandidates.length);
+
+  if (pauseEl) {
+    if (pauseCandidates.length === 0) {
+      pauseEl.innerHTML = `<div class="p-4 rounded-xl bg-slate-900/70 border border-slate-800 text-center text-slate-400">Belum ada pengajuan cuti atau layanan yang sedang dijeda.</div>`;
+    } else {
+      pauseEl.innerHTML = pauseCandidates.map(cust => {
+        const isPaused = Boolean(cust.servicePaused);
+        const req = cust.pendingPauseRequest || {};
+        return `
+          <div class="p-3.5 rounded-xl bg-slate-900/85 border ${isPaused ? "border-purple-500/50" : "border-amber-500/40"} flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="space-y-1 min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-bold text-white">${escapeAdminHtml(cust.fullName || "Pelanggan")}</span>
+                <span class="font-mono text-[10px] text-cyan-300">${escapeAdminHtml(cust.subscriptionId || cust.ticketId)}</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${isPaused ? "bg-purple-950 text-purple-300 border border-purple-500/50" : "bg-amber-950 text-amber-300 border border-amber-500/40"}">${isPaused ? "SEDANG CUTI" : "MENUNGGU PERSETUJUAN"}</span>
+              </div>
+              <div class="text-[11px] text-slate-300">
+                ${escapeAdminHtml(req.durationLabel || "Cuti")} ${req.startDate || req.endDate ? `(${escapeAdminHtml(req.startDate || "-")} s/d ${escapeAdminHtml(req.endDate || "-")})` : ""} • Alasan: <strong>${escapeAdminHtml(cust.servicePausedReason || req.reason || "-")}</strong>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              ${isPaused
+                ? `<button type="button" data-pause-act="resume" data-pause-ticket="${escapeAdminHtml(cust.ticketId)}" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[11px] transition">Aktifkan Kembali</button>`
+                : `<button type="button" data-pause-act="approve" data-pause-ticket="${escapeAdminHtml(cust.ticketId)}" class="px-3 py-1.5 rounded-lg bg-purple-500 hover:bg-purple-400 text-white font-black text-[11px] transition">Setujui Cuti</button>
+                   <button type="button" data-pause-act="reject" data-pause-ticket="${escapeAdminHtml(cust.ticketId)}" class="px-3 py-1.5 rounded-lg bg-rose-950/80 border border-rose-500/40 text-rose-300 font-bold text-[11px] transition">Tolak</button>`}
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      pauseEl.querySelectorAll("[data-pause-act]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const act = btn.getAttribute("data-pause-act");
+          const tId = btn.getAttribute("data-pause-ticket");
+          const cust = adminRegistrations.find(c => c.ticketId === tId);
+          if (!cust) return;
+          const token = await getAdminAuthToken();
+          const res = await resolvePauseServiceRequest(tId, act, token, cust.pendingPauseRequest || null);
+          if (res.success) {
+            Object.assign(cust, res.patchData);
+            renderOpsPauseAndReviewsList();
+            showToast(act === "resume" ? "Layanan WiFi pelanggan diaktifkan kembali!" : act === "approve" ? "Cuti / jeda layanan disetujui!" : "Pengajuan cuti ditolak.", "success");
+          }
+        });
+      });
+    }
+  }
+
+  const revEl = document.getElementById("opsReviewsList");
+  if (revEl) {
+    if (adminPublicReviewsList.length === 0) {
+      revEl.innerHTML = `<div class="p-4 rounded-xl bg-slate-950/70 border border-slate-800 text-center text-slate-400">Belum ada testimoni khusus dari Admin (Beranda menampilkan contoh terkurasi hingga Anda menambahkannya di sini).</div>`;
+    } else {
+      revEl.innerHTML = adminPublicReviewsList.map((rev, i) => `
+        <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between gap-3">
+          <div class="min-w-0 space-y-0.5">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-bold text-white">${escapeAdminHtml(rev.customerName)}</span>
+              <span class="text-amber-400 text-[11px]">${"★".repeat(rev.rating || 5)}</span>
+              <span class="text-[10px] text-cyan-300">${escapeAdminHtml(rev.packageName || "")}${rev.area ? ` • ${escapeAdminHtml(rev.area)}` : ""}</span>
+            </div>
+            <div class="text-[11px] text-slate-300 truncate">"${escapeAdminHtml(rev.comment)}"</div>
+          </div>
+          <button type="button" data-rev-del="${i}" class="px-2.5 py-1.5 rounded-lg bg-rose-950/80 border border-rose-500/40 text-rose-300 text-[11px] font-bold shrink-0">Hapus</button>
+        </div>
+      `).join("");
+
+      revEl.querySelectorAll("[data-rev-del]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const idx = parseInt(btn.getAttribute("data-rev-del"), 10);
+          adminPublicReviewsList.splice(idx, 1);
+          const token = await getAdminAuthToken();
+          const res = await savePublicReviews(adminPublicReviewsList, token);
+          if (res.success) {
+            adminPublicReviewsList = res.reviews;
+            renderOpsPauseAndReviewsList();
+            showToast("Testimoni dihapus dari beranda.", "info");
+          }
+        });
+      });
+    }
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const revForm = document.getElementById("adminAddReviewForm");
+  if (revForm) {
+    revForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const customerName = document.getElementById("revNewName")?.value?.trim();
+      const packageName = document.getElementById("revNewPackage")?.value?.trim() || "Paket 150 Mbps";
+      const area = document.getElementById("revNewArea")?.value?.trim() || "";
+      const rating = Number(document.getElementById("revNewRating")?.value || 5);
+      const comment = document.getElementById("revNewComment")?.value?.trim();
+      if (!customerName || !comment) return;
+
+      adminPublicReviewsList.unshift({
+        id: `rev_${Date.now()}`,
+        customerName,
+        packageName,
+        area,
+        rating,
+        comment,
+        published: true,
+        createdAt: new Date().toISOString()
+      });
+
+      const token = await getAdminAuthToken();
+      const res = await savePublicReviews(adminPublicReviewsList, token);
+      if (res.success) {
+        adminPublicReviewsList = res.reviews;
+        revForm.reset();
+        renderOpsPauseAndReviewsList();
+        showToast("Testimoni dipublikasikan ke Beranda!", "success");
+      } else {
+        showToast("Gagal mempublikasikan testimoni.", "error");
+      }
+    });
+  }
+});
 
 async function loadOperationsModalData() {
   const net = await getNetworkStatus();
@@ -2991,6 +3125,7 @@ async function loadOperationsModalData() {
 
   adminCoverageList = await getCoverageAreas();
   adminVouchersList = await getPromoVouchersConfig();
+  adminPublicReviewsList = await getPublicReviews();
   const promo = await getMultiMonthPromoConfig();
   const pEn = document.getElementById("opsPromoEnabled");
   const pTitle = document.getElementById("opsPromoTitle");
@@ -3006,6 +3141,7 @@ async function loadOperationsModalData() {
   renderOpsCoverageList();
   renderOpsReferralsList();
   renderOpsVouchersList();
+  renderOpsPauseAndReviewsList();
   updateAdminOperationsBadges();
 }
 

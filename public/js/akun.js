@@ -38,6 +38,7 @@ import {
   updateCustomerBackupPhone,
   saveCustomerAccountPin,
   syncAutoIsolationStatus,
+  submitPauseServiceRequest,
   subscribeCustomerCsChat,
   getCustomerCsChatSnapshot,
   sendCsChatMessage,
@@ -502,7 +503,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (statusBadge) {
       const st = (activeAccount.status || "").toLowerCase();
-      if (isIsolated) {
+      if (activeAccount.servicePaused) {
+        statusBadge.innerText = "CUTI / DIJEDA";
+        statusBadge.className = "px-2.5 py-0.5 rounded text-[10px] font-black uppercase bg-purple-500 text-white font-mono";
+      } else if (isIsolated) {
         statusBadge.innerText = "TERISOLIR SEMENTARA";
         statusBadge.className = "px-2.5 py-0.5 rounded text-[10px] font-black uppercase bg-rose-500 text-white font-mono";
       } else if (st === "selesai" || st === "aktif") {
@@ -2662,6 +2666,8 @@ document.addEventListener("DOMContentLoaded", () => {
       btnTrack.href = `/tracking?q=${encodeURIComponent(activeAccount.ticketId)}`;
     }
 
+    renderProfilePauseAndActivitySection();
+
     // Render Info Kode Referral & Saldo Diskon (#7)
     const refCode = getCustomerReferralCode(activeAccount);
     const refCredits = getCustomerReferralCredits(activeAccount, allTransactions);
@@ -4376,6 +4382,108 @@ document.addEventListener("DOMContentLoaded", () => {
       if (voucherCodeInput) voucherCodeInput.value = "";
       renderCustomerVoucherBox();
       showToast("Voucher dilepas.", "info");
+    });
+  }
+
+  function renderProfilePauseAndActivitySection() {
+    if (!activeAccount) return;
+    const pauseBadge = document.getElementById("profPauseStatusBadge");
+    const pauseDesc = document.getElementById("profPauseStatusDesc");
+    const btnTogglePause = document.getElementById("btnTogglePauseForm");
+    const pendingPause = activeAccount.pendingPauseRequest;
+
+    if (pauseBadge && pauseDesc) {
+      if (activeAccount.servicePaused) {
+        pauseBadge.innerText = "LAYANAN DIJEDA (CUTI)";
+        pauseBadge.className = "px-2 py-0.5 rounded-full bg-purple-950 text-purple-300 border border-purple-500/50 text-[10px] font-bold";
+        pauseDesc.innerText = `Layanan sedang dijeda sementara${activeAccount.servicePausedUntil ? ` hingga ${activeAccount.servicePausedUntil}` : ""}. Denda & isolir otomatis dihentikan selama cuti.`;
+        if (btnTogglePause) btnTogglePause.classList.add("hidden");
+      } else if (pendingPause && pendingPause.status === "pending") {
+        pauseBadge.innerText = "MENUNGGU PERSETUJUAN ADMIN";
+        pauseBadge.className = "px-2 py-0.5 rounded-full bg-amber-950 text-amber-300 border border-amber-500/45 text-[10px] font-bold";
+        pauseDesc.innerText = `Pengajuan jeda ${pendingPause.durationLabel || ""} (${pendingPause.reason || "-"}) sedang ditinjau Admin.`;
+        if (btnTogglePause) btnTogglePause.classList.add("hidden");
+      } else {
+        pauseBadge.innerText = "Layanan Aktif Normal";
+        pauseBadge.className = "px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold";
+        pauseDesc.innerText = "Ajukan jeda layanan sementara agar tagihan & denda tidak menumpuk saat rumah kosong dalam waktu lama.";
+        if (btnTogglePause) btnTogglePause.classList.remove("hidden");
+      }
+    }
+
+    const logListEl = document.getElementById("profActivityLogList");
+    const logCountEl = document.getElementById("profActivityLogCount");
+    const logs = Array.isArray(activeAccount.activityLog) ? activeAccount.activityLog.slice(0, 15) : [];
+    if (logCountEl) logCountEl.innerText = String(logs.length);
+    if (logListEl) {
+      if (logs.length === 0) {
+        logListEl.innerHTML = `<div class="p-4 rounded-xl bg-slate-900/60 border border-slate-800 text-center text-slate-400">Belum ada catatan aktivitas keamanan akun.</div>`;
+      } else {
+        logListEl.innerHTML = logs.map(item => {
+          const ts = item.timestamp
+            ? new Date(item.timestamp).toLocaleString("id-ID", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
+            : "-";
+          const actorBadge = item.actor === "Admin"
+            ? "bg-purple-950 text-purple-300 border-purple-500/40"
+            : item.actor === "Sistem"
+              ? "bg-amber-950 text-amber-300 border-amber-500/40"
+              : "bg-cyan-950 text-cyan-300 border-cyan-500/40";
+          return `
+            <div class="p-3 rounded-xl bg-slate-900/75 border border-slate-800/90 flex flex-col xs:flex-row xs:items-center justify-between gap-2">
+              <div class="min-w-0 space-y-0.5">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="font-bold text-white">${escapeHtml(item.label || item.action || "Aktivitas")}</span>
+                  <span class="px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase ${actorBadge}">${escapeHtml(item.actor || "Akun")}</span>
+                </div>
+                ${item.detail ? `<div class="text-[11px] text-slate-300 break-words">${escapeHtml(item.detail)}</div>` : ""}
+              </div>
+              <div class="text-[10px] font-mono text-slate-400 shrink-0">${escapeHtml(ts)}</div>
+            </div>
+          `;
+        }).join("");
+      }
+    }
+  }
+
+  const btnTogglePauseForm = document.getElementById("btnTogglePauseForm");
+  const btnCancelPauseForm = document.getElementById("btnCancelPauseForm");
+  const accPauseRequestForm = document.getElementById("accPauseRequestForm");
+  if (btnTogglePauseForm && accPauseRequestForm) {
+    btnTogglePauseForm.addEventListener("click", () => accPauseRequestForm.classList.toggle("hidden"));
+  }
+  if (btnCancelPauseForm && accPauseRequestForm) {
+    btnCancelPauseForm.addEventListener("click", () => accPauseRequestForm.classList.add("hidden"));
+  }
+  if (accPauseRequestForm) {
+    accPauseRequestForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!activeAccount?.ticketId) return;
+      const reason = document.getElementById("pauseReasonInput")?.value?.trim();
+      if (!reason) {
+        showToast("Masukkan alasan pengajuan cuti layanan.", "warning");
+        return;
+      }
+      const btn = document.getElementById("btnSubmitPauseReq");
+      if (btn) btn.disabled = true;
+      try {
+        const res = await submitPauseServiceRequest(activeAccount.ticketId, {
+          durationLabel: document.getElementById("pauseDurationSelect")?.value || "1 Bulan",
+          startDate: document.getElementById("pauseStartDate")?.value || "",
+          endDate: document.getElementById("pauseEndDate")?.value || "",
+          reason
+        });
+        if (res.success) {
+          activeAccount.pendingPauseRequest = res.pendingPauseRequest;
+          accPauseRequestForm.reset();
+          accPauseRequestForm.classList.add("hidden");
+          renderProfilePauseAndActivitySection();
+          showToast("Pengajuan cuti layanan berhasil dikirim ke Admin!", "success");
+        } else {
+          showToast("Gagal mengirim pengajuan cuti layanan.", "error");
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     });
   }
 
