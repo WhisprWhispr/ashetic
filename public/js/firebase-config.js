@@ -633,6 +633,9 @@ export async function updateRegistrationStatus(ticketId, newStatus, technician =
   const technicianVisitDate = String(visitOptions?.technicianVisitDate || "").trim();
   const technicianVisitSlot = String(visitOptions?.technicianVisitSlot || "").trim();
   const nowIso = new Date().toISOString();
+  const normalizedNewStatus = String(newStatus || "").trim().toLowerCase();
+  const isNowActive = normalizedNewStatus === "selesai" || normalizedNewStatus === "aktif";
+  let resolvedActivatedAt = "";
 
   // 1. Update ke Server Backend
   try {
@@ -647,6 +650,9 @@ export async function updateRegistrationStatus(ticketId, newStatus, technician =
     const data = await res.json();
     if (data.success) {
       updated = true;
+      if (data.data?.activatedAt) {
+        resolvedActivatedAt = data.data.activatedAt;
+      }
     }
   } catch (err) {
     console.warn("⚠️ Gagal update status di server:", err);
@@ -656,14 +662,29 @@ export async function updateRegistrationStatus(ticketId, newStatus, technician =
   if (isFirestoreAvailable && db) {
     try {
       const docRef = doc(db, "registrations", ticketId);
-      await updateDoc(docRef, {
+      const fsUpdate = {
         status: newStatus,
         technician: technician || "",
         notes: notes || "",
         technicianVisitDate,
         technicianVisitSlot,
         updatedAt: nowIso
-      });
+      };
+      if (isNowActive) {
+        let existingActivatedAt = resolvedActivatedAt;
+        if (!existingActivatedAt) {
+          try {
+            const snap = await getDoc(docRef);
+            if (snap.exists()) {
+              existingActivatedAt = snap.data()?.activatedAt || snap.data()?.completedAt || "";
+            }
+          } catch {}
+        }
+        const activeTs = existingActivatedAt || nowIso;
+        fsUpdate.activatedAt = activeTs;
+        fsUpdate.completedAt = activeTs;
+      }
+      await updateDoc(docRef, fsUpdate);
       updated = true;
     } catch (fsErr) {
       console.warn("⚠️ Gagal update status di Firestore:", fsErr);
@@ -1439,11 +1460,75 @@ export async function deleteReportPermanently(reportId, adminToken = "") {
 }
 
 /**
+ * CEK APAKAH STATUS PELANGGAN SUDAH AKTIF BERLANGGANAN (SELESAI / AKTIF)
+ */
+export function isSubscriptionStatusActive(status) {
+  const st = String(status || "").trim().toLowerCase();
+  return st === "selesai" || st === "aktif";
+}
+
+/**
+ * AMBIL TIMESTAMP MULAI BERLANGGANAN (BERBEDA DARI WAKTU REGISTRASI)
+ * Memprioritaskan waktu aktivasi/pemasangan selesai sebelum fallback data lama.
+ */
+export function getSubscriptionStartInput(recordOrDate) {
+  if (!recordOrDate) return null;
+  const isPlainRecord =
+    typeof recordOrDate === "object" &&
+    !(recordOrDate instanceof Date) &&
+    typeof recordOrDate.toDate !== "function" &&
+    recordOrDate.seconds === undefined &&
+    ("status" in recordOrDate || "ticketId" in recordOrDate || "createdAt" in recordOrDate || "activatedAt" in recordOrDate || "completedAt" in recordOrDate);
+  if (!isPlainRecord) return recordOrDate;
+  return (
+    recordOrDate.activatedAt ||
+    recordOrDate.installedAt ||
+    recordOrDate.completedAt ||
+    recordOrDate.subscriptionStartedAt ||
+    recordOrDate.updatedAt ||
+    recordOrDate.createdAt ||
+    null
+  );
+}
+
+/**
  * KALKULASI DURASI BERLANGGANAN SECARA REAL TIME
  * Format: "Baru X Hari" atau "X Bulan Y Hari" dengan jam/menit jika hari ini.
+ * Jika menerima objek data pelanggan yang statusnya belum "selesai"/"aktif",
+ * durasi dikembalikan kosong ("-") agar terpisah dari waktu registrasi.
  */
-export function calculateSubscriptionDuration(dateInput, ticketIdFallback = "") {
+export function calculateSubscriptionDuration(dateInputOrRecord, ticketIdFallback = "") {
   let startDate = null;
+  let resolvedTicketId = ticketIdFallback;
+  let dateInput = dateInputOrRecord;
+
+  const isPlainRecord =
+    dateInputOrRecord &&
+    typeof dateInputOrRecord === "object" &&
+    !(dateInputOrRecord instanceof Date) &&
+    typeof dateInputOrRecord.toDate !== "function" &&
+    dateInputOrRecord.seconds === undefined &&
+    ("status" in dateInputOrRecord || "ticketId" in dateInputOrRecord || "createdAt" in dateInputOrRecord || "activatedAt" in dateInputOrRecord || "completedAt" in dateInputOrRecord);
+
+  if (isPlainRecord) {
+    if (!resolvedTicketId && dateInputOrRecord.ticketId) {
+      resolvedTicketId = dateInputOrRecord.ticketId;
+    }
+    if ("status" in dateInputOrRecord && !isSubscriptionStatusActive(dateInputOrRecord.status)) {
+      return {
+        isActive: false,
+        label: "-",
+        badge: "Belum Aktif",
+        days: 0,
+        hours: 0,
+        minutes: 0,
+        seconds: 0,
+        startReadable: "-",
+        fullText: "Belum Aktif (Menunggu instalasi selesai)"
+      };
+    }
+    dateInput = getSubscriptionStartInput(dateInputOrRecord);
+  }
 
   if (dateInput) {
     if (typeof dateInput.toDate === "function") {
@@ -1459,8 +1544,8 @@ export function calculateSubscriptionDuration(dateInput, ticketIdFallback = "") 
   }
 
   // Fallback dari Ticket ID (misal: ASH-2611-1024 -> Nov 2026) jika tanggal tidak valid
-  if (!startDate && ticketIdFallback) {
-    const m = String(ticketIdFallback).match(/ASH-(?:SUB-)?([0-9]{2})([0-9]{2})/i);
+  if (!startDate && resolvedTicketId) {
+    const m = String(resolvedTicketId).match(/ASH-(?:SUB-)?([0-9]{2})([0-9]{2})/i);
     if (m) {
       const yy = parseInt("20" + m[1], 10);
       const mm = parseInt(m[2], 10) - 1;
@@ -1470,6 +1555,7 @@ export function calculateSubscriptionDuration(dateInput, ticketIdFallback = "") 
 
   if (!startDate) {
     return {
+      isActive: true,
       label: "Baru Aktif",
       badge: "Baru Aktif",
       days: 0,
@@ -1526,6 +1612,7 @@ export function calculateSubscriptionDuration(dateInput, ticketIdFallback = "") 
   }
 
   return {
+    isActive: true,
     label,          // Contoh: "Baru 10 Hari", "Baru Hari Ini (2 Jam)"
     badge,          // Contoh: "10 Hari", "Baru 2 Jam"
     days: diffDays,

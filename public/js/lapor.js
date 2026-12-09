@@ -70,23 +70,36 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // Fungsi Durasi Berlangganan Real-Time
-  function updateCustomerDuration(createdAt, ticketId) {
+  function updateCustomerDuration(recordOrCreatedAt, ticketId) {
     const durElem = document.getElementById("detSubscriptionDuration");
     const dateElem = document.getElementById("detSubscriptionStartDate");
-    if (!durElem) return;
+    if (!durElem) return null;
 
-    const dur = calculateSubscriptionDuration(createdAt, ticketId);
+    const dur = calculateSubscriptionDuration(recordOrCreatedAt, ticketId);
+    if (!dur.isActive) {
+      durElem.innerText = "Belum Aktif";
+      if (dateElem) {
+        dateElem.innerText = "Aktif setelah instalasi selesai";
+      }
+      return dur;
+    }
+
     durElem.innerText = dur.label;
     if (dateElem) {
       dateElem.innerText = `Aktif sejak ${dur.startReadable}`;
     }
+    return dur;
   }
 
-  function startDurationLiveTimer(createdAt, ticketId) {
-    if (durationTimer) clearInterval(durationTimer);
-    updateCustomerDuration(createdAt, ticketId);
+  function startDurationLiveTimer(recordOrCreatedAt, ticketId) {
+    if (durationTimer) {
+      clearInterval(durationTimer);
+      durationTimer = null;
+    }
+    const dur = updateCustomerDuration(recordOrCreatedAt, ticketId);
+    if (!dur || !dur.isActive) return;
     durationTimer = setInterval(() => {
-      updateCustomerDuration(createdAt, ticketId);
+      updateCustomerDuration(recordOrCreatedAt, ticketId);
     }, 15000);
   }
 
@@ -142,7 +155,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (customerVerifiedBox) customerVerifiedBox.classList.remove("hidden");
 
         // Render durasi berlangganan real-time
-        startDurationLiveTimer(verifiedCustomer.createdAt, verifiedCustomer.ticketId);
+        startDurationLiveTimer(verifiedCustomer, verifiedCustomer.ticketId);
 
         // Muat riwayat laporan pelanggan ini
         loadCustomerReports(verifiedCustomer.subscriptionId || verifiedCustomer.ticketId);

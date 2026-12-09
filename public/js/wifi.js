@@ -97,8 +97,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (elName) elName.innerText = data.fullName || "Pelanggan Wifi AirPro";
     if (elSub) elSub.innerText = subId;
     if (elDur) {
-      const dur = calculateSubscriptionDuration(data.createdAt, data.ticketId);
-      elDur.innerText = dur.label;
+      const dur = calculateSubscriptionDuration(data, data.ticketId);
+      elDur.innerText = dur.isActive ? dur.label : "Belum Aktif";
     }
 
     // WiFi Info Box

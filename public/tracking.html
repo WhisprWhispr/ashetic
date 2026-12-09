@@ -145,8 +145,8 @@
           <div>
             <span class="text-slate-400">Durasi Berlangganan:</span>
             <div class="flex items-center gap-1.5 mt-0.5">
-              <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-              <span id="resDuration" class="text-emerald-400 font-extrabold font-mono text-sm sm:text-base">-</span>
+              <span id="resDurationPingDot" class="hidden w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+              <span id="resDuration" class="text-slate-400 font-semibold font-mono text-sm sm:text-base">-</span>
             </div>
             <span id="resDurationDetail" class="text-[10px] text-slate-400 block font-mono">-</span>
           </div>
@@ -352,7 +352,7 @@
 
         <!-- Action Buttons -->
         <div class="pt-2 flex flex-col sm:flex-row gap-2.5">
-          <button onclick="window.print()" class="w-full sm:w-auto flex-grow py-3 rounded-xl btn-neon-cyan text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg transition">
+          <button id="btnPrintTracking" onclick="window.print()" class="hidden w-full sm:w-auto flex-grow py-3 rounded-xl btn-neon-cyan text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg transition">
             <i class="fa-solid fa-print"></i> Cetak Bukti Registrasi
           </button>
           <a href="/tracking" class="px-5 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold flex items-center justify-center gap-2 transition">

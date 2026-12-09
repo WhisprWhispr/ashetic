@@ -476,13 +476,13 @@ document.addEventListener("DOMContentLoaded", () => {
     const subId = activeAccount.subscriptionId || `ASH-SUB-${(activeAccount.ticketId || "").replace(/[^0-9]/g, "")}`;
     activeAccount.subscriptionId = subId;
 
-    const dur = calculateSubscriptionDuration(activeAccount.createdAt, activeAccount.ticketId);
+    const dur = calculateSubscriptionDuration(activeAccount, activeAccount.ticketId);
     const price = Number(activeAccount.packagePrice) || 180000;
 
     document.getElementById("accFullName").innerText = activeAccount.fullName || "Pelanggan Ashtatic";
     document.getElementById("accPhone").innerText = activeAccount.phone || "-";
     document.getElementById("accSubId").innerText = subId;
-    document.getElementById("accDurationBadge").innerText = `Aktif ${dur.label}`;
+    document.getElementById("accDurationBadge").innerText = dur.isActive ? `Aktif ${dur.label}` : "Belum Aktif";
     document.getElementById("accPackageInfo").innerText = `${activeAccount.packageName || "Paket Wifi AirPro"} (${activeAccount.packageSpeed || "150 Mbps"})`;
     document.getElementById("accPackagePrice").innerText = `${formatRp(price)} / bulan`;
     document.getElementById("accAddress").innerText = activeAccount.address || "-";
@@ -2635,7 +2635,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!activeAccount) return;
 
     const subId = activeAccount.subscriptionId || `ASH-SUB-${(activeAccount.ticketId || "").replace(/[^0-9]/g, "")}`;
-    const dur = calculateSubscriptionDuration(activeAccount.createdAt, activeAccount.ticketId);
+    const dur = calculateSubscriptionDuration(activeAccount, activeAccount.ticketId);
     const remainingDays = Math.max(0, 730 - dur.days);
 
     const setEl = (id, val) => {
@@ -2649,9 +2649,9 @@ document.addEventListener("DOMContentLoaded", () => {
     setEl("profBackupPhone", activeAccount.backupPhone || "Belum diatur");
     const hasAccountPin = /^\d{6}$/.test(String(activeAccount.accountPin || "").trim());
     setEl("profAccountPinStatus", hasAccountPin ? "Aktif (••••••)" : "Belum diatur");
-    setEl("profStartDate", dur.startReadable || activeAccount.createdAtReadable || "-");
-    setEl("profDurationLive", dur.label);
-    setEl("profContractRem", `${dur.days} hari berjalan • ${remainingDays} hari tersisa`);
+    setEl("profStartDate", dur.isActive ? (dur.startReadable || "-") : "Menunggu instalasi selesai");
+    setEl("profDurationLive", dur.isActive ? dur.label : "-");
+    setEl("profContractRem", dur.isActive ? `${dur.days} hari berjalan • ${remainingDays} hari tersisa` : "Belum dimulai (aktif setelah instalasi selesai)");
     const wifiSSID = activeAccount.wifiSSID || "Ashtatic-AirPro";
     const wifiPass = activeAccount.wifiPassword || "ashtatic2026";
     setEl("profWifiSSID", wifiSSID);
@@ -2841,7 +2841,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btnDownloadMemberCard")?.addEventListener("click", () => {
     if (!activeAccount) return;
     const subId = activeAccount.subscriptionId || `ASH-SUB-${(activeAccount.ticketId || "").replace(/[^0-9]/g, "")}`;
-    const dur = calculateSubscriptionDuration(activeAccount.createdAt, activeAccount.ticketId);
+    const dur = calculateSubscriptionDuration(activeAccount, activeAccount.ticketId);
     const refCode = getCustomerReferralCode(activeAccount);
     const ok = downloadCustomerMemberCardPng({
       fullName: activeAccount.fullName || "Pelanggan Ashtatic",
@@ -2849,7 +2849,7 @@ document.addEventListener("DOMContentLoaded", () => {
       packageName: activeAccount.packageName || "Paket WiFi AirPro",
       packageSpeed: activeAccount.packageSpeed || "150 Mbps",
       referralCode: refCode,
-      activeSinceReadable: dur.startReadable || "",
+      activeSinceReadable: dur.isActive ? (dur.startReadable || "") : "Belum Aktif",
       portalUrl: window.location.origin
     });
     if (ok) {

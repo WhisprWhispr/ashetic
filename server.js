@@ -1084,7 +1084,17 @@ app.put("/api/admin/update-status/:ticketId", verifyAdmin, async (req, res) => {
     }
 
     const nowIso = new Date().toISOString();
+    const prevStatus = String(list[index].status || "").trim().toLowerCase();
+    const normalizedNewStatus = String(status || "").trim().toLowerCase();
+    const isNowActive = normalizedNewStatus === "selesai" || normalizedNewStatus === "aktif";
+
     if (status) list[index].status = status;
+    if (isNowActive) {
+      if (!list[index].activatedAt || (prevStatus !== "selesai" && prevStatus !== "aktif")) {
+        list[index].activatedAt = list[index].activatedAt || nowIso;
+      }
+      if (!list[index].completedAt) list[index].completedAt = list[index].activatedAt;
+    }
     if (technician !== undefined) list[index].technician = technician;
     if (notes !== undefined) list[index].adminNotes = notes;
     if (technicianVisitDate !== undefined) list[index].technicianVisitDate = String(technicianVisitDate || "").trim();

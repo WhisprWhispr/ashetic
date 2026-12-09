@@ -1,5 +1,5 @@
 // Ashtatic Internet Solution - Tracking Status Script
-import { trackRegistration, saveWifiConfiguration, calculateSubscriptionDuration } from "./firebase-config.js";
+import { trackRegistration, saveWifiConfiguration, calculateSubscriptionDuration, isSubscriptionStatusActive, getSubscriptionStartInput } from "./firebase-config.js";
 import { showToast } from "./toast.js";
 import { ASHTATIC_LOGO_PNG } from "./ashtatic-logo-data.js";
 
@@ -74,13 +74,40 @@ document.addEventListener("DOMContentLoaded", () => {
 
   let trackingDurationTimer = null;
 
+  function isTrackingCompleted(data) {
+    const st = String(data?.status || "").trim().toLowerCase();
+    return isSubscriptionStatusActive(st) || (getStatusWeights()[st] || 1) >= 6;
+  }
+
   function updateTrackingDurationUI(data) {
     if (!data) return;
-    const dur = calculateSubscriptionDuration(data.createdAt, data.ticketId);
+    const currentStatus = String(data.status || "").trim().toLowerCase();
+    const isCompleted = isTrackingCompleted(data);
 
     const resDurElem = document.getElementById("resDuration");
     const resDurDetail = document.getElementById("resDurationDetail");
+    const pingDot = document.getElementById("resDurationPingDot");
+
+    if (pingDot) {
+      pingDot.classList.toggle("hidden", !isCompleted);
+    }
+
+    if (!isCompleted) {
+      if (resDurElem) {
+        resDurElem.className = "text-slate-500 font-semibold font-mono text-sm sm:text-base";
+        resDurElem.innerText = "-";
+      }
+      if (resDurDetail) {
+        resDurDetail.innerText = (currentStatus === "ditolak" || currentStatus === "batal")
+          ? "Pendaftaran dibatalkan / ditolak"
+          : "Aktif setelah instalasi selesai";
+      }
+      return;
+    }
+
+    const dur = calculateSubscriptionDuration(data, data.ticketId);
     if (resDurElem) {
+      resDurElem.className = "text-emerald-400 font-extrabold font-mono text-sm sm:text-base";
       resDurElem.innerText = dur.label;
     }
     if (resDurDetail) {
@@ -99,8 +126,12 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function startTrackingDurationTimer(data) {
-    if (trackingDurationTimer) clearInterval(trackingDurationTimer);
+    if (trackingDurationTimer) {
+      clearInterval(trackingDurationTimer);
+      trackingDurationTimer = null;
+    }
     updateTrackingDurationUI(data);
+    if (!isTrackingCompleted(data)) return;
     trackingDurationTimer = setInterval(() => {
       updateTrackingDurationUI(data);
     }, 15000);
@@ -150,8 +181,13 @@ document.addEventListener("DOMContentLoaded", () => {
     // Render WiFi Configuration Section (Khusus Terverifikasi ke atas)
     renderWifiConfigSection(data);
 
-    // Render Dokumen Kontrak & ID Langganan (Khusus Selesai / Aktif)
+    // Render Dokumen Kontrak & ID Langganan + Tombol Cetak Struk (Khusus Selesai / Aktif)
     renderContractSection(data);
+
+    const btnPrintTracking = document.getElementById("btnPrintTracking");
+    if (btnPrintTracking) {
+      btnPrintTracking.classList.toggle("hidden", !isTrackingCompleted(data));
+    }
 
     // Setup Status Timeline
     renderTimelineSteps(data.status);
@@ -486,7 +522,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const contractSection = document.getElementById("subscriptionContractSection");
     if (!contractSection) return;
 
-    const isCompleted = (data.status === "selesai" || data.status === "aktif");
+    const isCompleted = isTrackingCompleted(data);
 
     if (isCompleted) {
       // Generate ID Langganan resmi (format: ASH-SUB-YYMM-XXXX) jika belum ada
@@ -574,9 +610,10 @@ document.addEventListener("DOMContentLoaded", () => {
       const subId = data.subscriptionId || `ASH-SUB-${(ticket).replace(/[^0-9]/g, '')}`;
       
       let dateStr = "";
-      if (data.createdAt) {
+      const activeStartVal = getSubscriptionStartInput(data);
+      if (activeStartVal) {
         try {
-          const d = data.createdAt.seconds ? new Date(data.createdAt.seconds * 1000) : new Date(data.createdAt);
+          const d = activeStartVal.seconds ? new Date(activeStartVal.seconds * 1000) : new Date(activeStartVal);
           if (!isNaN(d.getTime())) dateStr = d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
         } catch(e) {}
       }
@@ -969,9 +1006,10 @@ document.addEventListener("DOMContentLoaded", () => {
     setTxt("pdfDocNumber", `KTR/ASH-2026/${(data.ticketId || '').replace('ASH-', '')}`);
     
     let dateStr = "";
-    if (data.createdAt) {
+    const activeStartVal = getSubscriptionStartInput(data);
+    if (activeStartVal) {
       try {
-        const d = (data.createdAt.seconds) ? new Date(data.createdAt.seconds * 1000) : new Date(data.createdAt);
+        const d = (activeStartVal.seconds) ? new Date(activeStartVal.seconds * 1000) : new Date(activeStartVal);
         if (!isNaN(d.getTime())) {
           dateStr = d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
         }
