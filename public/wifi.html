@@ -57,28 +57,28 @@
   <!-- NAVBAR / HEADER -->
   <!-- ======================================================== -->
   <header class="bg-[#040816]/95 backdrop-blur-md border-b border-cyan-500/20 sticky top-0 z-50">
-    <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2">
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-20 flex items-center justify-between gap-2">
       <a href="/" class="flex items-center gap-2 group shrink-0">
-        <img src="/images/logo.svg" alt="Ashtatic Internet Solution" class="h-8 sm:h-11 w-auto transition-transform group-hover:scale-105">
+        <img src="/images/logo.svg" alt="Ashtatic Internet Solution" class="h-7 xs:h-8 sm:h-11 w-auto transition-transform group-hover:scale-105">
       </a>
       
       <!-- Responsive Nav Action Buttons -->
-      <div class="flex items-center gap-1.5 sm:gap-2.5 text-xs font-semibold">
-        <a href="/akun" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-950/50 border border-emerald-500/40 text-emerald-300 hover:text-white hover:bg-emerald-900/60 transition flex items-center gap-1.5 shrink-0" title="Akun & Bayar Tagihan Bulanan">
+      <div class="flex items-center gap-1 sm:gap-2.5 text-[11px] sm:text-xs font-semibold overflow-x-auto no-scrollbar py-1">
+        <a href="/akun" class="px-2 sm:px-3 py-1.5 rounded-lg bg-emerald-950/50 border border-emerald-500/40 text-emerald-300 hover:text-white hover:bg-emerald-900/60 transition flex items-center gap-1.5 shrink-0" title="Akun & Bayar Tagihan Bulanan">
           <i class="fa-solid fa-user-circle text-emerald-400"></i>
-          <span class="hidden xs:inline">Akun</span><span class="hidden sm:inline"> &amp; Bayar</span>
+          <span>Akun</span><span class="hidden sm:inline"> &amp; Bayar</span>
         </a>
-        <a href="/lapor" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-rose-950/50 border border-rose-500/40 text-rose-300 hover:text-white hover:bg-rose-900/60 transition flex items-center gap-1.5 shrink-0" title="Lapor Gangguan Jaringan">
+        <a href="/lapor" class="px-2 sm:px-3 py-1.5 rounded-lg bg-rose-950/50 border border-rose-500/40 text-rose-300 hover:text-white hover:bg-rose-900/60 transition flex items-center gap-1.5 shrink-0" title="Lapor Gangguan Jaringan">
           <i class="fa-solid fa-triangle-exclamation text-rose-400"></i>
-          <span class="hidden xs:inline">Lapor</span><span class="hidden sm:inline"> Gangguan</span>
+          <span>Lapor</span><span class="hidden sm:inline"> Gangguan</span>
         </a>
-        <a href="/tracking" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-700 text-slate-300 hover:text-cyan-400 transition flex items-center gap-1.5 shrink-0" title="Lacak Status Pendaftaran">
+        <a href="/tracking" class="px-2 sm:px-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-700 text-slate-300 hover:text-cyan-400 transition flex items-center gap-1.5 shrink-0" title="Lacak Status Pendaftaran">
           <i class="fa-solid fa-satellite-dish text-cyan-400"></i>
-          <span class="hidden xs:inline">Lacak</span><span class="hidden sm:inline"> Status</span>
+          <span>Lacak</span><span class="hidden sm:inline"> Status</span>
         </a>
-        <a href="/" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-700 text-slate-300 hover:text-cyan-400 transition flex items-center gap-1.5 shrink-0">
+        <a href="/" class="px-2 sm:px-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-700 text-slate-300 hover:text-cyan-400 transition flex items-center gap-1.5 shrink-0">
           <i class="fa-solid fa-arrow-left"></i>
-          <span class="hidden sm:inline">Beranda</span>
+          <span class="hidden xs:inline">Beranda</span>
         </a>
       </div>
     </div>
@@ -224,10 +224,10 @@
 
         <!-- QR Code WiFi Siap Scan (WPA2) -->
         <div class="p-3.5 sm:p-4 rounded-2xl bg-cyan-950/25 border border-cyan-500/35 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div class="flex items-center gap-3.5">
+          <div class="flex flex-col xs:flex-row items-center text-center xs:text-left gap-3.5 min-w-0">
             <div id="wifiQrContainer" class="p-2 rounded-xl bg-white shrink-0 min-w-[116px] min-h-[116px] flex items-center justify-center"></div>
-            <div class="space-y-1 text-xs">
-              <div class="font-black text-white flex items-center gap-1.5">
+            <div class="space-y-1 text-xs min-w-0">
+              <div class="font-black text-white flex items-center justify-center xs:justify-start gap-1.5">
                 <i class="fa-solid fa-qrcode text-cyan-400"></i> QR Code WiFi Siap Scan
               </div>
               <p class="text-[11px] text-slate-300 leading-relaxed">Scan menggunakan kamera HP untuk langsung menyambung ke WiFi tanpa perlu mengetik sandi secara manual.</p>
@@ -296,7 +296,7 @@
               <p id="wifiSpeedStatusText" class="text-xs text-slate-400">Uji latensi ping, jitter, dan kecepatan download aktual koneksi WiFi Anda.</p>
             </div>
           </div>
-          <button type="button" id="btnRunWifiSpeedTest" class="px-4 py-2 rounded-xl btn-neon-cyan text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition">
+          <button type="button" id="btnRunWifiSpeedTest" class="w-full sm:w-auto justify-center px-4 py-2.5 rounded-xl btn-neon-cyan text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition">
             <i class="fa-solid fa-play"></i> Mulai Tes Koneksi
           </button>
         </div>

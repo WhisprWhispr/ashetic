@@ -32,23 +32,23 @@
 <body class="bg-[#040816] text-slate-100 min-h-screen cyber-grid flex flex-col justify-between selection:bg-cyan-500 selection:text-black">
 
   <!-- HEADER -->
-  <header class="bg-[#040816]/90 backdrop-blur-md border-b border-cyan-500/20 sticky top-0 z-50">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between">
-      <a href="/" class="flex items-center gap-2">
-        <img src="/images/logo.svg" alt="Ashtatic Internet Solution" class="h-8 sm:h-11 w-auto">
+  <header class="bg-[#040816]/95 backdrop-blur-md border-b border-cyan-500/20 sticky top-0 z-50">
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-20 flex items-center justify-between gap-2">
+      <a href="/" class="flex items-center gap-2 shrink-0">
+        <img src="/images/logo.svg" alt="Ashtatic Internet Solution" class="h-7 xs:h-8 sm:h-11 w-auto">
       </a>
-      <div class="flex items-center gap-2 sm:gap-3 text-xs font-semibold">
-        <a href="/wifi-manager" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-900 border border-cyan-500/40 text-cyan-300 hover:text-white transition flex items-center gap-1.5">
-          <i class="fa-solid fa-users-viewfinder text-cyan-400"></i> <span class="hidden xs:inline">Kelola</span> WiFi
+      <div class="flex items-center gap-1 sm:gap-2.5 text-[11px] sm:text-xs font-semibold overflow-x-auto no-scrollbar py-1">
+        <a href="/wifi-manager" class="px-2 sm:px-3 py-1.5 rounded-lg bg-slate-900 border border-cyan-500/40 text-cyan-300 hover:text-white transition flex items-center gap-1.5 shrink-0">
+          <i class="fa-solid fa-users-viewfinder text-cyan-400"></i> <span class="hidden sm:inline">Kelola </span><span>WiFi</span>
         </a>
-        <a href="/akun" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-950/50 border border-emerald-500/40 text-emerald-300 hover:text-white transition flex items-center gap-1.5">
-          <i class="fa-solid fa-user-circle text-emerald-400"></i> <span class="hidden xs:inline">Akun &amp;</span> Bayar
+        <a href="/akun" class="px-2 sm:px-3 py-1.5 rounded-lg bg-emerald-950/50 border border-emerald-500/40 text-emerald-300 hover:text-white transition flex items-center gap-1.5 shrink-0">
+          <i class="fa-solid fa-user-circle text-emerald-400"></i> <span>Akun</span><span class="hidden sm:inline"> &amp; Bayar</span>
         </a>
-        <a href="/lapor" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-rose-950/40 border border-rose-500/30 text-rose-300 hover:text-white transition flex items-center gap-1.5">
-          <i class="fa-solid fa-triangle-exclamation text-rose-400"></i> <span class="hidden xs:inline">Lapor</span> Gangguan
+        <a href="/lapor" class="px-2 sm:px-3 py-1.5 rounded-lg bg-rose-950/40 border border-rose-500/30 text-rose-300 hover:text-white transition flex items-center gap-1.5 shrink-0">
+          <i class="fa-solid fa-triangle-exclamation text-rose-400"></i> <span>Lapor</span><span class="hidden sm:inline"> Gangguan</span>
         </a>
-        <a href="/" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 hover:text-cyan-400 transition flex items-center gap-1.5">
-          <i class="fa-solid fa-arrow-left"></i> <span class="hidden xs:inline">Kembali ke</span> Beranda
+        <a href="/" class="px-2 sm:px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 hover:text-cyan-400 transition flex items-center gap-1.5 shrink-0">
+          <i class="fa-solid fa-arrow-left"></i> <span class="hidden xs:inline">Beranda</span>
         </a>
       </div>
     </div>
@@ -83,11 +83,11 @@
     </form>
 
     <!-- Quick test suggestion tags -->
-    <div class="text-center text-[11px] text-slate-400 mb-6">
-      <span>Contoh tiket demo: </span>
-      <button type="button" onclick="document.getElementById('trackInput').value='ASH-2611-1024'; document.getElementById('trackForm').requestSubmit();" class="text-cyan-400 hover:underline font-mono">ASH-2611-1024</button>, 
-      <button type="button" onclick="document.getElementById('trackInput').value='ASH-2611-1058'; document.getElementById('trackForm').requestSubmit();" class="text-cyan-400 hover:underline font-mono">ASH-2611-1058</button>, 
-      <button type="button" onclick="document.getElementById('trackInput').value='ASH-2611-2091'; document.getElementById('trackForm').requestSubmit();" class="text-cyan-400 hover:underline font-mono">ASH-2611-2091</button>
+    <div class="flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-slate-400 mb-6">
+      <span class="mr-0.5">Contoh tiket:</span>
+      <button type="button" onclick="document.getElementById('trackInput').value='ASH-2611-1024'; document.getElementById('trackForm').requestSubmit();" class="px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-700/80 text-cyan-400 hover:border-cyan-400 font-mono transition">ASH-2611-1024</button>
+      <button type="button" onclick="document.getElementById('trackInput').value='ASH-2611-1058'; document.getElementById('trackForm').requestSubmit();" class="px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-700/80 text-cyan-400 hover:border-cyan-400 font-mono transition">ASH-2611-1058</button>
+      <button type="button" onclick="document.getElementById('trackInput').value='ASH-2611-2091'; document.getElementById('trackForm').requestSubmit();" class="px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-700/80 text-cyan-400 hover:border-cyan-400 font-mono transition">ASH-2611-2091</button>
     </div>
 
     <!-- Loading Indicator -->
@@ -134,9 +134,9 @@
             <div id="resPackage" class="font-bold text-cyan-300 text-sm sm:text-base">-</div>
             <div id="resPrice" class="text-slate-400 text-[11px]">-</div>
           </div>
-          <div>
+          <div class="min-w-0">
             <span class="text-slate-400">Kontak:</span>
-            <div class="text-white"><span id="resPhone">-</span> • <span id="resEmail">-</span></div>
+            <div class="text-white break-words"><span id="resPhone">-</span> • <span id="resEmail" class="break-all">-</span></div>
           </div>
           <div>
             <span class="text-slate-400">Tanggal Registrasi:</span>

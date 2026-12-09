@@ -18,14 +18,19 @@
 /* Base Mobile & Viewport Setup */
 html {
   scroll-behavior: smooth;
+  scroll-padding-top: 84px;
   -webkit-text-size-adjust: 100%;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 body {
   font-family: var(--font-main);
   background-color: var(--color-bg-primary);
   color: #f1f5f9;
-  overflow-x: hidden;
+  max-width: 100%;
+  overflow-x: clip;
+  padding-bottom: env(safe-area-inset-bottom);
   background-image: 
     radial-gradient(circle at 10% 10%, rgba(0, 240, 255, 0.08) 0%, transparent 45%),
     radial-gradient(circle at 90% 25%, rgba(121, 40, 202, 0.12) 0%, transparent 50%),
@@ -33,6 +38,12 @@ body {
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+@media screen and (max-width: 768px) {
+  body {
+    background-attachment: scroll;
+  }
 }
 
 .font-tech {
@@ -97,11 +108,6 @@ body {
   border: 1px solid rgba(0, 240, 255, 0.16);
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
-.glass-card:hover {
-  border-color: rgba(0, 240, 255, 0.45);
-  transform: translateY(-3px);
-  box-shadow: 0 12px 30px -8px rgba(0, 240, 255, 0.25);
-}
 
 .glass-card-purple {
   background: rgba(22, 12, 48, 0.75);
@@ -110,10 +116,31 @@ body {
   border: 1px solid rgba(168, 85, 247, 0.35);
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
-.glass-card-purple:hover {
-  border-color: rgba(168, 85, 247, 0.65);
-  transform: translateY(-4px);
-  box-shadow: 0 15px 35px -8px rgba(168, 85, 247, 0.35);
+
+@media (hover: hover) {
+  .glass-card:hover {
+    border-color: rgba(0, 240, 255, 0.45);
+    transform: translateY(-3px);
+    box-shadow: 0 12px 30px -8px rgba(0, 240, 255, 0.25);
+  }
+  .glass-card-purple:hover {
+    border-color: rgba(168, 85, 247, 0.65);
+    transform: translateY(-4px);
+    box-shadow: 0 15px 35px -8px rgba(168, 85, 247, 0.35);
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.mobile-scroll-x {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 /* Animated Cyber Grid Overlay */
@@ -234,7 +261,7 @@ body {
 }
 
 /* Touch friendly button target sizing */
-button, a, input, select {
+button, a, input, select, textarea {
   touch-action: manipulation;
 }
 

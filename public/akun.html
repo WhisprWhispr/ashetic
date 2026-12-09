@@ -75,25 +75,25 @@
   <!-- TOP NAVBAR / HEADER -->
   <!-- ======================================================== -->
   <header class="bg-[#040816]/95 backdrop-blur-md border-b border-cyan-500/20 sticky top-0 z-40">
-    <div class="max-w-6xl mx-auto px-3.5 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2">
+    <div class="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-20 flex items-center justify-between gap-2">
       <a href="/" class="flex items-center gap-2 group shrink-0">
-        <img src="/images/logo.svg" alt="Ashtatic Internet Solution" class="h-8 sm:h-11 w-auto transition-transform group-hover:scale-105">
+        <img src="/images/logo.svg" alt="Ashtatic Internet Solution" class="h-7 xs:h-8 sm:h-11 w-auto transition-transform group-hover:scale-105">
       </a>
 
-      <div class="flex items-center gap-1.5 sm:gap-2.5 text-xs font-semibold">
-        <button type="button" data-pwa-install-btn class="hidden px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 transition flex items-center gap-1.5 shrink-0" title="Pasang ke Layar Utama HP">
+      <div class="flex items-center gap-1 sm:gap-2.5 text-[11px] sm:text-xs font-semibold overflow-x-auto no-scrollbar py-1">
+        <button type="button" data-pwa-install-btn class="hidden px-2 sm:px-3 py-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 transition flex items-center gap-1.5 shrink-0" title="Pasang ke Layar Utama HP">
           <i class="fa-solid fa-mobile-screen-button text-emerald-400"></i>
           <span class="hidden sm:inline">Install App</span>
         </button>
-        <a href="/wifi-manager" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-cyan-950/50 border border-cyan-500/40 text-cyan-300 hover:text-white transition flex items-center gap-1.5 shrink-0" title="Kelola WiFi & Pengguna">
+        <a href="/wifi-manager" class="px-2 sm:px-3 py-1.5 rounded-lg bg-cyan-950/50 border border-cyan-500/40 text-cyan-300 hover:text-white transition flex items-center gap-1.5 shrink-0" title="Kelola WiFi & Pengguna">
           <i class="fa-solid fa-wifi text-cyan-400"></i>
-          <span class="hidden sm:inline">Kelola WiFi</span>
+          <span class="hidden sm:inline">Kelola </span><span>WiFi</span>
         </a>
-        <a href="/lapor" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-rose-950/50 border border-rose-500/40 text-rose-300 hover:text-white transition flex items-center gap-1.5 shrink-0" title="Lapor Gangguan">
+        <a href="/lapor" class="px-2 sm:px-3 py-1.5 rounded-lg bg-rose-950/50 border border-rose-500/40 text-rose-300 hover:text-white transition flex items-center gap-1.5 shrink-0" title="Lapor Gangguan">
           <i class="fa-solid fa-triangle-exclamation text-rose-400"></i>
-          <span class="hidden sm:inline">Lapor</span>
+          <span>Lapor</span>
         </a>
-        <a href="/" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-700 text-slate-300 hover:text-cyan-400 transition flex items-center gap-1.5 shrink-0">
+        <a href="/" class="px-2 sm:px-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-700 text-slate-300 hover:text-cyan-400 transition flex items-center gap-1.5 shrink-0">
           <i class="fa-solid fa-arrow-left"></i>
           <span class="hidden xs:inline">Beranda</span>
         </a>
@@ -188,17 +188,17 @@
       <!-- 2A. Header Profil Pelanggan -->
       <div class="p-4 sm:p-7 rounded-2xl sm:rounded-3xl bg-gradient-to-br from-[#071330] via-[#0a193d] to-[#050b1d] border-2 border-cyan-500/40 glow-cyan-sm space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-cyan-500/20 pb-4">
-          <div class="flex items-center gap-3.5">
+          <div class="flex items-center gap-3 sm:gap-3.5 min-w-0">
             <div class="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-br from-cyan-400 to-blue-600 flex items-center justify-center text-slate-950 text-xl sm:text-2xl font-black shadow-[0_0_20px_rgba(0,240,255,0.4)] shrink-0">
               <i class="fa-solid fa-user"></i>
             </div>
-            <div>
+            <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
                 <span id="accStatusBadge" class="px-2.5 py-0.5 rounded text-[10px] font-black uppercase bg-emerald-400 text-black font-mono">AKTIF</span>
                 <span id="accDurationBadge" class="px-2.5 py-0.5 rounded text-[10px] font-bold bg-cyan-950 border border-cyan-500/40 text-cyan-300 font-mono">-</span>
               </div>
-              <h2 id="accFullName" class="text-lg sm:text-2xl font-black text-white mt-1 leading-tight">-</h2>
-              <p class="text-xs text-slate-400 font-mono mt-0.5">
+              <h2 id="accFullName" class="text-lg sm:text-2xl font-black text-white mt-1 leading-tight break-words">-</h2>
+              <p class="text-xs text-slate-400 font-mono mt-0.5 break-all">
                 <i class="fa-brands fa-whatsapp text-emerald-400 mr-1"></i>
                 <span id="accPhone">-</span> • ID: <span id="accSubId" class="text-cyan-300 font-bold">-</span>
               </p>
@@ -274,32 +274,32 @@
       </div>
 
       <!-- 2B. KPI Ringkasan Tagihan & Info Denda Tanggal 15 -->
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-        <div class="p-4 rounded-2xl glass-card border border-amber-500/40">
-          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
-            <span>Total Tagihan Belum Lunas</span>
-            <i class="fa-solid fa-file-invoice-dollar text-amber-400"></i>
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-4">
+        <div class="p-3 sm:p-4 rounded-2xl glass-card border border-amber-500/40">
+          <div class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between gap-1">
+            <span class="truncate">Tagihan Belum Lunas</span>
+            <i class="fa-solid fa-file-invoice-dollar text-amber-400 shrink-0"></i>
           </div>
-          <div id="kpiUnpaidTotal" class="text-2xl sm:text-3xl font-black text-amber-400 font-mono mt-1">Rp 0</div>
-          <div id="kpiUnpaidCount" class="text-[11px] text-slate-400 mt-1">0 bulan belum dibayar</div>
+          <div id="kpiUnpaidTotal" class="text-lg xs:text-xl sm:text-3xl font-black text-amber-400 font-mono mt-1 truncate">Rp 0</div>
+          <div id="kpiUnpaidCount" class="text-[10px] sm:text-[11px] text-slate-400 mt-1 truncate">0 bulan belum dibayar</div>
         </div>
 
-        <div class="p-4 rounded-2xl glass-card border border-rose-500/30">
-          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
-            <span>Total Denda Keterlambatan</span>
-            <i class="fa-solid fa-triangle-exclamation text-rose-400"></i>
+        <div class="p-3 sm:p-4 rounded-2xl glass-card border border-rose-500/30">
+          <div class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between gap-1">
+            <span class="truncate">Total Denda Telat</span>
+            <i class="fa-solid fa-triangle-exclamation text-rose-400 shrink-0"></i>
           </div>
-          <div id="kpiLateFeeTotal" class="text-2xl sm:text-3xl font-black text-rose-400 font-mono mt-1">Rp 0</div>
-          <div class="text-[11px] text-slate-400 mt-1">Denda +Rp 5.000/hari mulai tgl 16, 17, dst.</div>
+          <div id="kpiLateFeeTotal" class="text-lg xs:text-xl sm:text-3xl font-black text-rose-400 font-mono mt-1 truncate">Rp 0</div>
+          <div class="text-[10px] sm:text-[11px] text-slate-400 mt-1 truncate">+Rp 5.000/hari mulai tgl 16</div>
         </div>
 
-        <div class="p-4 rounded-2xl glass-card border border-emerald-500/30">
-          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
-            <span>Total Pembayaran Lunas</span>
-            <i class="fa-solid fa-circle-check text-emerald-400"></i>
+        <div class="col-span-2 sm:col-span-1 p-3 sm:p-4 rounded-2xl glass-card border border-emerald-500/30">
+          <div class="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between gap-1">
+            <span class="truncate">Total Pembayaran Lunas</span>
+            <i class="fa-solid fa-circle-check text-emerald-400 shrink-0"></i>
           </div>
-          <div id="kpiPaidTotal" class="text-2xl sm:text-3xl font-black text-emerald-400 font-mono mt-1">Rp 0</div>
-          <div id="kpiPaidCount" class="text-[11px] text-slate-400 mt-1">0 transaksi berhasil</div>
+          <div id="kpiPaidTotal" class="text-lg xs:text-xl sm:text-3xl font-black text-emerald-400 font-mono mt-1 truncate">Rp 0</div>
+          <div id="kpiPaidCount" class="text-[10px] sm:text-[11px] text-slate-400 mt-1 truncate">0 transaksi berhasil</div>
         </div>
       </div>
 
