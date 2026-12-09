@@ -4012,25 +4012,36 @@ export async function sendCsChatMessage({
     } catch {}
   }
 
-  try {
-    const res = await fetch("/api/cs/send", {
+  const syncBody = JSON.stringify({
+    ticketId: cleanTicket,
+    subscriptionId: nextPayload.subscriptionId,
+    customerName: nextPayload.customerName,
+    customerPhone: nextPayload.customerPhone,
+    customerEmail: nextPayload.customerEmail,
+    packageName: nextPayload.packageName,
+    sender: role,
+    senderName: resolvedSenderName,
+    text: cleanText,
+    replyTo: cleanReply
+  });
+
+  if (fsOk) {
+    // Firestore sudah berhasil realtime -> sinkronkan server di background agar tombol kirim instan
+    fetch("/api/cs/send", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ticketId: cleanTicket,
-        subscriptionId: nextPayload.subscriptionId,
-        customerName: nextPayload.customerName,
-        customerPhone: nextPayload.customerPhone,
-        customerEmail: nextPayload.customerEmail,
-        packageName: nextPayload.packageName,
-        sender: role,
-        senderName: resolvedSenderName,
-        text: cleanText,
-        replyTo: cleanReply
-      })
-    });
-    if (res.ok) srvOk = true;
-  } catch {}
+      body: syncBody
+    }).catch(() => {});
+  } else {
+    try {
+      const res = await fetch("/api/cs/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: syncBody
+      });
+      if (res.ok) srvOk = true;
+    } catch {}
+  }
 
   if (role === "customer") {
     // Kirim notifikasi email langsung ke Admin CS via Netlify/Express API

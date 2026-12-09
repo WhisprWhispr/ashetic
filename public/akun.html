@@ -1009,67 +1009,71 @@
       </div>
 
       <!-- TAB CONTENT 6: LIVE CHAT CUSTOMER SERVICE (WHATSAPP STYLE) -->
-      <div id="panelCustomerService" class="acc-tab-panel hidden">
-        <div id="csChatBoxContainer" class="flex flex-col h-[74dvh] min-h-[470px] max-h-[680px] rounded-2xl border border-emerald-500/35 bg-[#0b141a] shadow-[0_0_35px_rgba(16,185,129,0.14)] overflow-hidden">
+      <div id="panelCustomerService" class="acc-tab-panel hidden w-full max-w-full min-w-0 overflow-hidden">
+        <div id="csChatBoxContainer" class="flex flex-col w-full max-w-full min-w-0 h-[min(74dvh,640px)] min-h-[400px] rounded-2xl border border-emerald-500/35 bg-[#0b141a] shadow-[0_0_35px_rgba(16,185,129,0.14)] overflow-hidden">
           <!-- Header Chat (WhatsApp Style) -->
-          <div class="px-3.5 sm:px-5 py-3 bg-[#202c33] border-b border-slate-700/70 flex items-center justify-between gap-2 shrink-0">
-            <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
-              <button type="button" id="btnCloseCsFullscreen" class="hidden w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 flex items-center justify-center shrink-0 transition" title="Kembali">
+          <div class="px-2.5 sm:px-5 py-2.5 sm:py-3 bg-[#202c33] border-b border-slate-700/70 flex items-center justify-between gap-2 shrink-0 min-w-0 w-full">
+            <div class="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 overflow-hidden">
+              <button type="button" id="btnCloseCsFullscreen" class="hidden w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 border border-slate-600 text-slate-200 flex items-center justify-center shrink-0 touch-manipulation transition" title="Kembali">
                 <i class="fa-solid fa-arrow-left"></i>
               </button>
-              <div class="relative w-10 h-10 rounded-full bg-gradient-to-br from-emerald-500 to-cyan-600 flex items-center justify-center text-slate-950 font-black text-base shrink-0 shadow">
+              <div class="relative w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-to-br from-emerald-500 to-cyan-600 flex items-center justify-center text-slate-950 font-black text-sm sm:text-base shrink-0 shadow">
                 <i class="fa-solid fa-headset"></i>
                 <span class="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#202c33]"></span>
               </div>
-              <div class="min-w-0">
-                <div class="text-sm font-extrabold text-white truncate">Customer Service Ashtatic</div>
-                <div id="csHeaderStatusSub" class="text-[11px] text-emerald-300 truncate flex items-center gap-1.5">
-                  <span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                  <span>Online • Siap membantu Anda</span>
+              <div class="min-w-0 flex-1 overflow-hidden">
+                <div class="text-xs sm:text-sm font-extrabold text-white truncate">Customer Service Ashtatic</div>
+                <div id="csHeaderStatusSub" class="text-[10px] sm:text-[11px] text-emerald-300 truncate flex items-center gap-1.5">
+                  <span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
+                  <span class="truncate">Online • Siap membantu Anda</span>
                 </div>
               </div>
             </div>
 
             <div class="flex items-center gap-1.5 shrink-0">
-              <span id="csCountdownBadge" class="hidden px-2.5 py-1 rounded-full bg-amber-950/90 border border-amber-500/50 text-amber-300 font-mono text-[10px] font-bold whitespace-nowrap">05:00</span>
-              <button type="button" id="btnCustomerEndCsChat" class="hidden px-2.5 py-1.5 rounded-xl bg-rose-950/80 hover:bg-rose-900 border border-rose-500/45 text-rose-200 text-[11px] font-bold flex items-center gap-1 transition" title="Akhiri Percakapan & Kirim Transkrip Email">
+              <span id="csCountdownBadge" class="hidden px-2 sm:px-2.5 py-1 rounded-full bg-amber-950/90 border border-amber-500/50 text-amber-300 font-mono text-[10px] font-bold whitespace-nowrap shrink-0">05:00</span>
+              <button type="button" id="btnCustomerEndCsChat" class="hidden px-2.5 py-1.5 rounded-xl bg-rose-950/80 hover:bg-rose-900 active:scale-95 border border-rose-500/45 text-rose-200 text-[11px] font-bold flex items-center gap-1 shrink-0 touch-manipulation transition" title="Akhiri Percakapan & Kirim Transkrip Email">
                 <i class="fa-solid fa-power-off text-[10px]"></i>
-                <span class="hidden xs:inline">Akhiri</span>
+                <span>Akhiri</span>
               </button>
-              <button type="button" id="btnToggleCsFullscreen" class="w-9 h-9 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-600/80 text-slate-200 hover:text-emerald-300 flex items-center justify-center transition" title="Layar Penuh">
+              <button type="button" id="btnToggleCsFullscreen" class="w-9 h-9 rounded-xl bg-slate-800/90 hover:bg-slate-700 active:scale-95 border border-slate-600/80 text-slate-200 hover:text-emerald-300 flex items-center justify-center shrink-0 touch-manipulation transition" title="Layar Penuh">
                 <i class="fa-solid fa-expand text-xs"></i>
               </button>
             </div>
           </div>
 
           <!-- Area Pesan Scrollable -->
-          <div id="csCustomerMessagesList" class="flex-1 overflow-y-auto px-3 sm:px-5 py-4 space-y-2.5 bg-[#0b141a]" style="background-image: radial-gradient(rgba(16,185,129,0.06) 1px, transparent 1px); background-size: 18px 18px;">
+          <div id="csCustomerMessagesList" class="flex-1 min-h-0 min-w-0 w-full overflow-y-auto overflow-x-hidden px-3 sm:px-5 py-3.5 sm:py-4 space-y-2.5 bg-[#0b141a]" style="background-image: radial-gradient(rgba(16,185,129,0.06) 1px, transparent 1px); background-size: 18px 18px;">
             <!-- Diisi dinamis oleh akun.js -->
           </div>
 
           <!-- Bar Preview Balas Pesan Sebelumnya -->
-          <div id="csCustomerReplyBar" class="hidden px-3.5 sm:px-4 py-2 bg-[#1a262d] border-t border-slate-700/80 flex items-center justify-between gap-3 shrink-0">
-            <div class="min-w-0 flex-1 border-l-4 border-emerald-400 pl-2.5 py-0.5">
+          <div id="csCustomerReplyBar" class="hidden px-3 sm:px-4 py-2 bg-[#1a262d] border-t border-slate-700/80 flex items-center justify-between gap-2.5 shrink-0 min-w-0 w-full">
+            <div class="min-w-0 flex-1 border-l-4 border-emerald-400 pl-2.5 py-0.5 overflow-hidden">
               <div id="csCustomerReplySender" class="text-[11px] font-bold text-emerald-300 truncate">-</div>
               <div id="csCustomerReplyText" class="text-xs text-slate-300 truncate">-</div>
             </div>
-            <button type="button" id="btnCancelCustomerReply" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-bold shrink-0 flex items-center gap-1 transition" title="Batalkan Balas">
+            <button type="button" id="btnCancelCustomerReply" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 text-[11px] font-bold shrink-0 flex items-center gap-1 touch-manipulation transition" title="Batalkan Balas">
               <i class="fa-solid fa-rotate-left text-[10px]"></i> Batal
             </button>
           </div>
 
           <!-- Composer / Kotak Ketik Pesan -->
-          <form id="csCustomerForm" class="px-2.5 sm:px-4 py-2.5 bg-[#202c33] border-t border-slate-700/80 flex items-end gap-2 shrink-0" novalidate>
+          <form id="csCustomerForm" class="w-full max-w-full min-w-0 px-2.5 sm:px-4 py-2.5 bg-[#202c33] border-t border-slate-700/80 flex items-end gap-2 shrink-0" novalidate>
             <textarea
               id="csCustomerInput"
               rows="1"
               placeholder="Ketik pesan ke Customer Service..."
-              class="flex-1 px-3.5 py-2.5 rounded-2xl bg-[#2a3942] border border-slate-600/60 text-white text-base sm:text-sm placeholder:text-slate-400 focus:border-emerald-400 focus:outline-none resize-none max-h-28 leading-snug"
+              class="flex-1 min-w-0 w-full px-3.5 py-2.5 rounded-2xl bg-[#2a3942] border border-slate-600/60 text-white text-base sm:text-sm placeholder:text-slate-400 focus:border-emerald-400 focus:outline-none resize-none min-h-[44px] max-h-28 overflow-y-auto leading-snug"
             ></textarea>
-            <button type="submit" id="btnCustomerSendCs" class="w-11 h-11 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black flex items-center justify-center shrink-0 shadow-lg transition" title="Kirim Pesan">
+            <button type="submit" id="btnCustomerSendCs" class="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-emerald-500 hover:bg-emerald-400 active:scale-95 disabled:opacity-50 text-slate-950 font-black flex items-center justify-center shrink-0 shadow-lg touch-manipulation cursor-pointer transition" title="Kirim Pesan">
               <i class="fa-solid fa-paper-plane text-sm"></i>
             </button>
           </form>
+          <div id="csCustomerFooterNote" class="px-3 sm:px-4 py-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] bg-[#111b21] border-t border-slate-800/80 text-[10px] text-slate-400 flex items-center justify-start gap-1.5 shrink-0 min-w-0">
+            <i class="fa-solid fa-lock text-emerald-400/80 shrink-0"></i>
+            <span class="truncate">Live Chat WhatsApp • Notif email 2 mnt • Auto-tutup 5 mnt</span>
+          </div>
         </div>
       </div>
 

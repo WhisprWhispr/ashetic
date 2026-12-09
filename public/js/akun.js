@@ -4542,16 +4542,36 @@ document.addEventListener("DOMContentLoaded", () => {
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   }
 
+  function syncCustomerCsViewportHeight() {
+    if (!csChatBoxContainer || !isCsFullscreen) return;
+    if (window.visualViewport) {
+      csChatBoxContainer.style.height = `${window.visualViewport.height}px`;
+    } else {
+      csChatBoxContainer.style.height = "";
+    }
+  }
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", () => {
+      if (isCsFullscreen) {
+        syncCustomerCsViewportHeight();
+        if (csCustomerMessagesList) csCustomerMessagesList.scrollTop = csCustomerMessagesList.scrollHeight;
+      }
+    });
+  }
+
   function setCustomerCsFullscreen(nextState) {
     isCsFullscreen = Boolean(nextState);
     if (!csChatBoxContainer) return;
     if (isCsFullscreen) {
-      csChatBoxContainer.className = "fixed inset-0 z-50 flex flex-col h-[100dvh] w-full bg-[#0b141a] overflow-hidden";
+      csChatBoxContainer.className = "fixed inset-0 z-50 flex flex-col h-[100dvh] w-full max-w-full min-w-0 bg-[#0b141a] overflow-hidden";
       btnCloseCsFullscreen?.classList.remove("hidden");
       if (btnToggleCsFullscreen) btnToggleCsFullscreen.innerHTML = `<i class="fa-solid fa-compress text-xs"></i>`;
       document.body.style.overflow = "hidden";
+      syncCustomerCsViewportHeight();
     } else {
-      csChatBoxContainer.className = "flex flex-col h-[74dvh] min-h-[470px] max-h-[680px] rounded-2xl border border-emerald-500/35 bg-[#0b141a] shadow-[0_0_35px_rgba(16,185,129,0.14)] overflow-hidden";
+      csChatBoxContainer.className = "flex flex-col w-full max-w-full min-w-0 h-[min(74dvh,640px)] min-h-[400px] rounded-2xl border border-emerald-500/35 bg-[#0b141a] shadow-[0_0_35px_rgba(16,185,129,0.14)] overflow-hidden";
+      csChatBoxContainer.style.height = "";
       btnCloseCsFullscreen?.classList.add("hidden");
       if (btnToggleCsFullscreen) btnToggleCsFullscreen.innerHTML = `<i class="fa-solid fa-expand text-xs"></i>`;
       document.body.style.overflow = "";
@@ -4720,29 +4740,29 @@ document.addEventListener("DOMContentLoaded", () => {
         ? new Date(m.createdAtIso).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })
         : "";
       const quoteBlock = m.replyTo && m.replyTo.text
-        ? `<div class="mb-1.5 px-2.5 py-1.5 rounded-lg bg-black/25 border-l-4 ${isMe ? "border-emerald-300" : "border-cyan-400"} text-[11px]">
+        ? `<div class="mb-1.5 px-2.5 py-1.5 rounded-lg bg-black/25 border-l-4 ${isMe ? "border-emerald-300" : "border-cyan-400"} text-[11px] min-w-0">
              <div class="font-bold ${isMe ? "text-emerald-200" : "text-cyan-300"} truncate">${escapeHtml(m.replyTo.senderName || "Pesan")}</div>
-             <div class="text-slate-200/90 line-clamp-2">${escapeHtml(m.replyTo.text)}</div>
+             <div class="text-slate-200/90 line-clamp-2 break-words [overflow-wrap:anywhere]">${escapeHtml(m.replyTo.text)}</div>
            </div>`
         : "";
 
       return `
-        <div class="flex ${isMe ? "justify-end" : "justify-start"} group">
-          <div class="max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2.5 shadow ${
+        <div class="flex min-w-0 ${isMe ? "justify-end" : "justify-start"} group">
+          <div class="max-w-[88%] sm:max-w-[75%] min-w-0 rounded-2xl px-3.5 py-2.5 shadow ${
             isMe
               ? "bg-[#005c4b] text-white rounded-tr-sm border border-emerald-400/20"
               : "bg-[#202c33] text-slate-100 rounded-tl-sm border border-slate-700/70"
           }">
             <div class="flex items-center justify-between gap-3 mb-1">
-              <span class="text-[10px] font-bold ${isMe ? "text-emerald-200" : "text-cyan-300"}">
+              <span class="text-[10px] font-bold truncate ${isMe ? "text-emerald-200" : "text-cyan-300"}">
                 ${isMe ? "Anda" : "Admin CS Ashtatic"}
               </span>
-              <button type="button" data-cs-reply-id="${escapeHtml(m.id || "")}" class="text-[10px] font-semibold text-slate-300/80 hover:text-white flex items-center gap-1 transition" title="Balas pesan ini">
+              <button type="button" data-cs-reply-id="${escapeHtml(m.id || "")}" class="text-[10px] font-semibold text-slate-300/80 hover:text-white px-1.5 py-0.5 rounded bg-black/15 flex items-center gap-1 shrink-0 touch-manipulation transition" title="Balas pesan ini">
                 <i class="fa-solid fa-reply text-[9px]"></i> Balas
               </button>
             </div>
             ${quoteBlock}
-            <div class="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words">${escapeHtml(m.text || "")}</div>
+            <div class="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">${escapeHtml(m.text || "")}</div>
             <div class="mt-1 text-right text-[10px] text-slate-300/75 font-mono">
               ${escapeHtml(timeText)} ${isMe ? `<i class="fa-solid fa-check-double text-cyan-300 ml-0.5"></i>` : ""}
             </div>
@@ -4797,7 +4817,14 @@ document.addEventListener("DOMContentLoaded", () => {
     if (isCsFullscreen) setCustomerCsFullscreen(false);
   }
 
+  const autoResizeCustomerInput = () => {
+    if (!csCustomerInput) return;
+    csCustomerInput.style.height = "auto";
+    csCustomerInput.style.height = `${Math.min(csCustomerInput.scrollHeight, 112)}px`;
+  };
+
   if (csCustomerInput) {
+    csCustomerInput.addEventListener("input", autoResizeCustomerInput);
     csCustomerInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
@@ -4814,7 +4841,10 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!text) return;
 
       const replySnapshot = customerReplyTarget ? { ...customerReplyTarget } : null;
-      if (csCustomerInput) csCustomerInput.value = "";
+      if (csCustomerInput) {
+        csCustomerInput.value = "";
+        csCustomerInput.style.height = "auto";
+      }
       setCustomerReplyPreview(null);
       if (btnCustomerSendCs) btnCustomerSendCs.disabled = true;
 
@@ -4835,6 +4865,10 @@ document.addEventListener("DOMContentLoaded", () => {
         if (res?.success && res.data) {
           applyCustomerCsSnapshot(res.data);
         } else {
+          if (csCustomerInput) {
+            csCustomerInput.value = text;
+            autoResizeCustomerInput();
+          }
           showToast("Gagal mengirim pesan CS. Coba lagi.", "error");
         }
       } finally {

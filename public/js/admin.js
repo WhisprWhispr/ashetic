@@ -3324,6 +3324,7 @@ let unsubAdminCs = null;
 let adminCsTimerInterval = null;
 let adminCsSearchQuery = "";
 let lastAdminWatchdogPingAt = 0;
+let lastRenderedAdminCsSignature = "";
 
 function escapeAdminHtml(str) {
   return String(str ?? "").replace(/[&<>"']/g, s => ({
@@ -3438,15 +3439,15 @@ function updateAdminCsBadgesAndTimers() {
       const elapsed = Math.max(0, nowMs - lastMs);
       if (lastSender === "admin" && lastMs > 0) {
         const remMs = Math.max(0, CS_FIVE_MINUTE_MS - elapsed);
-        timerEl.innerText = `Tunggu Pelanggan ${formatAdminCsCountdown(remMs)}`;
-        timerEl.className = `px-2.5 py-1 rounded-full font-mono text-[10px] font-bold whitespace-nowrap ${
+        timerEl.innerText = `Sisa ${formatAdminCsCountdown(remMs)}`;
+        timerEl.className = `px-2 sm:px-2.5 py-1 rounded-full font-mono text-[10px] font-bold whitespace-nowrap shrink-0 ${
           remMs <= 60000
             ? "bg-rose-950/90 border border-rose-500/60 text-rose-300"
             : "bg-amber-950/90 border border-amber-500/50 text-amber-300"
         }`;
       } else {
-        timerEl.innerText = `Tunggu Admin (${formatAdminCsCountdown(elapsed)})`;
-        timerEl.className = "px-2.5 py-1 rounded-full bg-cyan-950/90 border border-cyan-500/50 text-cyan-300 font-mono text-[10px] font-bold whitespace-nowrap";
+        timerEl.innerText = `Menunggu ${formatAdminCsCountdown(elapsed)}`;
+        timerEl.className = "px-2 sm:px-2.5 py-1 rounded-full bg-cyan-950/90 border border-cyan-500/50 text-cyan-300 font-mono text-[10px] font-bold whitespace-nowrap shrink-0";
       }
     }
   }
@@ -3510,6 +3511,7 @@ function renderAdminCsSidebar() {
 
 function openAdminCsConversation(ticketId) {
   selectedAdminCsTicketId = String(ticketId || "").toUpperCase();
+  lastRenderedAdminCsSignature = "";
   setAdminCsReplyPreview(null);
 
   const sidebar = document.getElementById("adminCsSidebar");
@@ -3535,6 +3537,7 @@ function renderAdminCsActiveConversation() {
   const chat = adminCsChats.find(c => c.ticketId === selectedAdminCsTicketId);
 
   if (!chat) {
+    lastRenderedAdminCsSignature = "";
     if (emptyEl) emptyEl.classList.remove("hidden");
     if (wrapEl) wrapEl.classList.add("hidden");
     document.getElementById("adminCsSidebar")?.classList.remove("hidden");
@@ -3565,35 +3568,39 @@ function renderAdminCsActiveConversation() {
   const messages = Array.isArray(chat.messages) ? chat.messages : [];
   if (!msgArea) return;
 
+  const sig = `${chat.ticketId}|${messages.length}|${chat.lastMessageId || ""}`;
+  if (sig === lastRenderedAdminCsSignature) return;
+  lastRenderedAdminCsSignature = sig;
+
   msgArea.innerHTML = messages.map(m => {
     const isAdminMsg = String(m.sender || "").toLowerCase() === "admin";
     const timeText = m.createdAtIso
       ? new Date(m.createdAtIso).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })
       : "";
     const quoteHtml = m.replyTo && m.replyTo.text
-      ? `<div class="mb-1.5 px-2.5 py-1.5 rounded-lg bg-black/25 border-l-4 ${isAdminMsg ? "border-emerald-300" : "border-cyan-400"} text-[11px]">
+      ? `<div class="mb-1.5 px-2.5 py-1.5 rounded-lg bg-black/25 border-l-4 ${isAdminMsg ? "border-emerald-300" : "border-cyan-400"} text-[11px] min-w-0">
            <div class="font-bold ${isAdminMsg ? "text-emerald-200" : "text-cyan-300"} truncate">${escapeAdminHtml(m.replyTo.senderName || "Pesan")}</div>
-           <div class="text-slate-200/90 line-clamp-2">${escapeAdminHtml(m.replyTo.text)}</div>
+           <div class="text-slate-200/90 line-clamp-2 break-words [overflow-wrap:anywhere]">${escapeAdminHtml(m.replyTo.text)}</div>
          </div>`
       : "";
 
     return `
-      <div class="flex ${isAdminMsg ? "justify-end" : "justify-start"}">
-        <div class="max-w-[85%] sm:max-w-[70%] rounded-2xl px-3.5 py-2.5 shadow ${
+      <div class="flex min-w-0 ${isAdminMsg ? "justify-end" : "justify-start"}">
+        <div class="max-w-[88%] sm:max-w-[72%] min-w-0 rounded-2xl px-3.5 py-2.5 shadow ${
           isAdminMsg
             ? "bg-[#005c4b] text-white rounded-tr-sm border border-emerald-400/25"
             : "bg-[#202c33] text-slate-100 rounded-tl-sm border border-slate-700/80"
         }">
           <div class="flex items-center justify-between gap-3 mb-1">
-            <span class="text-[10px] font-bold ${isAdminMsg ? "text-emerald-200" : "text-cyan-300"}">
+            <span class="text-[10px] font-bold truncate ${isAdminMsg ? "text-emerald-200" : "text-cyan-300"}">
               ${isAdminMsg ? "Admin CS (Anda)" : escapeAdminHtml(chat.customerName || "Pelanggan")}
             </span>
-            <button type="button" data-admin-cs-reply="${escapeAdminHtml(m.id || "")}" class="text-[10px] font-semibold text-slate-300/85 hover:text-white flex items-center gap-1 transition">
+            <button type="button" data-admin-cs-reply="${escapeAdminHtml(m.id || "")}" class="text-[10px] font-semibold text-slate-300/85 hover:text-white px-1.5 py-0.5 rounded bg-black/15 flex items-center gap-1 shrink-0 touch-manipulation transition">
               <i class="fa-solid fa-reply text-[9px]"></i> Balas
             </button>
           </div>
           ${quoteHtml}
-          <div class="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words">${escapeAdminHtml(m.text || "")}</div>
+          <div class="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">${escapeAdminHtml(m.text || "")}</div>
           <div class="mt-1 text-right text-[10px] text-slate-300/75 font-mono">${escapeAdminHtml(timeText)}</div>
         </div>
       </div>
@@ -3628,10 +3635,23 @@ document.addEventListener("DOMContentLoaded", () => {
   const btnSend = document.getElementById("btnAdminCsSend");
   const btnCancelReply = document.getElementById("btnCancelAdminCsReply");
 
+  const syncAdminCsViewportHeight = () => {
+    if (!modal || modal.classList.contains("hidden")) return;
+    if (window.visualViewport) {
+      modal.style.height = `${window.visualViewport.height}px`;
+    } else {
+      modal.style.height = "";
+    }
+  };
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", syncAdminCsViewportHeight);
+  }
+
   if (btnOpen && modal) {
     btnOpen.addEventListener("click", () => {
       modal.classList.remove("hidden");
       document.body.style.overflow = "hidden";
+      syncAdminCsViewportHeight();
       renderAdminCsSidebar();
       renderAdminCsActiveConversation();
     });
@@ -3640,6 +3660,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnClose && modal) {
     btnClose.addEventListener("click", () => {
       modal.classList.add("hidden");
+      modal.style.height = "";
       document.body.style.overflow = "";
     });
   }
@@ -3654,6 +3675,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnBackMobile) {
     btnBackMobile.addEventListener("click", () => {
       selectedAdminCsTicketId = "";
+      lastRenderedAdminCsSignature = "";
       document.getElementById("adminCsSidebar")?.classList.remove("hidden");
       const chatPane = document.getElementById("adminCsChatPane");
       if (chatPane) chatPane.classList.add("hidden");
@@ -3665,7 +3687,14 @@ document.addEventListener("DOMContentLoaded", () => {
     btnCancelReply.addEventListener("click", () => setAdminCsReplyPreview(null));
   }
 
+  const autoResizeAdminInput = () => {
+    if (!replyInput) return;
+    replyInput.style.height = "auto";
+    replyInput.style.height = `${Math.min(replyInput.scrollHeight, 112)}px`;
+  };
+
   if (replyInput) {
+    replyInput.addEventListener("input", autoResizeAdminInput);
     replyInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
@@ -3682,7 +3711,10 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!chat || !text) return;
 
       const replySnap = adminCsReplyTarget ? { ...adminCsReplyTarget } : null;
-      if (replyInput) replyInput.value = "";
+      if (replyInput) {
+        replyInput.value = "";
+        replyInput.style.height = "auto";
+      }
       setAdminCsReplyPreview(null);
       if (btnSend) btnSend.disabled = true;
 
@@ -3701,6 +3733,10 @@ document.addEventListener("DOMContentLoaded", () => {
           existingChat: chat
         });
         if (!res?.success) {
+          if (replyInput) {
+            replyInput.value = text;
+            autoResizeAdminInput();
+          }
           showToast("Gagal mengirim balasan CS.", "error");
         }
       } finally {
