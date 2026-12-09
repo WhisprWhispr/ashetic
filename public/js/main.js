@@ -2,7 +2,6 @@
 import {
   submitRegistration,
   getCoverageAreas,
-  getPublicReviews,
   OFFICIAL_PACKAGES,
   captureReferralCodeFromUrl,
   getSavedReferralInviteCode,
@@ -83,69 +82,11 @@ function generateTicketId() {
 document.addEventListener("DOMContentLoaded", () => {
   setupNavigation();
   setupPackageRecommender();
-  setupPublicTestimonials();
   setupRegistrationModal();
   setupPosterLightbox();
   setupGeolocation();
   setupCoverageChecker();
 });
-
-async function setupPublicTestimonials() {
-  const grid = document.getElementById("publicReviewsGrid");
-  if (!grid) return;
-
-  const FALLBACK_REVIEWS = [
-    {
-      customerName: "Rizky Pratama",
-      packageName: "Paket 150 Mbps",
-      area: "Pelanggan Rumah",
-      rating: 5,
-      comment: "Pasangnya cepat tanpa tarik kabel tiang, sinyal stabil buat streaming TV 4K dan meeting Zoom kerja harian."
-    },
-    {
-      customerName: "Sari Wulandari",
-      packageName: "Paket 100 Mbps",
-      area: "Pelanggan UMKM",
-      rating: 5,
-      comment: "Dipakai kasir toko dan 4 HP tetap lancar. Fitur cek pengguna WiFi dan ganti sandi dari HP sangat membantu."
-    },
-    {
-      customerName: "Dimas Anggara",
-      packageName: "Paket 200 Mbps",
-      area: "Gamers & Kreator",
-      rating: 5,
-      comment: "Ping rendah stabil, upload konten cepet, dan CS di portal akun langsung tanggap kalau butuh bantuan teknis."
-    }
-  ];
-
-  let list = [];
-  try {
-    const remote = await getPublicReviews();
-    list = (Array.isArray(remote) ? remote : []).filter(r => r.published !== false && r.comment);
-  } catch {}
-
-  const items = (list.length > 0 ? list : FALLBACK_REVIEWS).slice(0, 6);
-  const esc = (s) => String(s || "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-
-  grid.innerHTML = items.map(r => `
-    <div class="p-4 sm:p-5 rounded-2xl glass-card border border-slate-800/90 flex flex-col justify-between gap-3">
-      <div class="space-y-2.5">
-        <div class="flex items-center justify-between gap-2">
-          <div class="text-amber-400 text-xs tracking-wide">${"★".repeat(Math.max(1, Math.min(5, Number(r.rating || 5))))}</div>
-          <span class="px-2 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold">Terverifikasi</span>
-        </div>
-        <p class="text-xs sm:text-sm text-slate-200 leading-relaxed">"${esc(r.comment)}"</p>
-      </div>
-      <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between gap-2 text-xs">
-        <div class="min-w-0">
-          <div class="font-bold text-white truncate">${esc(r.customerName)}</div>
-          <div class="text-[11px] text-slate-400 truncate">${esc(r.area || "Pelanggan Aktif")}</div>
-        </div>
-        <span class="px-2 py-1 rounded-lg bg-cyan-950/70 border border-cyan-500/35 text-cyan-300 font-mono text-[10px] font-bold shrink-0">${esc(r.packageName || "WiFi AirPro")}</span>
-      </div>
-    </div>
-  `).join("");
-}
 
 // Kalkulator Rekomendasi Paket Otomatis
 function setupPackageRecommender() {

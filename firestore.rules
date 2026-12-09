@@ -111,17 +111,9 @@ service cloud.firestore {
                           'wifiSyncSource',
                           'wifiSubnet',
                           'pendingPackageChange',
-                          'pendingPauseRequest',
                           'activityLog',
                           'updatedAt'
                         ])
-                        && (
-                          !('pendingPauseRequest' in request.resource.data.diff(resource.data).affectedKeys())
-                          || (
-                            request.resource.data.pendingPauseRequest is map
-                            && request.resource.data.pendingPauseRequest.status == 'pending'
-                          )
-                        )
                         && (
                           !('pendingPackageChange' in request.resource.data.diff(resource.data).affectedKeys())
                           || (

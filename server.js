@@ -48,7 +48,6 @@ const CS_CHATS_FILE = path.join(__dirname, "data", "cs-chats.json");
 const COVERAGE_AREAS_FILE = path.join(__dirname, "data", "coverage-areas.json");
 const MULTI_MONTH_PROMO_FILE = path.join(__dirname, "data", "multi-month-promo.json");
 const PROMO_VOUCHERS_FILE = path.join(__dirname, "data", "promo-vouchers.json");
-const PUBLIC_REVIEWS_FILE = path.join(__dirname, "data", "public-reviews.json");
 const DEFAULT_MULTI_MONTH_PROMO = {
   enabled: false,
   title: "Promo Bayar Sekaligus Hemat",
@@ -2109,22 +2108,6 @@ app.post("/api/admin/promo/vouchers", verifyAdmin, async (req, res) => {
   }
 });
 
-app.get("/api/reviews", async (req, res) => {
-  const reviews = await readJsonSafe(PUBLIC_REVIEWS_FILE, []);
-  return res.json({ success: true, reviews: Array.isArray(reviews) ? reviews : [] });
-});
-
-app.post("/api/admin/reviews", verifyAdmin, async (req, res) => {
-  try {
-    const list = Array.isArray(req.body?.reviews) ? req.body.reviews : [];
-    await fs.mkdir(path.dirname(PUBLIC_REVIEWS_FILE), { recursive: true });
-    await fs.writeFile(PUBLIC_REVIEWS_FILE, JSON.stringify(list, null, 2), "utf-8");
-    return res.json({ success: true, reviews: list });
-  } catch (err) {
-    return res.status(500).json({ success: false, message: err.message });
-  }
-});
-
 app.post("/api/account/update-backup-phone", async (req, res) => {
   try {
     const { ticketId, backupPhone } = req.body || {};
@@ -2261,41 +2244,6 @@ app.post("/api/account/upgrade-package", async (req, res) => {
     if (idx === -1) return res.status(404).json({ success: false, message: "Akun pelanggan tidak ditemukan." });
     list[idx].pendingPackageChange = upgradeRequest;
     list[idx].updatedAt = new Date().toISOString();
-    await saveRegistrations(list);
-    return res.json({ success: true, data: list[idx] });
-  } catch (err) {
-    return res.status(500).json({ success: false, message: err.message });
-  }
-});
-
-app.post("/api/account/pause-request", async (req, res) => {
-  try {
-    const { ticketId, pauseRequest } = req.body || {};
-    if (!ticketId || !pauseRequest) {
-      return res.status(400).json({ success: false, message: "ticketId dan pauseRequest wajib diisi." });
-    }
-    const list = await readRegistrations();
-    const idx = list.findIndex(r => String(r.ticketId || "").toUpperCase() === String(ticketId).toUpperCase());
-    if (idx === -1) return res.status(404).json({ success: false, message: "Akun pelanggan tidak ditemukan." });
-    list[idx].pendingPauseRequest = pauseRequest;
-    list[idx].updatedAt = new Date().toISOString();
-    await saveRegistrations(list);
-    return res.json({ success: true, data: list[idx] });
-  } catch (err) {
-    return res.status(500).json({ success: false, message: err.message });
-  }
-});
-
-app.post("/api/admin/pause/resolve", verifyAdmin, async (req, res) => {
-  try {
-    const { ticketId, patchData } = req.body || {};
-    if (!ticketId || !patchData) {
-      return res.status(400).json({ success: false, message: "ticketId dan patchData wajib diisi." });
-    }
-    const list = await readRegistrations();
-    const idx = list.findIndex(r => String(r.ticketId || "").toUpperCase() === String(ticketId).toUpperCase());
-    if (idx === -1) return res.status(404).json({ success: false, message: "Akun pelanggan tidak ditemukan." });
-    Object.assign(list[idx], patchData);
     await saveRegistrations(list);
     return res.json({ success: true, data: list[idx] });
   } catch (err) {

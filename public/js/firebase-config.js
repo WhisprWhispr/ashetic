@@ -1947,12 +1947,7 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
     }
 
     // Lewat tanggal 15 -> otomatis denda Rp 5.000 per hari keterlambatan hingga batas isolir tanggal 27 (maks. Rp 60.000)
-    // Jika layanan sedang dijeda sementara (cuti), denda & auto-isolir dijeda
-    const isServicePaused = Boolean(customer.servicePaused);
-    const feeCalc = isServicePaused
-      ? { daysOverdue: 0, daysRemaining: 0, isLate: false, isLateFeeCapped: false, shouldAutoIsolate: false, lateFee: 0 }
-      : calculateDailyLateFee(year, monthIdx, now);
-    const { daysOverdue, daysRemaining, isLate, isLateFeeCapped, shouldAutoIsolate, lateFee } = feeCalc;
+    const { daysOverdue, daysRemaining, isLate, isLateFeeCapped, shouldAutoIsolate, lateFee } = calculateDailyLateFee(year, monthIdx, now);
     const netflixAmount = Number(pendingTx?.netflixAmount ?? nf.netflixAmount ?? 0);
     const extraAddonAmount = Number(pendingTx?.extraAddonAmount ?? ex.extraAddonAmount ?? 0);
     const grossSubtotal = baseAmount + netflixAmount + extraAddonAmount;
@@ -1984,17 +1979,10 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
       isLate,
       isLateFeeCapped,
       shouldAutoIsolate,
-      isPaused: isServicePaused,
       daysOverdue,
       daysRemaining,
       status: pendingTx ? "pending" : isLate ? "overdue" : "unpaid",
-      statusLabel: isServicePaused
-        ? "Layanan Dijeda (Cuti)"
-        : shouldAutoIsolate
-          ? "Terisolir (Melewati Tgl 27)"
-          : isLate
-            ? "Terlambat (Melewati Tgl 15)"
-            : "Belum Dibayar",
+      statusLabel: shouldAutoIsolate ? "Terisolir (Melewati Tgl 27)" : isLate ? "Terlambat (Melewati Tgl 15)" : "Belum Dibayar",
       pendingTransaction: pendingTx || null
     };
   });
@@ -3882,184 +3870,4 @@ export async function triggerCsWatchdog() {
   } catch {
     return null;
   }
-}
-
-// ============================================================================
-// FITUR CUTI / JEDA LAYANAN SEMENTARA (PAUSE WIFI) & ETALASE TESTIMONI PUBLIK
-// ============================================================================
-
-export async function submitPauseServiceRequest(ticketId, pauseInfo = {}) {
-  const cleanTicket = String(ticketId || "").trim().toUpperCase();
-  if (!cleanTicket) return { success: false, message: "ID tiket wajib diisi." };
-
-  const nowIso = new Date().toISOString();
-  const payload = {
-    durationLabel: String(pauseInfo.durationLabel || "1 Bulan").trim().slice(0, 40),
-    startDate: String(pauseInfo.startDate || "").trim().slice(0, 15),
-    endDate: String(pauseInfo.endDate || "").trim().slice(0, 15),
-    reason: String(pauseInfo.reason || "").trim().slice(0, 180) || "Pengajuan cuti / keluar kota",
-    status: "pending",
-    requestedAt: nowIso
-  };
-
-  let fsOk = false;
-  let srvOk = false;
-
-  if (isFirestoreAvailable && db) {
-    try {
-      await updateDoc(doc(db, "registrations", cleanTicket), {
-        pendingPauseRequest: payload,
-        updatedAt: nowIso
-      });
-      fsOk = true;
-    } catch {}
-  }
-
-  try {
-    const res = await fetch("/api/account/pause-request", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ticketId: cleanTicket, pauseRequest: payload })
-    });
-    if (res.ok) srvOk = true;
-  } catch {}
-
-  if (fsOk || srvOk) {
-    appendCustomerActivityLog(cleanTicket, {
-      action: "pause_requested",
-      label: "Pengajuan Cuti / Jeda WiFi",
-      detail: `${payload.durationLabel} (${payload.reason})`,
-      actor: "Pelanggan",
-      timestamp: nowIso
-    });
-  }
-
-  return { success: fsOk || srvOk, pendingPauseRequest: payload };
-}
-
-export async function resolvePauseServiceRequest(ticketId, decision = "approve", adminToken = "", customReq = null) {
-  const cleanTicket = String(ticketId || "").trim().toUpperCase();
-  if (!cleanTicket) return { success: false };
-
-  const nowIso = new Date().toISOString();
-  const action = String(decision || "approve").toLowerCase();
-  const isPauseOn = action === "approve" || action === "pause";
-  const isResume = action === "resume";
-
-  const patchData = isResume
-    ? {
-        servicePaused: false,
-        servicePausedReason: "",
-        servicePausedUntil: "",
-        serviceResumedAt: nowIso,
-        updatedAt: nowIso
-      }
-    : isPauseOn
-      ? {
-          servicePaused: true,
-          servicePausedAt: nowIso,
-          servicePausedReason: customReq?.reason || "Jeda layanan disetujui Admin",
-          servicePausedUntil: customReq?.endDate || "",
-          pendingPauseRequest: customReq ? { ...customReq, status: "approved", resolvedAt: nowIso } : null,
-          updatedAt: nowIso
-        }
-      : {
-          pendingPauseRequest: customReq ? { ...customReq, status: "rejected", resolvedAt: nowIso } : null,
-          updatedAt: nowIso
-        };
-
-  let fsOk = false;
-  let srvOk = false;
-
-  if (isFirestoreAvailable && db) {
-    try {
-      await updateDoc(doc(db, "registrations", cleanTicket), patchData);
-      fsOk = true;
-    } catch {}
-  }
-
-  try {
-    const res = await fetch("/api/admin/pause/resolve", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${adminToken}`
-      },
-      body: JSON.stringify({ ticketId: cleanTicket, decision: action, patchData })
-    });
-    if (res.ok) srvOk = true;
-  } catch {}
-
-  if (fsOk || srvOk) {
-    appendCustomerActivityLog(cleanTicket, {
-      action: isResume ? "service_resumed" : isPauseOn ? "service_paused" : "service_pause_rejected",
-      label: isResume
-        ? "Layanan WiFi Diaktifkan Kembali"
-        : isPauseOn
-          ? "Cuti / Jeda Layanan Disetujui"
-          : "Pengajuan Cuti Layanan Ditolak",
-      detail: patchData.servicePausedReason || "Keputusan Admin",
-      actor: "Admin",
-      timestamp: nowIso
-    });
-  }
-
-  return { success: fsOk || srvOk, patchData };
-}
-
-export async function getPublicReviews() {
-  if (isFirestoreAvailable && db) {
-    try {
-      const snap = await getDoc(doc(db, "settings", "public_reviews"));
-      if (snap.exists() && Array.isArray(snap.data()?.reviews)) {
-        return snap.data().reviews;
-      }
-    } catch {}
-  }
-  try {
-    const res = await fetch("/api/reviews");
-    if (res.ok && (res.headers.get("content-type") || "").includes("application/json")) {
-      const json = await res.json();
-      if (json?.success && Array.isArray(json.reviews)) return json.reviews;
-    }
-  } catch {}
-  return [];
-}
-
-export async function savePublicReviews(reviewsList = [], adminToken = "") {
-  const sanitized = (Array.isArray(reviewsList) ? reviewsList : [])
-    .map(r => ({
-      id: String(r.id || `rev_${Date.now()}`),
-      customerName: String(r.customerName || "Pelanggan Ashtatic").trim().slice(0, 60),
-      packageName: String(r.packageName || "WiFi AirPro").trim().slice(0, 40),
-      area: String(r.area || "Pelanggan Aktif").trim().slice(0, 40),
-      rating: Math.max(1, Math.min(5, Math.round(Number(r.rating || 5)))),
-      comment: String(r.comment || "").trim().slice(0, 260),
-      published: r.published !== false,
-      createdAt: r.createdAt || new Date().toISOString()
-    }))
-    .filter(r => Boolean(r.comment));
-
-  const payload = { reviews: sanitized, updatedAt: new Date().toISOString() };
-  let fsOk = false;
-  let srvOk = false;
-
-  if (isFirestoreAvailable && db) {
-    try {
-      await setDoc(doc(db, "settings", "public_reviews"), payload, { merge: true });
-      fsOk = true;
-    } catch {}
-  }
-  try {
-    const res = await fetch("/api/admin/reviews", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${adminToken}`
-      },
-      body: JSON.stringify({ reviews: sanitized })
-    });
-    if (res.ok) srvOk = true;
-  } catch {}
-  return { success: fsOk || srvOk, reviews: sanitized };
 }
