@@ -21,6 +21,9 @@ import {
   mountNetworkStatusBanner,
   renderWifiQrToElement,
   downloadWifiQrCardPng,
+  downloadCustomerMemberCardPng,
+  evaluateSpeedDiagnostics,
+  saveCustomerSpeedTestHistory,
   OFFICIAL_PACKAGES,
   NETFLIX_BONUS_PLANS,
   getNetflixBonusPlan,
@@ -2295,6 +2298,62 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  function renderSpeedTestHistoryChart() {
+    const barsEl = document.getElementById("accSpeedHistoryBars");
+    const statsEl = document.getElementById("accSpeedHistoryStats");
+    const diagBox = document.getElementById("accSpeedDiagBox");
+    const diagTitle = document.getElementById("accSpeedDiagTitle");
+    const diagAdvice = document.getElementById("accSpeedDiagAdvice");
+    if (!barsEl) return;
+
+    const history = Array.isArray(activeAccount?.speedTestHistory) ? activeAccount.speedTestHistory.slice(0, 8) : [];
+    if (history.length === 0) {
+      if (statsEl) statsEl.innerText = "Belum ada riwayat tes";
+      if (diagBox) diagBox.classList.add("hidden");
+      barsEl.innerHTML = `<div class="w-full text-center text-[11px] text-slate-500 py-6">Klik "Mulai Tes Koneksi" di atas untuk merekam grafik kualitas WiFi Anda.</div>`;
+      return;
+    }
+
+    const latestDiag = evaluateSpeedDiagnostics(history[0], activeAccount?.packageSpeed || "150 Mbps");
+    if (diagBox && diagTitle && diagAdvice) {
+      diagBox.classList.remove("hidden");
+      const toneBorder = latestDiag.tone === "rose"
+        ? "border-rose-500/45 bg-rose-950/35"
+        : latestDiag.tone === "amber"
+          ? "border-amber-500/45 bg-amber-950/35"
+          : "border-emerald-500/45 bg-emerald-950/30";
+      const toneText = latestDiag.tone === "rose" ? "text-rose-300" : latestDiag.tone === "amber" ? "text-amber-300" : "text-emerald-300";
+      diagBox.className = `p-3 sm:p-3.5 rounded-xl border text-xs space-y-1 ${toneBorder}`;
+      diagTitle.className = `font-extrabold ${toneText}`;
+      diagTitle.innerText = `${latestDiag.title} (${history[0].downloadMbps} Mbps • Ping ${history[0].pingMs} ms)`;
+      diagAdvice.innerText = latestDiag.advice;
+    }
+
+    const chronological = [...history].reverse();
+    const maxDl = Math.max(10, ...chronological.map(x => Number(x.downloadMbps || 0)));
+    const avgDl = Math.round(chronological.reduce((s, x) => s + Number(x.downloadMbps || 0), 0) / chronological.length);
+    const bestDl = Math.max(...chronological.map(x => Number(x.downloadMbps || 0)));
+    if (statsEl) statsEl.innerText = `Rata-rata ${avgDl} Mbps • Puncak ${bestDl} Mbps`;
+
+    barsEl.innerHTML = chronological.map(item => {
+      const dl = Number(item.downloadMbps || 0);
+      const pctHeight = Math.max(14, Math.min(100, Math.round((dl / maxDl) * 100)));
+      const tLabel = item.testedAt
+        ? new Date(item.testedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })
+        : "-";
+      const barTone = dl >= 20 ? "from-emerald-400 to-cyan-400" : dl >= 5 ? "from-amber-400 to-cyan-400" : "from-rose-500 to-amber-400";
+      return `
+        <div class="flex-1 min-w-[34px] flex flex-col items-center gap-1 text-center">
+          <span class="text-[9px] font-mono font-bold text-white">${dl}M</span>
+          <div class="w-full max-w-[26px] h-16 rounded-lg bg-slate-900 border border-slate-800 flex items-end overflow-hidden p-0.5">
+            <div class="w-full rounded bg-gradient-to-t ${barTone} transition-all" style="height: ${pctHeight}%"></div>
+          </div>
+          <span class="text-[9px] font-mono text-slate-400">${escapeHtml(tLabel)}</span>
+        </div>
+      `;
+    }).join("");
+  }
+
   const btnAccRunSpeedTest = document.getElementById("btnAccRunSpeedTest");
   if (btnAccRunSpeedTest) {
     btnAccRunSpeedTest.addEventListener("click", async () => {
@@ -2333,6 +2392,20 @@ document.addEventListener("DOMContentLoaded", () => {
           statusEl.innerText = `${quality} • Diukur pada ${new Date(res.testedAt).toLocaleTimeString("id-ID")}`;
         }
         attachedSpeedTest = res;
+        if (activeAccount?.ticketId) {
+          const saved = await saveCustomerSpeedTestHistory(
+            activeAccount.ticketId,
+            res,
+            activeAccount.speedTestHistory || []
+          );
+          if (saved?.speedTestHistory) {
+            activeAccount.speedTestHistory = saved.speedTestHistory;
+            const idx = allAccounts.findIndex(a => a.ticketId === activeAccount.ticketId);
+            if (idx !== -1) allAccounts[idx].speedTestHistory = saved.speedTestHistory;
+            try { localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts)); } catch {}
+          }
+          renderSpeedTestHistoryChart();
+        }
         showToast(`Tes selesai: ${res.downloadMbps} Mbps (Ping ${res.pingMs} ms)`, "success");
       } finally {
         btnAccRunSpeedTest.disabled = false;
@@ -2664,11 +2737,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
     renderProfileActivityLogSection();
 
-    // Render Info Kode Referral & Saldo Diskon (#7)
+    // Render Info Kode Referral & Saldo Diskon (#7) & Kartu Member Digital
     const refCode = getCustomerReferralCode(activeAccount);
     const refCredits = getCustomerReferralCredits(activeAccount, allTransactions);
     setEl("accReferralCodeText", refCode);
     setEl("accReferralCreditsText", `${formatRp(refCredits.remainingRp)} (${refCredits.remaining} Kupon)`);
+    setEl("memberCardName", activeAccount.fullName || "Pelanggan Ashtatic");
+    setEl("memberCardSubId", subId);
+    setEl("memberCardPackage", `${activeAccount.packageName || "WiFi AirPro"} (${activeAccount.packageSpeed || "150 Mbps"})`);
+    renderSpeedTestHistoryChart();
   }
 
   const btnProfToggleWifiPass = document.getElementById("btnProfToggleWifiPass");
@@ -2750,6 +2827,37 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     });
   }
+
+  function handleShareReferralWhatsApp() {
+    if (!activeAccount) return;
+    const code = getCustomerReferralCode(activeAccount);
+    const link = `${window.location.origin}/?ref=${encodeURIComponent(code)}`;
+    const text = `Hai! Yuk pasang WiFi AirPro tanpa kabel dari Ashtatic Internet Solution (Gratis instalasi + Bulan Pertama Gratis). Daftar lewat link saya dan gunakan kode ${code} ya: ${link}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
+  }
+
+  document.getElementById("btnShareReferralWa")?.addEventListener("click", handleShareReferralWhatsApp);
+  document.getElementById("btnShareReferralWaInline")?.addEventListener("click", handleShareReferralWhatsApp);
+  document.getElementById("btnDownloadMemberCard")?.addEventListener("click", () => {
+    if (!activeAccount) return;
+    const subId = activeAccount.subscriptionId || `ASH-SUB-${(activeAccount.ticketId || "").replace(/[^0-9]/g, "")}`;
+    const dur = calculateSubscriptionDuration(activeAccount.createdAt, activeAccount.ticketId);
+    const refCode = getCustomerReferralCode(activeAccount);
+    const ok = downloadCustomerMemberCardPng({
+      fullName: activeAccount.fullName || "Pelanggan Ashtatic",
+      subId,
+      packageName: activeAccount.packageName || "Paket WiFi AirPro",
+      packageSpeed: activeAccount.packageSpeed || "150 Mbps",
+      referralCode: refCode,
+      activeSinceReadable: dur.startReadable || "",
+      portalUrl: window.location.origin
+    });
+    if (ok) {
+      showToast("Kartu Member Digital PNG berhasil diunduh!", "success");
+    } else {
+      showToast("Gagal membuat Kartu Member. Coba segarkan halaman.", "error");
+    }
+  });
 
   // Modal Pengajuan Upgrade / Update Paket Mbps + Bonus Netflix + Add-on Tambahan (#7)
   const btnOpenUpgrade = document.getElementById("btnOpenUpgradePkg");

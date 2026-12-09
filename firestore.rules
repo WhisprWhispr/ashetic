@@ -111,9 +111,17 @@ service cloud.firestore {
                           'wifiSyncSource',
                           'wifiSubnet',
                           'pendingPackageChange',
+                          'speedTestHistory',
                           'activityLog',
                           'updatedAt'
                         ])
+                        && (
+                          !('speedTestHistory' in request.resource.data.diff(resource.data).affectedKeys())
+                          || (
+                            request.resource.data.speedTestHistory is list
+                            && request.resource.data.speedTestHistory.size() <= 15
+                          )
+                        )
                         && (
                           !('pendingPackageChange' in request.resource.data.diff(resource.data).affectedKeys())
                           || (

@@ -446,6 +446,166 @@ export function downloadWifiQrCardPng({ ssid = "Ashtatic-AirPro", password = "",
 }
 
 /**
+ * UNDUH KARTU MEMBER DIGITAL ASHTATIC (PNG HD) + QR REFERRAL / PORTAL
+ */
+export function downloadCustomerMemberCardPng({
+  fullName = "Pelanggan Ashtatic",
+  subId = "-",
+  packageName = "Paket WiFi AirPro",
+  packageSpeed = "150 Mbps",
+  referralCode = "",
+  activeSinceReadable = "",
+  portalUrl = "https://ashtatic.netlify.app"
+} = {}) {
+  if (typeof document === "undefined" || typeof window.QRCode === "undefined") return false;
+  const cleanOrigin = String(portalUrl || "https://ashtatic.netlify.app").replace(/\/+$/, "");
+  const qrTarget = referralCode ? `${cleanOrigin}/?ref=${encodeURIComponent(referralCode)}` : `${cleanOrigin}/akun`;
+
+  const temp = document.createElement("div");
+  temp.style.position = "fixed";
+  temp.style.left = "-9999px";
+  document.body.appendChild(temp);
+
+  try {
+    temp.innerHTML = "";
+    new window.QRCode(temp, {
+      text: qrTarget,
+      width: 190,
+      height: 190,
+      colorDark: "#040816",
+      colorLight: "#ffffff",
+      correctLevel: window.QRCode.CorrectLevel ? window.QRCode.CorrectLevel.M : 0
+    });
+  } catch {
+    temp.remove();
+    return false;
+  }
+
+  const qrCanvas = temp.querySelector("canvas");
+  const qrImg = temp.querySelector("img");
+  const card = document.createElement("canvas");
+  card.width = 960;
+  card.height = 560;
+  const ctx = card.getContext("2d");
+
+  const drawMemberCard = (qrSource) => {
+    const bgGrad = ctx.createLinearGradient(0, 0, card.width, card.height);
+    bgGrad.addColorStop(0, "#040816");
+    bgGrad.addColorStop(0.55, "#0a1738");
+    bgGrad.addColorStop(1, "#041b2d");
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, card.width, card.height);
+
+    // Border neon cyan + emerald
+    ctx.strokeStyle = "#00f0ff";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(18, 18, card.width - 36, card.height - 36);
+
+    // Header
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#00f0ff";
+    ctx.font = "bold 28px sans-serif";
+    ctx.fillText("ASHTATIC INTERNET SOLUTION", 52, 74);
+
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "16px sans-serif";
+    ctx.fillText("KARTU MEMBER RESMI • WIFI AIRPRO TANPA KABEL", 52, 102);
+
+    // Badge verified top-right inside card frame
+    ctx.fillStyle = "rgba(16, 185, 129, 0.2)";
+    ctx.fillRect(684, 48, 224, 40);
+    ctx.strokeStyle = "#10b981";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(684, 48, 224, 40);
+    ctx.fillStyle = "#34d399";
+    ctx.font = "bold 15px monospace";
+    ctx.textAlign = "center";
+    ctx.fillText("MEMBER AKTIF RESMI", 796, 74);
+
+    // Divider line
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.25)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(52, 126);
+    ctx.lineTo(card.width - 52, 126);
+    ctx.stroke();
+
+    // Customer details left column
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#64748b";
+    ctx.font = "bold 14px sans-serif";
+    ctx.fillText("NAMA PELANGGAN", 52, 174);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 32px sans-serif";
+    ctx.fillText(String(fullName || "Pelanggan").slice(0, 26), 52, 212);
+
+    ctx.fillStyle = "#64748b";
+    ctx.font = "bold 14px sans-serif";
+    ctx.fillText("ID LANGGANAN", 52, 264);
+    ctx.fillStyle = "#22d3ee";
+    ctx.font = "bold 24px monospace";
+    ctx.fillText(String(subId || "-"), 52, 296);
+
+    ctx.fillStyle = "#64748b";
+    ctx.font = "bold 14px sans-serif";
+    ctx.fillText("PAKET LAYANAN", 52, 346);
+    ctx.fillStyle = "#34d399";
+    ctx.font = "bold 22px sans-serif";
+    ctx.fillText(`${packageName} (${packageSpeed})`.slice(0, 34), 52, 378);
+
+    // Referral pill box
+    ctx.fillStyle = "rgba(6, 78, 59, 0.45)";
+    ctx.fillRect(52, 412, 560, 86);
+    ctx.strokeStyle = "rgba(16, 185, 129, 0.5)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(52, 412, 560, 86);
+    ctx.fillStyle = "#6ee7b7";
+    ctx.font = "bold 13px sans-serif";
+    ctx.fillText("KODE UNDANGAN / REFERRAL (DISKON RP 20.000)", 70, 442);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 26px monospace";
+    ctx.fillText(String(referralCode || subId), 70, 478);
+
+    // QR Code right side
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(684, 166, 224, 224);
+    if (qrSource) {
+      ctx.drawImage(qrSource, 701, 183, 190, 190);
+    }
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#bae6fd";
+    ctx.font = "bold 13px sans-serif";
+    ctx.fillText("Scan QR untuk Daftar / Cek Akun", 796, 420);
+
+    if (activeSinceReadable) {
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "13px monospace";
+      ctx.fillText(`Aktif sejak: ${activeSinceReadable}`, 796, 448);
+    }
+    ctx.fillStyle = "#38bdf8";
+    ctx.font = "bold 13px sans-serif";
+    ctx.fillText("ashtatic.netlify.app", 796, 482);
+
+    const a = document.createElement("a");
+    a.href = card.toDataURL("image/png");
+    a.download = `Kartu-Member-${String(subId || "Ashtatic").replace(/[^a-zA-Z0-9_-]/g, "_")}.png`;
+    a.click();
+    temp.remove();
+  };
+
+  if (qrCanvas) {
+    drawMemberCard(qrCanvas);
+  } else if (qrImg) {
+    qrImg.onload = () => drawMemberCard(qrImg);
+    if (qrImg.complete) drawMemberCard(qrImg);
+  } else {
+    temp.remove();
+    return false;
+  }
+  return true;
+}
+
+/**
  * ADMIN: KIRIM EMAIL NOTIFIKASI UPDATE KE PELANGGAN (REQUEST WIFI / LAPORAN / UPGRADE)
  */
 export async function notifyCustomerUpdateEmail(payload = {}, adminToken = "") {
@@ -3870,4 +4030,90 @@ export async function triggerCsWatchdog() {
   } catch {
     return null;
   }
+}
+
+/**
+ * DIAGNOSA KONEKSI & SIMPAN RIWAYAT SPEED TEST PELANGGAN (MAKS 12 ENTRI)
+ */
+export function evaluateSpeedDiagnostics(speedRes = {}, subscribedSpeedStr = "150 Mbps") {
+  const ping = Number(speedRes.pingMs || 0);
+  const jitter = Number(speedRes.jitterMs || 0);
+  const dl = Number(speedRes.downloadMbps || 0);
+  const pkgMatch = String(subscribedSpeedStr || "").match(/(\d+)/);
+  const pkgMbps = pkgMatch ? Number(pkgMatch[1]) : 150;
+
+  let tone = "emerald";
+  let title = "Koneksi Optimal & Stabil";
+  let advice = "Latensi rendah dan kecepatan unduh lancar untuk streaming HD/4K, rapat online, serta gaming.";
+
+  if (dl < 5 || ping > 120) {
+    tone = "rose";
+    title = "Koneksi Terdeteksi Lambat / Latensi Tinggi";
+    advice = "Coba dekatkan perangkat ke modem WiFi AirPro, hindari penghalang tembok tebal, atau restart modem 10 detik lalu uji ulang.";
+  } else if (dl < 20 || ping > 55 || jitter > 25) {
+    tone = "amber";
+    title = "Koneksi Normal (Bisa Dioptimalkan)";
+    advice = "Koneksi cukup stabil untuk pemakaian harian. Jika terasa tersendat saat ramai perangkat, pertimbangkan cek perangkat aktif di atas.";
+  }
+
+  return {
+    pingMs: ping,
+    jitterMs: jitter,
+    downloadMbps: dl,
+    packageTargetMbps: pkgMbps,
+    tone,
+    title,
+    advice,
+    testedAt: speedRes.testedAt || new Date().toISOString()
+  };
+}
+
+export async function saveCustomerSpeedTestHistory(ticketId, speedRes = {}, existingHistory = []) {
+  const cleanTicket = String(ticketId || "").trim().toUpperCase();
+  if (!cleanTicket) return { success: false, speedTestHistory: existingHistory };
+
+  const diag = evaluateSpeedDiagnostics(speedRes);
+  const entry = {
+    pingMs: diag.pingMs,
+    jitterMs: diag.jitterMs,
+    downloadMbps: diag.downloadMbps,
+    qualityTitle: diag.title,
+    testedAt: diag.testedAt
+  };
+  const nextHistory = [entry, ...(Array.isArray(existingHistory) ? existingHistory : [])].slice(0, 12);
+  const nowIso = new Date().toISOString();
+
+  let fsOk = false;
+  let srvOk = false;
+
+  if (isFirestoreAvailable && db) {
+    try {
+      await updateDoc(doc(db, "registrations", cleanTicket), {
+        speedTestHistory: nextHistory,
+        updatedAt: nowIso
+      });
+      fsOk = true;
+    } catch {}
+  }
+
+  try {
+    const res = await fetch("/api/account/speedtest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ticketId: cleanTicket, entry })
+    });
+    if (res.ok) srvOk = true;
+  } catch {}
+
+  if (fsOk || srvOk) {
+    appendCustomerActivityLog(cleanTicket, {
+      action: "speedtest_recorded",
+      label: "Tes Kecepatan & Diagnosa WiFi",
+      detail: `Download ${entry.downloadMbps} Mbps • Ping ${entry.pingMs} ms • Jitter ${entry.jitterMs} ms`,
+      actor: "Pelanggan",
+      timestamp: nowIso
+    });
+  }
+
+  return { success: fsOk || srvOk, entry, speedTestHistory: nextHistory };
 }

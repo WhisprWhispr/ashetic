@@ -2251,6 +2251,27 @@ app.post("/api/account/upgrade-package", async (req, res) => {
   }
 });
 
+app.post("/api/account/speedtest", async (req, res) => {
+  try {
+    const { ticketId, entry } = req.body || {};
+    const cleanTicket = String(ticketId || "").trim().toUpperCase();
+    if (!cleanTicket || !entry || typeof entry !== "object") {
+      return res.status(400).json({ success: false, message: "ticketId dan hasil speedtest wajib diisi." });
+    }
+    const list = await readRegistrations();
+    const idx = list.findIndex(r => String(r.ticketId || "").toUpperCase() === cleanTicket);
+    if (idx === -1) return res.status(404).json({ success: false, message: "Akun pelanggan tidak ditemukan." });
+    const prev = Array.isArray(list[idx].speedTestHistory) ? list[idx].speedTestHistory : [];
+    const next = [entry, ...prev].slice(0, 12);
+    list[idx].speedTestHistory = next;
+    list[idx].updatedAt = new Date().toISOString();
+    await saveRegistrations(list);
+    return res.json({ success: true, speedTestHistory: next });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 app.post("/api/account/update-email", async (req, res) => {
   try {
     const { ticketId, email, confirmOnly } = req.body || {};
