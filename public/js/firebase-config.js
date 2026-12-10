@@ -1970,7 +1970,7 @@ export async function getAdminPayments(adminToken = "") {
  * - Jatuh tempo setiap tanggal 15 bulan berjalan
  * - Jika melewati tanggal 15 dan belum dibayar, otomatis kena denda Rp 5.000
  */
-export function generateMonthlyBills(customer, transactions = [], now = new Date()) {
+export function generateMonthlyBills(customer, transactions = [], now = new Date(), options = {}) {
   if (!customer) return [];
 
   const MONTH_NAMES = [
@@ -2016,9 +2016,13 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
 
   // Pembayaran QRIS & penagihan bulanan dimulai pada Maret 2027 (2027-03)
   const qrisStatus = getQrisActivationStatus(now);
+  const netStatusOpt = options?.networkStatus || null;
   if (!qrisStatus.isActive) {
     const lockedNf = getNetflixChargeForMonth(customer, QRIS_ACTIVE_START_MONTH);
     const lockedExtra = getExtraAddonChargeForMonth(customer, QRIS_ACTIVE_START_MONTH);
+    const lockedGross = baseAmount + lockedNf.netflixAmount + lockedExtra.extraAddonAmount;
+    const lockedSla = evaluateSlaCompensationForMonth(customer, QRIS_ACTIVE_START_MONTH, netStatusOpt, now);
+    const lockedSlaDisc = lockedSla.eligible ? Math.min(lockedSla.amount, Math.max(0, lockedGross - 1000)) : 0;
     return [
       {
         billingMonth: QRIS_ACTIVE_START_MONTH,
@@ -2033,7 +2037,10 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
         extraAddonLabel: lockedExtra.extraAddonLabel,
         extraAddonStatusNote: lockedExtra.extraAddonStatusNote,
         lateFee: 0,
-        totalAmount: baseAmount + lockedNf.netflixAmount + lockedExtra.extraAddonAmount,
+        referralDiscount: 0,
+        slaCompensationDiscount: lockedSlaDisc,
+        slaCompensationReason: lockedSla.reason || "",
+        totalAmount: Math.max(0, lockedGross - lockedSlaDisc),
         isLate: false,
         isLockedBeforeLaunch: true,
         daysUntilActive: qrisStatus.daysUntilActive,
@@ -2159,6 +2166,7 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
     if (paidTx) {
       const paidLateFee = Number(paidTx.lateFee || 0);
       const paidRefDisc = Number(paidTx.referralDiscount || 0);
+      const paidSlaDisc = Number(paidTx.slaCompensationDiscount || 0);
       const isBundleMonth = Boolean(paidTx._isBundleMonth);
       const isFreePromoMonth = Boolean(paidTx._isFreePromoMonth);
       const paidNfAmt = isBundleMonth && paidTx._bundleIndex > 0 ? 0 : Number(paidTx.netflixAmount ?? nf.netflixAmount ?? 0);
@@ -2167,7 +2175,7 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
         ? 0
         : isBundleMonth
           ? (paidTx._bundleIndex === 0 ? Number(paidTx.amount || baseAmount) : Number(customer.basePackagePrice || customer.packagePrice || baseAmount))
-          : Number(paidTx.amount || Math.max(0, baseAmount + paidNfAmt + paidExAmt + paidLateFee - paidRefDisc));
+          : Number(paidTx.amount || Math.max(0, baseAmount + paidNfAmt + paidExAmt + paidLateFee - paidRefDisc - paidSlaDisc));
       return {
         billingMonth: ymKey,
         monthLabel,
@@ -2182,6 +2190,8 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
         extraAddonStatusNote: ex.extraAddonStatusNote || "",
         lateFee: isBundleMonth && paidTx._bundleIndex > 0 ? 0 : paidLateFee,
         referralDiscount: isBundleMonth && paidTx._bundleIndex > 0 ? 0 : paidRefDisc,
+        slaCompensationDiscount: isBundleMonth && paidTx._bundleIndex > 0 ? 0 : paidSlaDisc,
+        slaCompensationReason: paidTx.slaCompensationReason || "",
         totalAmount: paidTotal,
         isLate: isBundleMonth && paidTx._bundleIndex > 0 ? false : paidLateFee > 0,
         isBundleMonth,
@@ -2206,7 +2216,22 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
       referralDiscount = Math.min(REFERRAL_DISCOUNT_AMOUNT, grossSubtotal);
       availableRefCredits -= 1;
     }
-    const totalAmount = Math.max(0, grossSubtotal + lateFee - referralDiscount);
+
+    let slaCompensationDiscount = 0;
+    let slaCompensationReason = "";
+    if (pendingTx && Number(pendingTx.slaCompensationDiscount || 0) > 0) {
+      slaCompensationDiscount = Number(pendingTx.slaCompensationDiscount);
+      slaCompensationReason = pendingTx.slaCompensationReason || "Kompensasi Gangguan Massal SLA";
+    } else if (!pendingTx) {
+      const slaEval = evaluateSlaCompensationForMonth(customer, ymKey, netStatusOpt, now);
+      if (slaEval.eligible) {
+        const roomAfterRef = Math.max(0, grossSubtotal - referralDiscount - 1000);
+        slaCompensationDiscount = Math.min(slaEval.amount, roomAfterRef);
+        slaCompensationReason = slaEval.reason || "Kompensasi Gangguan Massal SLA";
+      }
+    }
+
+    const totalAmount = Math.max(0, grossSubtotal + lateFee - referralDiscount - slaCompensationDiscount);
 
     return {
       billingMonth: ymKey,
@@ -2222,6 +2247,8 @@ export function generateMonthlyBills(customer, transactions = [], now = new Date
       extraAddonStatusNote: ex.extraAddonStatusNote || "",
       lateFee,
       referralDiscount,
+      slaCompensationDiscount,
+      slaCompensationReason,
       totalAmount,
       isLate,
       isLateFeeCapped,
@@ -2914,7 +2941,11 @@ const DEFAULT_NET_STATUS = {
   title: "Semua Area Beroperasi Normal",
   area: "Seluruh Area Ashtatic",
   message: "Jaringan Wifi AirPro dalam kondisi optimal dan stabil.",
-  eta: ""
+  eta: "",
+  outageStartedAt: "",
+  outageEndedAt: "",
+  slaThresholdHours: 24,
+  slaCompensation: null
 };
 
 export async function getNetworkStatus() {
@@ -2935,13 +2966,33 @@ export async function getNetworkStatus() {
 }
 
 export async function saveNetworkStatus(statusObj, adminToken = "") {
+  const cleanStatus = ["normal", "maintenance", "outage"].includes(statusObj?.status) ? statusObj.status : "normal";
+  const nowIso = new Date().toISOString();
+  const slaCompRaw = statusObj?.slaCompensation;
+  const slaCompClean = slaCompRaw && slaCompRaw.enabled
+    ? {
+        enabled: true,
+        amount: SLA_COMPENSATION_AMOUNT,
+        area: String(slaCompRaw.area || statusObj?.area || "Seluruh Area"),
+        billingMonth: String(slaCompRaw.billingMonth || QRIS_ACTIVE_START_MONTH),
+        reason: String(slaCompRaw.reason || statusObj?.title || "Kompensasi Gangguan Massal SLA"),
+        grantedAt: slaCompRaw.grantedAt || nowIso
+      }
+    : (slaCompRaw && slaCompRaw.billingMonth ? { ...slaCompRaw, enabled: false } : null);
+
   const payload = {
-    status: ["normal", "maintenance", "outage"].includes(statusObj?.status) ? statusObj.status : "normal",
+    status: cleanStatus,
     title: String(statusObj?.title || "Informasi Jaringan"),
     area: String(statusObj?.area || "Seluruh Area"),
     message: String(statusObj?.message || ""),
     eta: String(statusObj?.eta || ""),
-    updatedAt: new Date().toISOString()
+    outageStartedAt: cleanStatus === "outage"
+      ? (statusObj?.outageStartedAt || nowIso)
+      : (cleanStatus === "normal" ? "" : (statusObj?.outageStartedAt || "")),
+    outageEndedAt: cleanStatus === "normal" ? nowIso : "",
+    slaThresholdHours: Math.max(1, Math.min(168, Number(statusObj?.slaThresholdHours || 24))),
+    slaCompensation: slaCompClean,
+    updatedAt: nowIso
   };
 
   let fsOk = false;
@@ -3012,6 +3063,7 @@ export function mountNetworkStatusBanner(containerId) {
         <div class="text-[10px] font-mono opacity-80 flex flex-wrap gap-3 pt-0.5">
           <span><i class="fa-solid fa-location-dot mr-1"></i>Area: ${esc(st.area || "Semua Area")}</span>
           ${st.eta ? `<span><i class="fa-regular fa-clock mr-1"></i>Estimasi Selesai: ${esc(st.eta)}</span>` : ""}
+          ${st?.slaCompensation?.enabled ? `<span class="text-emerald-300 font-bold"><i class="fa-solid fa-hand-holding-dollar mr-1"></i>Kompensasi SLA Rp 5.000 Aktif (${esc(st.slaCompensation.billingMonth || "-")})</span>` : ""}
         </div>
       </div>
     `;
@@ -4739,4 +4791,242 @@ export async function resolveCustomerTurboBoost(ticketId, nextStatus = "active",
     });
   }
   return { success: fsOk || srvOk, turboBoostRequest: nextTurbo };
+}
+
+// ============================================================================
+// FITUR #3 (BARU): MONITOR UPTIME / SLA HARIAN & KOMPENSASI GANGGUAN RP 5.000
+// ============================================================================
+
+export const SLA_COMPENSATION_AMOUNT = 5000;
+
+export function doesCustomerMatchNetworkArea(customer, targetArea = "") {
+  const areaClean = String(targetArea || "").trim().toLowerCase();
+  if (!areaClean || areaClean.includes("semua") || areaClean.includes("seluruh") || areaClean === "*") {
+    return true;
+  }
+  if (!customer) return false;
+  const custHay = `${customer.address || ""} ${customer.area || ""}`.toLowerCase();
+  const tokens = areaClean.split(/[\s,/•|-]+/).filter(t => t.length >= 3);
+  if (tokens.length === 0) return custHay.includes(areaClean);
+  return tokens.some(tok => custHay.includes(tok));
+}
+
+export function getDefaultSlaTargetMonth(now = new Date()) {
+  const curYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  return curYm < QRIS_ACTIVE_START_MONTH ? QRIS_ACTIVE_START_MONTH : curYm;
+}
+
+export function evaluateSlaCompensationForMonth(customer, ymKey, networkStatus = null, now = new Date()) {
+  if (!customer || !ymKey) return { eligible: false, amount: 0, reason: "" };
+
+  // 1. Cek kompensasi SLA tersimpan khusus pada akun pelanggan untuk bulan ini
+  const custMap = customer.slaCompensations && typeof customer.slaCompensations === "object"
+    ? customer.slaCompensations
+    : null;
+  if (custMap && custMap[ymKey] && Number(custMap[ymKey].amount || 0) > 0) {
+    return {
+      eligible: true,
+      amount: Math.min(SLA_COMPENSATION_AMOUNT, Number(custMap[ymKey].amount || SLA_COMPENSATION_AMOUNT)),
+      reason: String(custMap[ymKey].reason || "Kompensasi Gangguan Massal Pemancar (SLA)"),
+      source: "customer_grant"
+    };
+  }
+
+  // 2. Cek pengumuman Status Jaringan aktif dengan opsi Kompensasi Massal Rp 5.000
+  const netComp = networkStatus?.slaCompensation;
+  if (netComp && netComp.enabled && String(netComp.billingMonth || "") === String(ymKey)) {
+    if (doesCustomerMatchNetworkArea(customer, netComp.area || networkStatus?.area || "")) {
+      return {
+        eligible: true,
+        amount: SLA_COMPENSATION_AMOUNT,
+        reason: String(netComp.reason || "Kompensasi Gangguan Massal Pemancar (SLA Rp 5.000)"),
+        source: "network_policy"
+      };
+    }
+  }
+
+  // 3. Opsi Otomatis: bila status jaringan 'outage' berlangsung >= slaThresholdHours (default 24 jam)
+  if (
+    networkStatus &&
+    String(networkStatus.status || "").toLowerCase() === "outage" &&
+    networkStatus.outageStartedAt &&
+    doesCustomerMatchNetworkArea(customer, networkStatus.area || "")
+  ) {
+    const startMs = new Date(networkStatus.outageStartedAt).getTime();
+    const thresholdHours = Math.max(1, Number(networkStatus.slaThresholdHours || 24));
+    const targetMonth = String(netComp?.billingMonth || getDefaultSlaTargetMonth(now));
+    if (!Number.isNaN(startMs) && targetMonth === String(ymKey) && (now.getTime() - startMs) >= thresholdHours * 3600 * 1000) {
+      return {
+        eligible: true,
+        amount: SLA_COMPENSATION_AMOUNT,
+        reason: `Kompensasi Otomatis Gangguan > ${thresholdHours} Jam (SLA)`,
+        source: "auto_duration"
+      };
+    }
+  }
+
+  return { eligible: false, amount: 0, reason: "" };
+}
+
+export function computeCustomerSlaUptimeStats(customer, networkStatus = null, reports = [], now = new Date()) {
+  const history = Array.isArray(customer?.speedTestHistory) ? customer.speedTestHistory : [];
+  const totalTests = history.length;
+
+  let avgPingMs = 0;
+  let avgJitterMs = 0;
+  let avgDownloadMbps = 0;
+  let goodTests = 0;
+
+  if (totalTests > 0) {
+    avgPingMs = Math.round(history.reduce((s, x) => s + Number(x?.pingMs || 0), 0) / totalTests);
+    avgJitterMs = Math.round(history.reduce((s, x) => s + Number(x?.jitterMs || 0), 0) / totalTests);
+    avgDownloadMbps = Number(
+      (history.reduce((s, x) => s + Number(x?.downloadMbps || 0), 0) / totalTests).toFixed(1)
+    );
+    goodTests = history.filter(x => Number(x?.downloadMbps || 0) >= 5 && Number(x?.pingMs || 999) <= 120).length;
+  }
+
+  let outagePenaltyPct = 0;
+  let activeOutageHours = 0;
+  const stMode = String(networkStatus?.status || "normal").toLowerCase();
+  if ((stMode === "outage" || stMode === "maintenance") && doesCustomerMatchNetworkArea(customer, networkStatus?.area || "")) {
+    if (networkStatus?.outageStartedAt) {
+      const startMs = new Date(networkStatus.outageStartedAt).getTime();
+      if (!Number.isNaN(startMs)) {
+        activeOutageHours = Math.max(0, (now.getTime() - startMs) / (3600 * 1000));
+        // 720 jam dalam 1 bulan -> proporsi downtime
+        outagePenaltyPct = Math.min(15, (activeOutageHours / 720) * 100);
+      }
+    } else if (stMode === "outage") {
+      outagePenaltyPct = 1.5;
+    }
+  }
+
+  const openReportsCount = (Array.isArray(reports) ? reports : []).filter(r =>
+    ["menunggu", "pending", "proses"].includes(String(r?.status || "").toLowerCase()) &&
+    String(r?.category || "").toLowerCase() === "mati_los"
+  ).length;
+  const reportPenaltyPct = Math.min(5, openReportsCount * 1.2);
+
+  const testHealthRatio = totalTests > 0 ? (goodTests / totalTests) : 1;
+  const testPenaltyPct = totalTests > 0 ? Math.max(0, (1 - testHealthRatio) * 6) : 0;
+
+  const uptimePercent = Number(Math.max(80, Math.min(100, 100 - outagePenaltyPct - reportPenaltyPct - testPenaltyPct)).toFixed(2));
+  let slaTier = "Sangat Stabil (SLA Prima)";
+  let slaTone = "emerald";
+  if (uptimePercent < 95 || stMode === "outage") {
+    slaTone = "rose";
+    slaTier = stMode === "outage" ? "Gangguan Area Terdeteksi" : "Perlu Pengecekan Teknisi";
+  } else if (uptimePercent < 98.5) {
+    slaTone = "amber";
+    slaTier = "Stabil (Ada Fluktuasi Ringan)";
+  }
+
+  // Sampel harian (maks 7 titik terakhir berurutan lama -> baru)
+  const samples = [...history].slice(0, 7).reverse().map((item, idx) => {
+    const ping = Number(item?.pingMs || 0);
+    const dl = Number(item?.downloadMbps || 0);
+    const scorePct = Math.max(35, Math.min(100, Math.round((dl >= 15 ? 98 : dl >= 5 ? 88 : 65) - Math.max(0, (ping - 40) * 0.2))));
+    const dateLbl = item?.testedAt
+      ? new Date(item.testedAt).toLocaleDateString("id-ID", { day: "2-digit", month: "short" })
+      : `Tes ${idx + 1}`;
+    return {
+      dateLabel: dateLbl,
+      pingMs: ping,
+      jitterMs: Number(item?.jitterMs || 0),
+      downloadMbps: dl,
+      uptimeScorePct: scorePct
+    };
+  });
+
+  return {
+    uptimePercent,
+    slaTier,
+    slaTone,
+    totalTests,
+    avgPingMs,
+    avgJitterMs,
+    avgDownloadMbps,
+    activeOutageHours: Number(activeOutageHours.toFixed(1)),
+    samples
+  };
+}
+
+export async function grantMassOutageSlaCompensation({
+  area = "Seluruh Area",
+  billingMonth = "",
+  reason = "Kompensasi Gangguan Massal SLA",
+  registrations = []
+} = {}, adminToken = "") {
+  const targetYm = String(billingMonth || getDefaultSlaTargetMonth(new Date())).trim();
+  const nowIso = new Date().toISOString();
+  const targets = (Array.isArray(registrations) ? registrations : []).filter(cust => {
+    const st = String(cust?.status || "").toLowerCase();
+    const isCustActive = st === "selesai" || st === "aktif" || !st || st === "terverifikasi";
+    if (!isCustActive) return false;
+    if (!doesCustomerMatchNetworkArea(cust, area)) return false;
+    const existing = cust?.slaCompensations?.[targetYm];
+    return !existing || Number(existing.amount || 0) <= 0;
+  });
+
+  const grantEntry = {
+    amount: SLA_COMPENSATION_AMOUNT,
+    billingMonth: targetYm,
+    area: String(area || "Seluruh Area"),
+    reason: String(reason || "Kompensasi Gangguan Massal SLA"),
+    grantedAt: nowIso
+  };
+
+  let fsCount = 0;
+  const updatedTickets = [];
+  if (isFirestoreAvailable && db) {
+    for (const cust of targets) {
+      const cleanTicket = String(cust.ticketId || "").trim().toUpperCase();
+      if (!cleanTicket) continue;
+      const nextMap = { ...(cust.slaCompensations || {}), [targetYm]: grantEntry };
+      try {
+        await updateDoc(doc(db, "registrations", cleanTicket), {
+          slaCompensations: nextMap,
+          updatedAt: nowIso
+        });
+        cust.slaCompensations = nextMap;
+        fsCount += 1;
+        updatedTickets.push(cleanTicket);
+        appendCustomerActivityLog(cleanTicket, {
+          action: "sla_compensation_granted",
+          label: `Kompensasi Gangguan Massal -Rp 5.000 (${targetYm})`,
+          detail: grantEntry.reason,
+          actor: "Admin",
+          timestamp: nowIso
+        });
+      } catch {}
+    }
+  }
+
+  let srvOk = false;
+  try {
+    const res = await fetch("/api/admin/sla-compensation", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({
+        area,
+        billingMonth: targetYm,
+        reason: grantEntry.reason,
+        amount: SLA_COMPENSATION_AMOUNT,
+        grantedAt: nowIso
+      })
+    });
+    if (res.ok) srvOk = true;
+  } catch {}
+
+  return {
+    success: fsCount > 0 || srvOk || targets.length === 0,
+    grantedCount: fsCount || targets.length,
+    billingMonth: targetYm,
+    updatedTickets,
+    grantEntry
+  };
 }

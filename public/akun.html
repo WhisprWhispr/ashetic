@@ -737,6 +737,34 @@
             <p id="accSpeedDiagAdvice" class="text-[11px] text-slate-300 leading-relaxed">-</p>
           </div>
 
+          <!-- Ringkasan Monitor SLA & Uptime Bulanan Pelanggan -->
+          <div id="accSlaUptimeSummaryCard" class="p-3.5 rounded-xl bg-slate-950/90 border border-emerald-500/35 space-y-2.5 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="font-extrabold text-emerald-300 flex items-center gap-1.5">
+                <i class="fa-solid fa-heart-pulse"></i> Monitor Uptime &amp; SLA Bulanan
+              </span>
+              <span id="accSlaTierBadge" class="px-2.5 py-0.5 rounded-full bg-emerald-950 border border-emerald-500/40 text-emerald-300 font-bold text-[10px]">Sangat Stabil</span>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div class="p-2 rounded-lg bg-slate-900/90 border border-slate-800">
+                <span class="text-[10px] text-slate-400 block">SLA Uptime</span>
+                <strong id="accSlaUptimePct" class="text-sm font-black text-emerald-400 font-mono">100%</strong>
+              </div>
+              <div class="p-2 rounded-lg bg-slate-900/90 border border-slate-800">
+                <span class="text-[10px] text-slate-400 block">Rata-rata Ping</span>
+                <strong id="accSlaAvgPing" class="text-sm font-black text-cyan-300 font-mono">-</strong>
+              </div>
+              <div class="p-2 rounded-lg bg-slate-900/90 border border-slate-800">
+                <span class="text-[10px] text-slate-400 block">Rata-rata Jitter</span>
+                <strong id="accSlaAvgJitter" class="text-sm font-black text-white font-mono">-</strong>
+              </div>
+              <div class="p-2 rounded-lg bg-slate-900/90 border border-slate-800">
+                <span class="text-[10px] text-slate-400 block">Kompensasi SLA</span>
+                <strong id="accSlaCompStatus" class="text-xs font-black text-slate-300 font-mono">Normal</strong>
+              </div>
+            </div>
+          </div>
+
           <!-- Grafik Riwayat Speed Test (Maks 8 Tes Terakhir) -->
           <div id="accSpeedHistoryChartBox" class="pt-3 border-t border-slate-800/80 space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1174,6 +1202,10 @@
             <span>Diskon Referral (1x Pakai)</span>
             <span id="qrisRefDiscountAmount" class="font-mono font-bold">- Rp 20.000</span>
           </div>
+          <div id="qrisSlaCompRow" class="hidden flex items-center justify-between text-emerald-300">
+            <span id="qrisSlaCompLabel">Kompensasi Gangguan Massal (SLA)</span>
+            <span id="qrisSlaCompAmount" class="font-mono font-bold">- Rp 5.000</span>
+          </div>
           <div id="qrisVoucherRow" class="hidden flex items-center justify-between text-amber-300">
             <span id="qrisVoucherLabel">Voucher Promo</span>
             <span id="qrisVoucherAmount" class="font-mono font-bold">- Rp 0</span>
@@ -1370,6 +1402,10 @@
           <div id="rcpRefDiscountRow" class="hidden flex justify-between gap-2 text-emerald-700 font-bold">
             <span>Diskon Referral (1x Pakai)</span>
             <span id="rcpRefDiscount" class="font-mono">- Rp 20.000</span>
+          </div>
+          <div id="rcpSlaCompRow" class="hidden flex justify-between gap-2 text-emerald-700 font-bold">
+            <span>Kompensasi Gangguan (SLA)</span>
+            <span id="rcpSlaCompAmount" class="font-mono">- Rp 5.000</span>
           </div>
           <div class="flex justify-between gap-2">
             <span class="text-slate-500">Metode Bayar</span>

@@ -59,7 +59,11 @@ import {
   computeCustomerLoyaltyWallet,
   getMergedCustomerVouchers,
   redeemCustomerLoyaltyReward,
-  LOYALTY_REWARDS
+  LOYALTY_REWARDS,
+  getNetworkStatus,
+  subscribeNetworkStatus,
+  computeCustomerSlaUptimeStats,
+  SLA_COMPENSATION_AMOUNT
 } from "./firebase-config.js";
 import { showToast } from "./toast.js";
 
@@ -137,6 +141,9 @@ document.addEventListener("DOMContentLoaded", () => {
   let appliedVoucherCode = "";
   let unsubBroadcasts = null;
   let latestBroadcastList = [];
+  let latestNetworkStatus = null;
+  let unsubNetStatus = null;
+  let accReportsList = [];
 
   // Helpers
   const formatRp = (num) => `Rp ${Number(num || 0).toLocaleString("id-ID")}`;
@@ -629,11 +636,13 @@ document.addEventListener("DOMContentLoaded", () => {
       // Tetap lanjutkan pakai data cache jika jaringan sedang melambat
     }
 
-    const [txList, promoCfg, voucherList] = await Promise.all([
+    const [txList, promoCfg, voucherList, netStatusSnap] = await Promise.all([
       getPaymentHistory(activeAccount),
       getMultiMonthPromoConfig().catch(() => null),
-      getPromoVouchersConfig().catch(() => [])
+      getPromoVouchersConfig().catch(() => []),
+      getNetworkStatus().catch(() => null)
     ]);
+    if (netStatusSnap) latestNetworkStatus = netStatusSnap;
     allTransactions = (Array.isArray(txList) ? txList : []).filter(t => {
       const bm = String(t.billingMonth || "");
       const hasCoveredOfficial = Array.isArray(t.coveredBillingMonths) && t.coveredBillingMonths.some(m => String(m) >= "2027-03");
@@ -642,7 +651,21 @@ document.addEventListener("DOMContentLoaded", () => {
     currentMultiMonthPromo = promoCfg;
     adminBasePromoVouchers = Array.isArray(voucherList) ? voucherList : [];
     availablePromoVouchers = getMergedCustomerVouchers(adminBasePromoVouchers, activeAccount, allTransactions, new Date());
-    monthlyBills = generateMonthlyBills(activeAccount, allTransactions, new Date());
+    monthlyBills = generateMonthlyBills(activeAccount, allTransactions, new Date(), { networkStatus: latestNetworkStatus });
+
+    if (!unsubNetStatus) {
+      unsubNetStatus = subscribeNetworkStatus((st) => {
+        latestNetworkStatus = st;
+        if (activeAccount) {
+          monthlyBills = generateMonthlyBills(activeAccount, allTransactions, new Date(), { networkStatus: latestNetworkStatus });
+          renderKpiSummary();
+          renderMultiMonthPromoBanner();
+          renderCustomerVoucherBox();
+          renderMonthlyBills();
+          renderSpeedTestHistoryChart();
+        }
+      });
+    }
 
     // Otomatis isolir jika ada tagihan aktif yang melewati tanggal 27 (denda dihentikan)
     const past27Bill = monthlyBills.find(b => (b.status === "unpaid" || b.status === "pending") && !b.isLockedBeforeLaunch && b.shouldAutoIsolate);
@@ -947,6 +970,11 @@ document.addEventListener("DOMContentLoaded", () => {
                 <span>Diskon Referral (1x Pakai)</span>
                 <span class="font-mono">- ${formatRp(bill.referralDiscount)}</span>
               </div>` : ""}
+              ${Number(bill.slaCompensationDiscount || 0) > 0 ? `
+              <div class="flex justify-between text-emerald-300 font-bold">
+                <span title="${escapeHtml(bill.slaCompensationReason || "Kompensasi Gangguan Massal SLA")}">Kompensasi Gangguan Massal (SLA)</span>
+                <span class="font-mono">- ${formatRp(bill.slaCompensationDiscount)}</span>
+              </div>` : ""}
               <div class="pt-1.5 border-t border-slate-800 flex justify-between items-center">
                 <span class="font-bold text-slate-200">Total Tagihan</span>
                 <span class="text-base font-black font-mono ${isPaid ? "text-emerald-400" : isLate ? "text-rose-400" : "text-cyan-400"}">${formatRp(bill.totalAmount)}</span>
@@ -1003,6 +1031,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (Number(bill.extraAddonAmount || 0) > 0) lines.push(`- ${bill.extraAddonLabel || "Add-on Tambahan"}: +${formatRp(bill.extraAddonAmount)}`);
     if (Number(bill.lateFee || 0) > 0) lines.push(`- Denda Telat: +${formatRp(bill.lateFee)}`);
     if (Number(bill.referralDiscount || 0) > 0) lines.push(`- Diskon Referral (1x): -${formatRp(bill.referralDiscount)}`);
+    if (Number(bill.slaCompensationDiscount || 0) > 0) lines.push(`- Kompensasi Gangguan Massal (SLA): -${formatRp(bill.slaCompensationDiscount)}`);
     lines.push(`Total Tagihan: ${formatRp(bill.totalAmount)}`);
     lines.push(`Bayar / Cek di: ${shareUrl}`);
 
@@ -1306,6 +1335,8 @@ document.addEventListener("DOMContentLoaded", () => {
       extraAddonLabel: bill.extraAddonLabel || "",
       lateFee: bill.lateFee,
       referralDiscount: bill.referralDiscount || 0,
+      slaCompensationDiscount: bill.slaCompensationDiscount || 0,
+      slaCompensationReason: bill.slaCompensationReason || "",
       voucherCode: appliedVoucherTag,
       voucherDiscount: appliedVoucherDisc,
       totalAmount: finalPayAmount,
@@ -1359,6 +1390,8 @@ document.addEventListener("DOMContentLoaded", () => {
         extraAddonLabel: bill.extraAddonLabel || "",
         lateFee: bill.lateFee,
         referralDiscount: bill.referralDiscount || 0,
+        slaCompensationDiscount: bill.slaCompensationDiscount || 0,
+        slaCompensationReason: bill.slaCompensationReason || "",
         voucherCode: appliedVoucherTag,
         voucherDiscount: appliedVoucherDisc,
         amount: finalPayAmount,
@@ -1414,6 +1447,8 @@ document.addEventListener("DOMContentLoaded", () => {
       extraAddonLabel: tx.extraAddonLabel || "",
       lateFee: tx.lateFee || 0,
       referralDiscount: tx.referralDiscount || 0,
+      slaCompensationDiscount: tx.slaCompensationDiscount || 0,
+      slaCompensationReason: tx.slaCompensationReason || "",
       voucherCode: tx.voucherCode || "",
       voucherDiscount: tx.voucherDiscount || 0,
       totalAmount: tx.amount,
@@ -1430,7 +1465,7 @@ document.addEventListener("DOMContentLoaded", () => {
     startQrisPollingAndCountdown(tx);
   }
 
-  function openQrisModalShell({ referenceId, monthLabel, baseAmount, netflixAmount = 0, netflixLabel = "", extraAddonAmount = 0, extraAddonLabel = "", lateFee, referralDiscount = 0, voucherCode = "", voucherDiscount = 0, totalAmount, isLoading }) {
+  function openQrisModalShell({ referenceId, monthLabel, baseAmount, netflixAmount = 0, netflixLabel = "", extraAddonAmount = 0, extraAddonLabel = "", lateFee, referralDiscount = 0, slaCompensationDiscount = 0, slaCompensationReason = "", voucherCode = "", voucherDiscount = 0, totalAmount, isLoading }) {
     stopPaymentTimers();
 
     document.getElementById("qrisPeriodLabel").innerText = monthLabel;
@@ -1481,6 +1516,19 @@ document.addEventListener("DOMContentLoaded", () => {
         refDiscEl.innerText = `- ${formatRp(referralDiscount)}`;
       } else {
         refDiscRow.classList.add("hidden");
+      }
+    }
+
+    const slaRow = document.getElementById("qrisSlaCompRow");
+    const slaLbl = document.getElementById("qrisSlaCompLabel");
+    const slaAmt = document.getElementById("qrisSlaCompAmount");
+    if (slaRow && slaAmt) {
+      if (Number(slaCompensationDiscount) > 0) {
+        slaRow.classList.remove("hidden");
+        if (slaLbl) slaLbl.innerText = slaCompensationReason || "Kompensasi Gangguan Massal (SLA)";
+        slaAmt.innerText = `- ${formatRp(slaCompensationDiscount)}`;
+      } else {
+        slaRow.classList.add("hidden");
       }
     }
 
@@ -1818,6 +1866,17 @@ document.addEventListener("DOMContentLoaded", () => {
         refDiscRow.classList.add("hidden");
       }
     }
+    const rcpSlaRow = document.getElementById("rcpSlaCompRow");
+    const rcpSlaEl = document.getElementById("rcpSlaCompAmount");
+    if (rcpSlaRow && rcpSlaEl) {
+      const slaDisc = Number(tx.slaCompensationDiscount || 0);
+      if (slaDisc > 0) {
+        rcpSlaRow.classList.remove("hidden");
+        rcpSlaEl.innerText = `- ${formatRp(slaDisc)}`;
+      } else {
+        rcpSlaRow.classList.add("hidden");
+      }
+    }
     const methodEl = document.getElementById("rcpMethod");
     if (methodEl) methodEl.innerText = cleanMethodLabel(tx.paymentMethod);
 
@@ -2100,6 +2159,8 @@ document.addEventListener("DOMContentLoaded", () => {
       const queryKey = activeAccount.subscriptionId || activeAccount.ticketId || activeAccount.phone;
       const res = await getReportsBySubscription(queryKey);
       const reports = (res && Array.isArray(res.data)) ? res.data : [];
+      accReportsList = reports;
+      renderSpeedTestHistoryChart();
 
       if (badgeEl) badgeEl.innerText = reports.length;
 
@@ -2346,6 +2407,38 @@ document.addEventListener("DOMContentLoaded", () => {
     const diagBox = document.getElementById("accSpeedDiagBox");
     const diagTitle = document.getElementById("accSpeedDiagTitle");
     const diagAdvice = document.getElementById("accSpeedDiagAdvice");
+
+    // Update SLA Uptime & Kompensasi Card
+    const slaStats = computeCustomerSlaUptimeStats(activeAccount, latestNetworkStatus, accReportsList || [], new Date());
+    const slaPctEl = document.getElementById("accSlaUptimePct");
+    const slaTierEl = document.getElementById("accSlaTierBadge");
+    const slaPingEl = document.getElementById("accSlaAvgPing");
+    const slaJitterEl = document.getElementById("accSlaAvgJitter");
+    const slaCompEl = document.getElementById("accSlaCompStatus");
+    if (slaPctEl) slaPctEl.innerText = `${slaStats.uptimePercent}%`;
+    if (slaTierEl) {
+      slaTierEl.innerText = slaStats.slaTier;
+      slaTierEl.className = `px-2.5 py-0.5 rounded-full font-bold text-[10px] border ${
+        slaStats.slaTone === "rose"
+          ? "bg-rose-950 border-rose-500/40 text-rose-300"
+          : slaStats.slaTone === "amber"
+            ? "bg-amber-950 border-amber-500/40 text-amber-300"
+            : "bg-emerald-950 border-emerald-500/40 text-emerald-300"
+      }`;
+    }
+    if (slaPingEl) slaPingEl.innerText = slaStats.avgPingMs > 0 ? `${slaStats.avgPingMs} ms` : "-";
+    if (slaJitterEl) slaJitterEl.innerText = slaStats.avgJitterMs > 0 ? `${slaStats.avgJitterMs} ms` : "-";
+    if (slaCompEl) {
+      const compBill = monthlyBills.find(b => Number(b.slaCompensationDiscount || 0) > 0);
+      if (compBill) {
+        slaCompEl.innerText = `-Rp 5rb (${compBill.billingMonth})`;
+        slaCompEl.className = "text-xs font-black text-emerald-400 font-mono";
+      } else {
+        slaCompEl.innerText = "Normal (Rp 0)";
+        slaCompEl.className = "text-xs font-black text-slate-300 font-mono";
+      }
+    }
+
     if (!barsEl) return;
 
     const history = Array.isArray(activeAccount?.speedTestHistory) ? activeAccount.speedTestHistory.slice(0, 8) : [];

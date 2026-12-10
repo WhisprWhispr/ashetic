@@ -52,7 +52,12 @@ import {
   doesBroadcastMatchCustomer,
   sendBroadcastEmailNotification,
   resolveCustomerTurboBoost,
-  computeCustomerLoyaltyWallet
+  computeCustomerLoyaltyWallet,
+  SLA_COMPENSATION_AMOUNT,
+  getDefaultSlaTargetMonth,
+  doesCustomerMatchNetworkArea,
+  grantMassOutageSlaCompensation,
+  computeCustomerSlaUptimeStats
 } from "./firebase-config.js";
 import { showToast, showCustomConfirm } from "./toast.js";
 
@@ -2701,6 +2706,7 @@ function renderAdminPaymentsTable() {
 // ========================================================
 let adminCoverageList = [];
 let adminBroadcastList = [];
+let currentAdminNetworkStatus = null;
 
 function getRecentStoppedAddonEvents(daysWindow = 7) {
   const cutoff = Date.now() - Math.max(1, daysWindow) * 24 * 60 * 60 * 1000;
@@ -2852,22 +2858,87 @@ function setupAdminOperationsEvents() {
     });
   }
 
+  const refreshOpsSlaMatchPreview = () => {
+    const prevEl = document.getElementById("opsNetSlaMatchPreview");
+    if (!prevEl) return;
+    const areaVal = document.getElementById("opsNetArea")?.value?.trim() || "Seluruh Area";
+    const ymVal = document.getElementById("opsNetSlaCompMonth")?.value || getDefaultSlaTargetMonth(new Date());
+    const matchedCount = adminRegistrations.filter(c => doesCustomerMatchNetworkArea(c, areaVal)).length;
+    const alreadyCount = adminRegistrations.filter(c => Boolean(c?.slaCompensations?.[ymVal])).length;
+    prevEl.innerText = `Area "${areaVal}" cocok dengan ${matchedCount} pelanggan • Sudah menerima kupon Rp 5.000 (${ymVal}): ${alreadyCount} akun`;
+  };
+  document.getElementById("opsNetArea")?.addEventListener("input", refreshOpsSlaMatchPreview);
+  document.getElementById("opsNetSlaCompMonth")?.addEventListener("change", refreshOpsSlaMatchPreview);
+
   if (netForm) {
     netForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const token = await getAdminAuthToken();
+      const cleanStatus = document.getElementById("opsNetStatusSelect")?.value || "normal";
+      const area = document.getElementById("opsNetArea")?.value?.trim() || "Seluruh Area";
+      const title = document.getElementById("opsNetTitle")?.value?.trim() || "Informasi Status Jaringan";
+      const eta = document.getElementById("opsNetEta")?.value?.trim() || "";
+      const message = document.getElementById("opsNetMessage")?.value?.trim() || "";
+      const compEnabled = Boolean(document.getElementById("opsNetSlaCompEnabled")?.checked);
+      const compMonth = document.getElementById("opsNetSlaCompMonth")?.value || getDefaultSlaTargetMonth(new Date());
+      const thresholdHours = Math.max(1, Math.min(168, Number(document.getElementById("opsNetSlaThresholdHours")?.value || 24)));
+
+      const prevOutageStart = currentAdminNetworkStatus?.status === "outage" ? currentAdminNetworkStatus.outageStartedAt : "";
+      const nowIso = new Date().toISOString();
       const payload = {
-        status: document.getElementById("opsNetStatusSelect")?.value || "normal",
-        area: document.getElementById("opsNetArea")?.value?.trim() || "Seluruh Area",
-        title: document.getElementById("opsNetTitle")?.value?.trim() || "Informasi Status Jaringan",
-        eta: document.getElementById("opsNetEta")?.value?.trim() || "",
-        message: document.getElementById("opsNetMessage")?.value?.trim() || ""
+        status: cleanStatus,
+        area,
+        title,
+        eta,
+        message,
+        outageStartedAt: cleanStatus === "outage" ? (prevOutageStart || nowIso) : "",
+        slaThresholdHours: thresholdHours,
+        slaCompensation: compEnabled
+          ? {
+              enabled: true,
+              amount: SLA_COMPENSATION_AMOUNT,
+              area,
+              billingMonth: compMonth,
+              reason: title || `Kompensasi Gangguan Massal SLA (${area})`,
+              grantedAt: nowIso
+            }
+          : null
       };
-      const res = await saveNetworkStatus(payload, token);
-      if (res.success) {
-        showToast("Status jaringan berhasil dipublikasikan ke halaman pelanggan!", "success");
-      } else {
-        showToast("Gagal memperbarui status jaringan.", "error");
+
+      const btnPub = document.getElementById("btnPublishNetworkStatus");
+      const origPub = btnPub ? btnPub.innerHTML : "";
+      if (btnPub) {
+        btnPub.disabled = true;
+        btnPub.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Memproses...`;
+      }
+
+      try {
+        const res = await saveNetworkStatus(payload, token);
+        let compToast = "";
+        if (res.success) {
+          currentAdminNetworkStatus = res.data;
+          if (compEnabled) {
+            const grantRes = await grantMassOutageSlaCompensation({
+              area,
+              billingMonth: compMonth,
+              reason: `Kompensasi Gangguan Massal SLA: ${title || area}`,
+              registrations: adminRegistrations
+            }, token);
+            if (grantRes.success) {
+              compToast = ` + Kompensasi Rp 5.000 otomatis diberikan ke ${grantRes.grantedCount} pelanggan (${compMonth}).`;
+            }
+          }
+          renderOpsSlaMonitorSummary(currentAdminNetworkStatus);
+          refreshOpsSlaMatchPreview();
+          showToast(`Status jaringan berhasil dipublikasikan!${compToast}`, "success", 4500);
+        } else {
+          showToast("Gagal memperbarui status jaringan.", "error");
+        }
+      } finally {
+        if (btnPub) {
+          btnPub.disabled = false;
+          btnPub.innerHTML = origPub;
+        }
       }
     });
   }
@@ -3130,17 +3201,36 @@ function renderOpsVouchersList() {
 
 async function loadOperationsModalData() {
   const net = await getNetworkStatus();
+  currentAdminNetworkStatus = net;
   const sel = document.getElementById("opsNetStatusSelect");
   const area = document.getElementById("opsNetArea");
   const title = document.getElementById("opsNetTitle");
   const eta = document.getElementById("opsNetEta");
   const msg = document.getElementById("opsNetMessage");
+  const compEnabledEl = document.getElementById("opsNetSlaCompEnabled");
+  const compMonthEl = document.getElementById("opsNetSlaCompMonth");
+  const thresholdEl = document.getElementById("opsNetSlaThresholdHours");
+  const durBadge = document.getElementById("opsNetDurationBadge");
 
   if (sel) sel.value = net.status || "normal";
   if (area) area.value = net.area || "";
   if (title) title.value = net.title || "";
   if (eta) eta.value = net.eta || "";
   if (msg) msg.value = net.message || "";
+  if (compEnabledEl) compEnabledEl.checked = Boolean(net?.slaCompensation?.enabled);
+  if (compMonthEl) compMonthEl.value = net?.slaCompensation?.billingMonth || getDefaultSlaTargetMonth(new Date());
+  if (thresholdEl) thresholdEl.value = Number(net?.slaThresholdHours || 24);
+  if (durBadge) {
+    if (net.status === "outage" && net.outageStartedAt) {
+      const hrs = Math.max(0, ((Date.now() - new Date(net.outageStartedAt).getTime()) / 3600000)).toFixed(1);
+      durBadge.innerText = `Gangguan Berjalan: ${hrs} Jam`;
+      durBadge.classList.remove("hidden");
+    } else {
+      durBadge.classList.add("hidden");
+    }
+  }
+  if (area) area.dispatchEvent(new Event("input"));
+  renderOpsSlaMonitorSummary(net);
 
   adminCoverageList = await getCoverageAreas();
   adminVouchersList = await getPromoVouchersConfig();
@@ -3606,6 +3696,74 @@ function renderOpsBroadcastList() {
       showToast("Broadcast dihapus.", "info");
     });
   });
+}
+
+function renderOpsSlaMonitorSummary(netStatus = null) {
+  const el = document.getElementById("opsSlaMonitorBox");
+  if (!el) return;
+  const activeCusts = adminRegistrations.filter(c => ["selesai", "aktif", "terverifikasi"].includes(String(c.status || "").toLowerCase()));
+  const slaEntries = activeCusts.map(cust => ({
+    cust,
+    sla: computeCustomerSlaUptimeStats(cust, netStatus, [])
+  }));
+
+  const tested = slaEntries.filter(x => x.sla.totalTests > 0);
+  const avgUptime = slaEntries.length > 0
+    ? (slaEntries.reduce((s, x) => s + x.sla.uptimePercent, 0) / slaEntries.length).toFixed(2)
+    : "100.00";
+  const avgPing = tested.length > 0
+    ? Math.round(tested.reduce((s, x) => s + x.sla.avgPingMs, 0) / tested.length)
+    : 0;
+  const avgDl = tested.length > 0
+    ? (tested.reduce((s, x) => s + x.sla.avgDownloadMbps, 0) / tested.length).toFixed(1)
+    : "0";
+  const compCount = adminRegistrations.reduce((sum, c) => {
+    const map = c?.slaCompensations && typeof c.slaCompensations === "object" ? Object.keys(c.slaCompensations).length : 0;
+    return sum + map;
+  }, 0);
+
+  el.innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="font-extrabold text-cyan-300 text-xs sm:text-sm flex items-center gap-1.5">
+        <i class="fa-solid fa-heart-pulse"></i> Monitor SLA &amp; Uptime Pelanggan Global
+      </span>
+      <span class="px-2.5 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold">Avg Uptime ${avgUptime}%</span>
+    </div>
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+      <div class="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800">
+        <span class="text-[10px] text-slate-400 block">Rata-rata SLA Uptime</span>
+        <strong class="text-sm font-black text-emerald-400 font-mono">${avgUptime}%</strong>
+      </div>
+      <div class="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800">
+        <span class="text-[10px] text-slate-400 block">Rata-rata Ping Jaringan</span>
+        <strong class="text-sm font-black text-cyan-300 font-mono">${avgPing > 0 ? `${avgPing} ms` : "-"}</strong>
+      </div>
+      <div class="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800">
+        <span class="text-[10px] text-slate-400 block">Rata-rata Speed Terukur</span>
+        <strong class="text-sm font-black text-white font-mono">${Number(avgDl) > 0 ? `${avgDl} Mbps` : "-"}</strong>
+      </div>
+      <div class="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800">
+        <span class="text-[10px] text-slate-400 block">Kupon Kompensasi Rp 5rb</span>
+        <strong class="text-sm font-black text-amber-300 font-mono">${compCount} Diterbitkan</strong>
+      </div>
+    </div>
+    ${tested.length > 0 ? `
+      <div class="space-y-1.5 pt-1">
+        <div class="text-[11px] font-bold text-slate-300">Sampel Kualitas Pelanggan Terbaru:</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          ${tested.slice(0, 4).map(({ cust, sla }) => `
+            <div class="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="font-bold text-white truncate">${cust.fullName}</div>
+                <div class="text-[10px] font-mono text-slate-400 truncate">${sla.avgDownloadMbps} Mbps • Ping ${sla.avgPingMs} ms</div>
+              </div>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold shrink-0 ${sla.slaTone === "rose" ? "bg-rose-950 text-rose-300" : sla.slaTone === "amber" ? "bg-amber-950 text-amber-300" : "bg-emerald-950 text-emerald-300"}">${sla.uptimePercent}%</span>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    ` : `<div class="text-[11px] text-slate-400 italic">Pelanggan dapat mengukur stabilitas harian dari menu Kelola WiFi -> Speed Test &amp; SLA Monitor.</div>`}
+  `;
 }
 
 // ============================================================================

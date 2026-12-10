@@ -2051,18 +2051,59 @@ app.get("/api/network-status", async (req, res) => {
 
 app.post("/api/admin/network-status", verifyAdmin, async (req, res) => {
   try {
-    const { status, title, area, message, eta } = req.body || {};
+    const { status, title, area, message, eta, outageStartedAt, outageEndedAt, slaThresholdHours, slaCompensation } = req.body || {};
+    const cleanStatus = ["normal", "maintenance", "outage"].includes(status) ? status : "normal";
+    const nowIso = new Date().toISOString();
     const payload = {
-      status: ["normal", "maintenance", "outage"].includes(status) ? status : "normal",
+      status: cleanStatus,
       title: String(title || "Info Status Jaringan"),
       area: String(area || "Seluruh Area"),
       message: String(message || ""),
       eta: String(eta || ""),
-      updatedAt: new Date().toISOString()
+      outageStartedAt: outageStartedAt || (cleanStatus === "outage" ? nowIso : ""),
+      outageEndedAt: outageEndedAt || (cleanStatus === "normal" ? nowIso : ""),
+      slaThresholdHours: Math.max(1, Math.min(168, Number(slaThresholdHours || 24))),
+      slaCompensation: slaCompensation || null,
+      updatedAt: nowIso
     };
     await fs.mkdir(path.dirname(NETWORK_STATUS_FILE), { recursive: true });
     await fs.writeFile(NETWORK_STATUS_FILE, JSON.stringify(payload, null, 2), "utf-8");
     return res.json({ success: true, data: payload });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post("/api/admin/sla-compensation", verifyAdmin, async (req, res) => {
+  try {
+    const { area = "Seluruh Area", billingMonth, reason = "Kompensasi Gangguan Massal SLA", amount = 5000, grantedAt } = req.body || {};
+    if (!billingMonth) return res.status(400).json({ success: false, message: "billingMonth wajib diisi." });
+    const list = await readRegistrations();
+    const nowIso = grantedAt || new Date().toISOString();
+    const cleanArea = String(area || "").trim().toLowerCase();
+    const areaTokens = cleanArea.split(/[\s,/•|-]+/).filter(t => t.length >= 3);
+    let updatedCount = 0;
+
+    list.forEach((cust) => {
+      const custHay = `${cust.address || ""} ${cust.area || ""}`.toLowerCase();
+      const matchesArea = !cleanArea || cleanArea.includes("semua") || cleanArea.includes("seluruh") || (areaTokens.length > 0 ? areaTokens.some(t => custHay.includes(t)) : custHay.includes(cleanArea));
+      if (!matchesArea) return;
+      if (!cust.slaCompensations || typeof cust.slaCompensations !== "object") cust.slaCompensations = {};
+      if (!cust.slaCompensations[billingMonth]) {
+        cust.slaCompensations[billingMonth] = {
+          amount: Number(amount || 5000),
+          billingMonth,
+          area: String(area || "Seluruh Area"),
+          reason: String(reason || "Kompensasi Gangguan Massal SLA"),
+          grantedAt: nowIso
+        };
+        cust.updatedAt = nowIso;
+        updatedCount += 1;
+      }
+    });
+
+    await saveRegistrations(list);
+    return res.json({ success: true, updatedCount, billingMonth });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
