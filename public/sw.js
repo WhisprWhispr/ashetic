@@ -1,4 +1,4 @@
-const CACHE_NAME = "ashtatic-app-shell-v1";
+const CACHE_NAME = "ashtatic-app-shell-v2";
 const SHELL_ASSETS = [
   "/",
   "/akun",
@@ -47,5 +47,22 @@ self.addEventListener("fetch", (event) => {
         return res;
       })
       .catch(() => caches.match(req))
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetPath = event.notification?.data?.url || "/akun";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientsList) => {
+      for (const client of clientsList) {
+        if (client.url.includes("/akun") && "focus" in client) {
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetPath);
+      }
+    })
   );
 });

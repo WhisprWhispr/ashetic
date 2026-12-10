@@ -43,7 +43,16 @@ import {
   endCsConversation,
   triggerCsWatchdog,
   CS_TWO_MINUTE_MS,
-  CS_FIVE_MINUTE_MS
+  CS_FIVE_MINUTE_MS,
+  parseCoordinatesString,
+  buildTechnicianMapsRouteUrl,
+  evaluateGpsCoverage,
+  getBroadcastAnnouncements,
+  saveBroadcastAnnouncements,
+  doesBroadcastMatchCustomer,
+  sendBroadcastEmailNotification,
+  resolveCustomerTurboBoost,
+  computeCustomerLoyaltyWallet
 } from "./firebase-config.js";
 import { showToast, showCustomConfirm } from "./toast.js";
 
@@ -352,6 +361,8 @@ function renderTable() {
       `\nAda yang dapat kami bantu lebih lanjut?`
     );
 
+    const routeUrl = buildTechnicianMapsRouteUrl(item.coordinates, item.address);
+
     // Desktop Table Row (7 columns matching admin.html thead)
     desktopHtml += `
       <tr class="border-b border-slate-800/80 hover:bg-slate-900/60 transition align-top">
@@ -366,6 +377,7 @@ function renderTable() {
           <div class="text-[11px] text-slate-300/90 truncate mt-0.5" title="${item.address || '-'}">
             <i class="fa-solid fa-location-dot text-[10px] text-cyan-400 mr-1"></i>${item.address || '-'}
           </div>
+          ${routeUrl ? `<a href="${routeUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded bg-emerald-950/75 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold transition"><i class="fa-solid fa-diamond-turn-right text-[9px]"></i> Rute Maps</a>` : ''}
         </td>
         <td class="px-3.5 py-3 whitespace-nowrap">
           <a href="https://wa.me/${waPhone}?text=${waMessage}" target="_blank" class="inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 font-semibold bg-emerald-950/40 px-2.5 py-1 rounded-lg border border-emerald-500/30">
@@ -448,9 +460,12 @@ function renderTable() {
               <span class="text-slate-400 shrink-0">PIN Akun:</span>
               <span class="font-mono font-bold ${item.accountPin ? "text-amber-300" : "text-slate-500"} text-right">${item.accountPin || "Belum dibuat"}</span>
             </div>
-            <div class="text-slate-300 text-[11px] flex items-start gap-1.5 leading-snug min-w-0">
-              <i class="fa-solid fa-location-dot text-[11px] text-cyan-400 mt-0.5 shrink-0"></i>
-              <span class="break-words min-w-0 line-clamp-2">${item.address || '-'}</span>
+            <div class="text-slate-300 text-[11px] flex items-start justify-between gap-2 leading-snug min-w-0">
+              <div class="flex items-start gap-1.5 min-w-0">
+                <i class="fa-solid fa-location-dot text-[11px] text-cyan-400 mt-0.5 shrink-0"></i>
+                <span class="break-words min-w-0 line-clamp-2">${item.address || '-'}</span>
+              </div>
+              ${routeUrl ? `<a href="${routeUrl}" target="_blank" rel="noopener noreferrer" class="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold"><i class="fa-solid fa-diamond-turn-right text-[9px]"></i> Rute</a>` : ''}
             </div>
           </div>
 
@@ -610,6 +625,28 @@ function showDetailModal(item) {
   document.getElementById("modalDetPackage").innerText = `${item.packageName} (${item.packageSpeed}) - Rp ${(item.packagePrice || 0).toLocaleString('id-ID')}/bln${nfDetail}`;
   document.getElementById("modalDetAddress").innerText = item.address;
   document.getElementById("modalDetCoords").innerText = item.coordinates || "Tidak disertakan";
+  const detRouteBtn = document.getElementById("btnModalDetMapsRoute");
+  const detBtsEl = document.getElementById("modalDetBtsDistance");
+  const detRouteUrl = buildTechnicianMapsRouteUrl(item.coordinates, item.address);
+  if (detRouteBtn) {
+    if (detRouteUrl) {
+      detRouteBtn.href = detRouteUrl;
+      detRouteBtn.classList.remove("hidden");
+    } else {
+      detRouteBtn.classList.add("hidden");
+    }
+  }
+  if (detBtsEl) {
+    const parsedCoords = parseCoordinatesString(item.coordinates);
+    if (parsedCoords) {
+      const covEval = evaluateGpsCoverage(parsedCoords.lat, parsedCoords.lng, adminCoverageList);
+      detBtsEl.innerText = covEval?.nearestArea
+        ? `BTS terdekat: ${covEval.nearestArea.areaName} (${covEval.distanceKm} km)`
+        : "";
+    } else {
+      detBtsEl.innerText = "";
+    }
+  }
   document.getElementById("modalDetProperty").innerText = item.propertyType || "Rumah Pribadi";
   document.getElementById("modalDetSchedule").innerText = item.preferredSchedule || "Secepatnya";
   document.getElementById("modalDetNotes").innerText = item.notes || "Tidak ada catatan pemesan";
@@ -1692,6 +1729,12 @@ function renderAdminReportsTable() {
 
     const dateStr = item.createdAt ? new Date(item.createdAt).toLocaleDateString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "-";
 
+    const custMatch = adminRegistrations.find(c =>
+      String(c.subscriptionId || "").toUpperCase() === String(item.subscriptionId || "").toUpperCase() ||
+      String(c.ticketId || "").toUpperCase() === String(item.subscriptionId || "").toUpperCase()
+    );
+    const repRouteUrl = buildTechnicianMapsRouteUrl(custMatch?.coordinates || item.coordinates, custMatch?.address || item.address);
+
     html += `
       <tr class="hover:bg-slate-900/50 transition">
         <td class="px-3.5 py-3 whitespace-nowrap font-mono font-bold text-rose-300">
@@ -1701,9 +1744,12 @@ function renderAdminReportsTable() {
         <td class="px-3.5 py-3">
           <div class="font-bold text-white text-xs">${item.customerName}</div>
           <div class="text-[11px] font-mono text-cyan-300">${item.subscriptionId}</div>
-          <a href="https://wa.me/${waPhone}?text=${waText}" target="_blank" class="text-[10px] text-emerald-400 hover:underline flex items-center gap-1 mt-0.5">
-            <i class="fa-brands fa-whatsapp"></i> ${item.phone}
-          </a>
+          <div class="flex flex-wrap items-center gap-1.5 mt-0.5">
+            <a href="https://wa.me/${waPhone}?text=${waText}" target="_blank" class="text-[10px] text-emerald-400 hover:underline flex items-center gap-1">
+              <i class="fa-brands fa-whatsapp"></i> ${item.phone}
+            </a>
+            ${repRouteUrl ? `<a href="${repRouteUrl}" target="_blank" rel="noopener noreferrer" class="text-[10px] text-cyan-300 hover:underline flex items-center gap-1"><i class="fa-solid fa-diamond-turn-right"></i> Rute</a>` : ""}
+          </div>
         </td>
         <td class="px-3.5 py-3">
           <div class="font-semibold text-white text-xs">${item.categoryLabel || item.category}</div>
@@ -2654,6 +2700,7 @@ function renderAdminPaymentsTable() {
 // ADMIN: STATUS JARINGAN (#1), UPGRADE PAKET (#3), COVERAGE (#6) & REFERRAL (#7)
 // ========================================================
 let adminCoverageList = [];
+let adminBroadcastList = [];
 
 function getRecentStoppedAddonEvents(daysWindow = 7) {
   const cutoff = Date.now() - Math.max(1, daysWindow) * 24 * 60 * 60 * 1000;
@@ -2675,18 +2722,21 @@ function updateAdminOperationsBadges() {
   const pendingUpgrades = adminRegistrations.filter(r => r.pendingPackageChange?.status === "pending");
   const recentStops = getRecentStoppedAddonEvents(7);
   const pendingReferrals = adminRegistrations.filter(r => Boolean(r.referredByCode) && !r.referralRewardGrantedFor);
-  const total = pendingUpgrades.length + recentStops.length + pendingReferrals.length;
+  const pendingTurbos = adminRegistrations.filter(r => r.turboBoostRequest?.status === "pending");
+  const total = pendingUpgrades.length + recentStops.length + pendingReferrals.length + pendingTurbos.length;
 
   const mainBadge = document.getElementById("adminOpsBadgeCount");
   const upgBadge = document.getElementById("opsUpgradeCount");
   const refBadge = document.getElementById("opsReferralPendingCount");
+  const bcBadge = document.getElementById("opsBroadcastCountBadge");
 
   if (mainBadge) {
     mainBadge.innerText = total;
     mainBadge.classList.toggle("hidden", total === 0);
   }
   if (upgBadge) upgBadge.innerText = pendingUpgrades.length + recentStops.length;
-  if (refBadge) refBadge.innerText = pendingReferrals.length;
+  if (refBadge) refBadge.innerText = pendingReferrals.length + pendingTurbos.length;
+  if (bcBadge) bcBadge.innerText = adminBroadcastList.filter(b => b.active !== false).length;
 }
 
 function setupAdminOperationsEvents() {
@@ -2727,6 +2777,7 @@ function setupAdminOperationsEvents() {
       document.getElementById("opsPaneReferrals")?.classList.toggle("hidden", target !== "referrals");
       document.getElementById("opsPanePromo")?.classList.toggle("hidden", target !== "promo");
       document.getElementById("opsPaneVouchers")?.classList.toggle("hidden", target !== "vouchers");
+      document.getElementById("opsPaneBroadcast")?.classList.toggle("hidden", target !== "broadcast");
     });
   });
 
@@ -2827,22 +2878,124 @@ function setupAdminOperationsEvents() {
       const areaName = document.getElementById("covNewAreaName")?.value?.trim();
       const status = document.getElementById("covNewStatus")?.value || "tersedia";
       const note = document.getElementById("covNewNote")?.value?.trim() || "";
+      const rawLat = document.getElementById("covNewLat")?.value?.trim() || "";
+      const rawLng = document.getElementById("covNewLng")?.value?.trim() || "";
+      const rawRad = Number(document.getElementById("covNewRadiusKm")?.value || 8);
       if (!areaName) return;
 
-      adminCoverageList.unshift({
+      const latNum = rawLat !== "" && Number.isFinite(Number(rawLat)) ? Number(rawLat) : null;
+      const lngNum = rawLng !== "" && Number.isFinite(Number(rawLng)) ? Number(rawLng) : null;
+      const covItem = {
         id: `cov-${Date.now()}`,
         areaName,
         status,
-        note: note || (status === "tersedia" ? "Siap Pasang" : status === "terbatas" ? "Slot Terbatas" : "Segera Hadir")
-      });
+        note: note || (status === "tersedia" ? "Siap Pasang" : status === "terbatas" ? "Slot Terbatas" : "Segera Hadir"),
+        radiusKm: Math.max(1, Math.min(50, Math.round(rawRad) || 8))
+      };
+      if (latNum !== null && lngNum !== null) {
+        covItem.lat = latNum;
+        covItem.lng = lngNum;
+      }
+
+      adminCoverageList.unshift(covItem);
       const token = await getAdminAuthToken();
       const res = await saveCoverageAreas(adminCoverageList, token);
       if (res.success) {
         covForm.reset();
+        const radEl = document.getElementById("covNewRadiusKm");
+        if (radEl) radEl.value = "8";
         renderOpsCoverageList();
         showToast(`Wilayah "${areaName}" ditambahkan ke daftar cakupan!`, "success");
       } else {
         showToast("Gagal menyimpan cakupan area.", "error");
+      }
+    });
+  }
+
+  const bcForm = document.getElementById("adminBroadcastForm");
+  if (bcForm) {
+    bcForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const title = document.getElementById("opsBcTitle")?.value?.trim() || "";
+      const category = document.getElementById("opsBcCategory")?.value || "info";
+      const targetType = document.getElementById("opsBcTargetType")?.value || "all";
+      const targetValue = document.getElementById("opsBcTargetValue")?.value?.trim() || "";
+      const message = document.getElementById("opsBcMessage")?.value?.trim() || "";
+      const active = Boolean(document.getElementById("opsBcActiveBanner")?.checked);
+      const sendEmail = Boolean(document.getElementById("opsBcSendEmail")?.checked);
+      if (!title || !message) {
+        showToast("Judul dan isi pengumuman wajib diisi.", "warning");
+        return;
+      }
+
+      const btnSubmit = document.getElementById("btnSendAdminBroadcast");
+      const origHtml = btnSubmit ? btnSubmit.innerHTML : "";
+      if (btnSubmit) {
+        btnSubmit.disabled = true;
+        btnSubmit.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Mengirim...`;
+      }
+
+      try {
+        const targetLabel = targetType === "all"
+          ? "Semua Pelanggan"
+          : targetType === "active"
+            ? "Pelanggan Aktif"
+            : `${targetType === "package" ? "Paket" : "Wilayah"}: ${targetValue || "Semua"}`;
+
+        const item = {
+          id: `bc-${Date.now()}`,
+          title,
+          category,
+          targetType,
+          targetValue,
+          targetLabel,
+          message,
+          active,
+          createdAt: new Date().toISOString()
+        };
+
+        adminBroadcastList.unshift(item);
+        const token = await getAdminAuthToken();
+        const saveRes = await saveBroadcastAnnouncements(adminBroadcastList, token);
+
+        let emailSent = 0;
+        let emailFail = 0;
+        if (sendEmail) {
+          const recipients = adminRegistrations.filter(c =>
+            c.email && String(c.email).includes("@") && doesBroadcastMatchCustomer({ ...item, active: true }, c)
+          );
+          for (const cust of recipients) {
+            const emRes = await sendBroadcastEmailNotification({
+              toEmail: cust.email,
+              customerName: cust.fullName || "Pelanggan",
+              subscriptionId: cust.subscriptionId || cust.ticketId,
+              ticketId: cust.ticketId,
+              title,
+              category,
+              message,
+              targetLabel
+            }, token);
+            if (emRes?.success) emailSent += 1;
+            else emailFail += 1;
+          }
+        }
+
+        if (saveRes.success) {
+          bcForm.reset();
+          const activeChk = document.getElementById("opsBcActiveBanner");
+          if (activeChk) activeChk.checked = true;
+          renderOpsBroadcastList();
+          updateAdminOperationsBadges();
+          const emailNote = sendEmail ? ` Email terkirim: ${emailSent}${emailFail > 0 ? `, gagal: ${emailFail}` : ""}.` : "";
+          showToast(`Broadcast dipublikasikan ke Portal Akun!${emailNote}`, "success", 4500);
+        } else {
+          showToast("Gagal menyimpan pengumuman broadcast.", "error");
+        }
+      } finally {
+        if (btnSubmit) {
+          btnSubmit.disabled = false;
+          btnSubmit.innerHTML = origHtml;
+        }
       }
     });
   }
@@ -2991,6 +3144,7 @@ async function loadOperationsModalData() {
 
   adminCoverageList = await getCoverageAreas();
   adminVouchersList = await getPromoVouchersConfig();
+  adminBroadcastList = await getBroadcastAnnouncements();
   const promo = await getMultiMonthPromoConfig();
   const pEn = document.getElementById("opsPromoEnabled");
   const pTitle = document.getElementById("opsPromoTitle");
@@ -3006,6 +3160,7 @@ async function loadOperationsModalData() {
   renderOpsCoverageList();
   renderOpsReferralsList();
   renderOpsVouchersList();
+  renderOpsBroadcastList();
   updateAdminOperationsBadges();
 }
 
@@ -3215,6 +3370,9 @@ function renderOpsCoverageList() {
       <div class="min-w-0">
         <div class="font-bold text-white">${cov.areaName}</div>
         <div class="text-[11px] text-slate-400">${cov.note || "-"}</div>
+        ${Number.isFinite(Number(cov.lat)) && Number.isFinite(Number(cov.lng))
+          ? `<div class="text-[10px] font-mono text-cyan-300/90 mt-0.5"><i class="fa-solid fa-tower-broadcast mr-1"></i>BTS: ${Number(cov.lat).toFixed(4)}, ${Number(cov.lng).toFixed(4)} • Radius ${cov.radiusKm || 8} km</div>`
+          : ""}
       </div>
       <div class="flex items-center gap-2">
         <select data-cov-status="${idx}" class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[11px] text-white">
@@ -3253,6 +3411,80 @@ function renderOpsCoverageList() {
 }
 
 function renderOpsReferralsList() {
+  const boostEl = document.getElementById("opsLoyaltyBoostList");
+  if (boostEl) {
+    const turboRequests = adminRegistrations.filter(r => Boolean(r.turboBoostRequest));
+    if (turboRequests.length === 0) {
+      boostEl.innerHTML = "";
+    } else {
+      boostEl.innerHTML = `
+        <div class="text-[11px] font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
+          <i class="fa-solid fa-bolt"></i> Permintaan Turbo Boost (+50 Mbps / 3 Hari)
+        </div>
+        ${turboRequests.map(cust => {
+          const tb = cust.turboBoostRequest || {};
+          const st = String(tb.status || "pending").toLowerCase();
+          const wallet = computeCustomerLoyaltyWallet(cust, []);
+          return `
+            <div class="p-3.5 rounded-xl bg-amber-950/25 border border-amber-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="min-w-0 space-y-1">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="font-bold text-white">${cust.fullName}</span>
+                  <span class="text-[10px] font-mono text-cyan-300">${cust.subscriptionId || cust.ticketId}</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${st === "active" ? "bg-emerald-950 text-emerald-300 border border-emerald-500/40" : st === "completed" ? "bg-slate-800 text-slate-300" : "bg-amber-500 text-slate-950"}">${st === "active" ? "Turbo Aktif" : st === "completed" ? "Selesai" : "Menunggu Aktivasi"}</span>
+                </div>
+                <div class="text-[11px] text-slate-300">
+                  Paket: <strong>${cust.packageSpeed || "-"}</strong> &rarr; +${tb.boostMbps || 50} Mbps (${tb.durationDays || 3} Hari) • Poin Terkini: <strong>${wallet.availablePoints}</strong>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                ${st === "pending"
+                  ? `<button type="button" data-turbo-activate="${cust.ticketId}" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[11px] uppercase transition"><i class="fa-solid fa-bolt mr-1"></i>Aktifkan 3 Hari</button>`
+                  : st === "active"
+                    ? `<button type="button" data-turbo-complete="${cust.ticketId}" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-[11px] transition">Tandai Selesai</button>`
+                    : ""}
+              </div>
+            </div>
+          `;
+        }).join("")}
+      `;
+
+      boostEl.querySelectorAll("[data-turbo-activate]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const ticket = btn.getAttribute("data-turbo-activate");
+          const cust = adminRegistrations.find(c => c.ticketId === ticket);
+          if (!cust) return;
+          const token = await getAdminAuthToken();
+          const res = await resolveCustomerTurboBoost(ticket, "active", cust.turboBoostRequest, token);
+          if (res.success) {
+            cust.turboBoostRequest = res.turboBoostRequest;
+            renderOpsReferralsList();
+            updateAdminOperationsBadges();
+            showToast(`Turbo Boost +50 Mbps untuk ${cust.fullName} diaktifkan selama 3 hari!`, "success");
+          } else {
+            showToast("Gagal mengaktifkan Turbo Boost.", "error");
+          }
+        });
+      });
+
+      boostEl.querySelectorAll("[data-turbo-complete]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const ticket = btn.getAttribute("data-turbo-complete");
+          const cust = adminRegistrations.find(c => c.ticketId === ticket);
+          if (!cust) return;
+          const token = await getAdminAuthToken();
+          const res = await resolveCustomerTurboBoost(ticket, "completed", cust.turboBoostRequest, token);
+          if (res.success) {
+            cust.turboBoostRequest = res.turboBoostRequest;
+            renderOpsReferralsList();
+            updateAdminOperationsBadges();
+            showToast(`Turbo Boost ${cust.fullName} ditandai selesai.`, "info");
+          }
+        });
+      });
+    }
+  }
+
   const el = document.getElementById("opsReferralsList");
   if (!el) return;
   const refChildren = adminRegistrations.filter(r => Boolean(r.referredByCode));
@@ -3310,6 +3542,68 @@ function renderOpsReferralsList() {
       } else {
         showToast("Gagal memberikan bonus referral.", "error");
       }
+    });
+  });
+}
+
+function renderOpsBroadcastList() {
+  const el = document.getElementById("opsBroadcastList");
+  if (!el) return;
+  if (adminBroadcastList.length === 0) {
+    el.innerHTML = `<div class="p-6 rounded-xl bg-slate-950/70 border border-slate-800 text-center text-slate-400">Belum ada pengumuman broadcast. Buat pengumuman di form atas.</div>`;
+    return;
+  }
+
+  el.innerHTML = adminBroadcastList.map((bc, idx) => {
+    const isActive = bc.active !== false;
+    const catColors = {
+      maintenance: "bg-amber-950 text-amber-300 border-amber-500/40",
+      warning: "bg-rose-950 text-rose-300 border-rose-500/40",
+      promo: "bg-emerald-950 text-emerald-300 border-emerald-500/40",
+      info: "bg-cyan-950 text-cyan-300 border-cyan-500/40"
+    };
+    const ts = bc.createdAt ? new Date(bc.createdAt).toLocaleString("id-ID", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "-";
+    return `
+      <div class="p-3.5 rounded-xl bg-slate-950/85 border ${isActive ? "border-cyan-500/35" : "border-slate-800 opacity-70"} space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <span class="px-2 py-0.5 rounded border text-[10px] font-bold uppercase ${catColors[bc.category] || catColors.info}">${bc.category || "info"}</span>
+            <span class="font-bold text-white truncate">${bc.title}</span>
+            <span class="px-2 py-0.5 rounded bg-slate-900 text-slate-300 text-[10px] font-mono">${bc.targetLabel || "Semua"}</span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" data-bc-toggle="${idx}" class="px-2.5 py-1 rounded-lg ${isActive ? "bg-emerald-950 border-emerald-500/40 text-emerald-300" : "bg-slate-900 border-slate-700 text-slate-400"} border text-[10px] font-bold transition">${isActive ? "Banner Aktif" : "Nonaktif"}</button>
+            <button type="button" data-bc-del="${idx}" class="p-1.5 rounded-lg bg-rose-950/70 border border-rose-500/40 text-rose-300 hover:bg-rose-900"><i class="fa-regular fa-trash-can"></i></button>
+          </div>
+        </div>
+        <p class="text-slate-300 leading-relaxed whitespace-pre-line">${bc.message}</p>
+        <div class="text-[10px] font-mono text-slate-500">${ts}</div>
+      </div>
+    `;
+  }).join("");
+
+  el.querySelectorAll("[data-bc-toggle]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const idx = parseInt(btn.getAttribute("data-bc-toggle"), 10);
+      if (!adminBroadcastList[idx]) return;
+      adminBroadcastList[idx].active = !(adminBroadcastList[idx].active !== false);
+      const token = await getAdminAuthToken();
+      await saveBroadcastAnnouncements(adminBroadcastList, token);
+      renderOpsBroadcastList();
+      updateAdminOperationsBadges();
+      showToast("Status banner broadcast diperbarui.", "info");
+    });
+  });
+
+  el.querySelectorAll("[data-bc-del]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const idx = parseInt(btn.getAttribute("data-bc-del"), 10);
+      adminBroadcastList.splice(idx, 1);
+      const token = await getAdminAuthToken();
+      await saveBroadcastAnnouncements(adminBroadcastList, token);
+      renderOpsBroadcastList();
+      updateAdminOperationsBadges();
+      showToast("Broadcast dihapus.", "info");
     });
   });
 }

@@ -5,7 +5,10 @@ import {
   OFFICIAL_PACKAGES,
   captureReferralCodeFromUrl,
   getSavedReferralInviteCode,
-  clearSavedReferralInviteCode
+  clearSavedReferralInviteCode,
+  parseCoordinatesString,
+  buildOsmEmbedUrl,
+  evaluateGpsCoverage
 } from "./firebase-config.js";
 import { showToast, showCustomAlert } from "./toast.js";
 
@@ -408,10 +411,35 @@ function showSuccessModal(data) {
   }
 }
 
-// Fitur Geolocation / GPS Otomatis
+// Fitur Geolocation / GPS Otomatis + Pratinjau Peta Interaktif
+function syncRegMapPreview() {
+  const coordsInput = document.getElementById("regCoords");
+  const previewBox = document.getElementById("regMapPreviewBox");
+  const mapIframe = document.getElementById("regMapIframe");
+  const mapLink = document.getElementById("regMapExternalLink");
+  if (!coordsInput || !previewBox) return;
+
+  const parsed = parseCoordinatesString(coordsInput.value);
+  if (!parsed) {
+    previewBox.classList.add("hidden");
+    return;
+  }
+  if (mapLink) mapLink.href = parsed.mapsDirUrl;
+  if (mapIframe && mapIframe.getAttribute("data-src-coords") !== parsed.coordText) {
+    mapIframe.setAttribute("data-src-coords", parsed.coordText);
+    mapIframe.src = parsed.osmEmbedUrl || buildOsmEmbedUrl(parsed.lat, parsed.lng);
+  }
+  previewBox.classList.remove("hidden");
+}
+
 function setupGeolocation() {
   const geoBtn = document.getElementById("btnGetLocation");
   const coordsInput = document.getElementById("regCoords");
+
+  if (coordsInput) {
+    coordsInput.addEventListener("input", syncRegMapPreview);
+    coordsInput.addEventListener("change", syncRegMapPreview);
+  }
 
   if (geoBtn && coordsInput) {
     geoBtn.addEventListener("click", () => {
@@ -428,6 +456,7 @@ function setupGeolocation() {
           const lat = pos.coords.latitude.toFixed(6);
           const lng = pos.coords.longitude.toFixed(6);
           coordsInput.value = `${lat}, ${lng} (https://maps.google.com/?q=${lat},${lng})`;
+          syncRegMapPreview();
           geoBtn.innerHTML = `<i class="fa-solid fa-check text-green-400 mr-1"></i> Lokasi Terkunci`;
           showToast("Koordinat lokasi pemasangan berhasil didapatkan!", "success");
         },
@@ -473,9 +502,10 @@ function setupPosterLightbox() {
   }
 }
 
-// Coverage Checker Widget (Real-Time dari Daftar Wilayah Admin)
+// Coverage Checker Widget (Real-Time dari Daftar Wilayah Admin + Cek GPS + Estimasi Jarak BTS)
 async function setupCoverageChecker() {
   const checkBtn = document.getElementById("btnCheckCoverage");
+  const checkGpsBtn = document.getElementById("btnCheckCoverageGps");
   const areaInput = document.getElementById("coverageAreaInput");
   const resultBox = document.getElementById("coverageResult");
   const quickAreasBox = document.getElementById("coverageQuickAreas");
@@ -488,6 +518,23 @@ async function setupCoverageChecker() {
   }
 
   const esc = (v) => String(v || "").replace(/[&<>"']/g, s => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[s]));
+
+  function openRegWithPrefill({ addressText = "", coordsText = "" } = {}) {
+    const pkgSelect = document.getElementById("regPackage");
+    const addrInput = document.getElementById("regAddress");
+    const coordsInput = document.getElementById("regCoords");
+    if (pkgSelect) pkgSelect.value = "150mbps";
+    if (addrInput && !addrInput.value.trim() && addressText) addrInput.value = addressText;
+    if (coordsInput && coordsText) {
+      coordsInput.value = coordsText;
+      syncRegMapPreview();
+    }
+    const modal = document.getElementById("registerModal");
+    if (modal) {
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    }
+  }
 
   if (quickAreasBox && areasList.length > 0) {
     quickAreasBox.innerHTML = areasList.map(cov => {
@@ -568,20 +615,109 @@ async function setupCoverageChecker() {
     const regBtn = resultBox.querySelector(".btn-open-cov-reg");
     if (regBtn) {
       regBtn.addEventListener("click", () => {
-        const pkgSelect = document.getElementById("regPackage");
-        const addrInput = document.getElementById("regAddress");
-        if (pkgSelect) pkgSelect.value = "150mbps";
-        if (addrInput && !addrInput.value.trim()) addrInput.value = matched ? matched.areaName : val;
-        const modal = document.getElementById("registerModal");
-        if (modal) {
-          modal.classList.remove("hidden");
-          modal.classList.add("flex");
-        }
+        openRegWithPrefill({ addressText: matched ? matched.areaName : val });
       });
     }
   }
 
+  function handleCheckCoverageByGps() {
+    if (!navigator.geolocation || !resultBox) {
+      showToast("Peramban Anda tidak mendukung deteksi GPS otomatis.", "warning");
+      return;
+    }
+    const origHtml = checkGpsBtn ? checkGpsBtn.innerHTML : "";
+    if (checkGpsBtn) {
+      checkGpsBtn.disabled = true;
+      checkGpsBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Mencari GPS...`;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        if (checkGpsBtn) {
+          checkGpsBtn.disabled = false;
+          checkGpsBtn.innerHTML = origHtml;
+        }
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const coordsVal = `${lat}, ${lng} (https://maps.google.com/?q=${lat},${lng})`;
+        const evalRes = evaluateGpsCoverage(lat, lng, areasList);
+        const osmUrl = buildOsmEmbedUrl(lat, lng);
+        const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
+
+        let badgeHtml = `<span class="px-2 py-0.5 rounded-full bg-cyan-950 border border-cyan-400/50 text-cyan-300 text-[10px] font-bold">Survey Titik GPS</span>`;
+        let headline = "Titik Koordinat Rumah Terdeteksi";
+        let detailMsg = "Koordinat GPS Anda siap diuji jangkauan sinyal AirPro oleh teknisi kami.";
+        let cardTone = "bg-slate-900/95 border-cyan-500/40";
+
+        if (evalRes?.nearestArea) {
+          const nearest = evalRes.nearestArea;
+          if (evalRes.signalTier === "strong") {
+            cardTone = "bg-emerald-950/45 border-emerald-500/45";
+            badgeHtml = `<span class="px-2 py-0.5 rounded-full bg-emerald-500 text-slate-950 text-[10px] font-black uppercase">Sinyal Kuat • ${evalRes.distanceKm} km</span>`;
+            headline = `Tercover Pemancar ${esc(nearest.areaName)}`;
+            detailMsg = `Jarak sekitar <strong>${evalRes.distanceKm} km</strong> dari pemancar AirPro terdekat (radius optimal ${evalRes.radiusKm} km). Estimasi pasang 1x24 jam.`;
+          } else if (evalRes.signalTier === "reachable") {
+            cardTone = "bg-amber-950/45 border-amber-500/45";
+            badgeHtml = `<span class="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black uppercase">Terjangkau • ${evalRes.distanceKm} km</span>`;
+            headline = `Dekat Area ${esc(nearest.areaName)}`;
+            detailMsg = `Berjarak <strong>${evalRes.distanceKm} km</strong> dari BTS ${esc(nearest.areaName)}. Sinyal terjangkau dan direkomendasikan survey cepat.`;
+          } else {
+            cardTone = "bg-slate-900/95 border-amber-500/35";
+            badgeHtml = `<span class="px-2 py-0.5 rounded-full bg-amber-950 border border-amber-500/45 text-amber-300 text-[10px] font-bold">${evalRes.distanceKm} km dari BTS Terdekat</span>`;
+            headline = `Di Luar Radius Cepat (${esc(nearest.areaName)})`;
+            detailMsg = `Titik berjarak <strong>${evalRes.distanceKm} km</strong> dari pemancar terdekat. Anda tetap bisa mendaftar agar teknisi mengukur kekuatan sinyal langsung di lokasi (Gratis).`;
+          }
+        }
+
+        resultBox.classList.remove("hidden");
+        resultBox.innerHTML = `
+          <div class="p-4 rounded-2xl border ${cardTone} space-y-3 text-xs">
+            <div class="flex items-start justify-between gap-2 flex-wrap">
+              <div class="space-y-1">
+                ${badgeHtml}
+                <h4 class="font-bold text-white text-sm sm:text-base">${headline}</h4>
+              </div>
+              <span class="font-mono text-[10px] text-cyan-300 bg-slate-950/80 px-2 py-1 rounded-lg border border-slate-800">${lat}, ${lng}</span>
+            </div>
+            <p class="text-slate-200 leading-relaxed">${detailMsg}</p>
+            <div class="rounded-xl overflow-hidden border border-slate-700/80 bg-slate-950">
+              <iframe title="Peta Lokasi GPS Anda" src="${osmUrl}" loading="lazy" class="w-full h-40 border-0"></iframe>
+            </div>
+            <div class="flex flex-col sm:flex-row gap-2">
+              <button type="button" id="btnApplyGpsCoverageReg" class="flex-1 py-2.5 px-4 rounded-xl btn-neon-cyan text-xs font-black uppercase">
+                <i class="fa-solid fa-wifi mr-1"></i> Daftar Pakai Titik GPS Ini
+              </button>
+              <a href="${mapsUrl}" target="_blank" rel="noopener noreferrer" class="py-2.5 px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 transition">
+                <i class="fa-solid fa-diamond-turn-right text-emerald-400"></i> Google Maps
+              </a>
+            </div>
+          </div>
+        `;
+
+        resultBox.querySelector("#btnApplyGpsCoverageReg")?.addEventListener("click", () => {
+          openRegWithPrefill({
+            addressText: evalRes?.nearestArea ? `Sekitar ${evalRes.nearestArea.areaName}` : "",
+            coordsText: coordsVal
+          });
+        });
+        showToast("Titik GPS berhasil dideteksi!", "success");
+      },
+      (err) => {
+        if (checkGpsBtn) {
+          checkGpsBtn.disabled = false;
+          checkGpsBtn.innerHTML = origHtml;
+        }
+        console.warn("Coverage GPS error:", err);
+        showToast("Gagal mengakses GPS. Pastikan izin lokasi browser aktif.", "warning");
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  }
+
   if (checkBtn && areaInput && resultBox) {
     checkBtn.addEventListener("click", evaluateCoverageQuery);
+  }
+  if (checkGpsBtn) {
+    checkGpsBtn.addEventListener("click", handleCheckCoverageByGps);
   }
 }

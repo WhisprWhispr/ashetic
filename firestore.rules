@@ -111,10 +111,26 @@ service cloud.firestore {
                           'wifiSyncSource',
                           'wifiSubnet',
                           'pendingPackageChange',
+                          'loyaltyRedemptions',
+                          'turboBoostRequest',
                           'speedTestHistory',
                           'activityLog',
                           'updatedAt'
                         ])
+                        && (
+                          !('loyaltyRedemptions' in request.resource.data.diff(resource.data).affectedKeys())
+                          || (
+                            request.resource.data.loyaltyRedemptions is list
+                            && request.resource.data.loyaltyRedemptions.size() <= 50
+                          )
+                        )
+                        && (
+                          !('turboBoostRequest' in request.resource.data.diff(resource.data).affectedKeys())
+                          || (
+                            request.resource.data.turboBoostRequest is map
+                            && request.resource.data.turboBoostRequest.status == 'pending'
+                          )
+                        )
                         && (
                           !('speedTestHistory' in request.resource.data.diff(resource.data).affectedKeys())
                           || (

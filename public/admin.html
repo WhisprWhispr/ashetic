@@ -352,9 +352,13 @@
           <span class="text-slate-400">Alamat Pemasangan:</span>
           <div id="modalDetAddress" class="text-slate-200 leading-relaxed bg-slate-950 p-2.5 rounded-xl border border-slate-800 mt-1">-</div>
         </div>
-        <div>
-          <span class="text-slate-400">Titik Koordinat:</span>
-          <div id="modalDetCoords" class="text-slate-300 font-mono truncate">-</div>
+        <div class="sm:col-span-2 lg:col-span-1">
+          <span class="text-slate-400">Titik Koordinat &amp; Rute Teknisi:</span>
+          <div id="modalDetCoords" class="text-slate-300 font-mono text-[11px] break-all mt-0.5">-</div>
+          <div id="modalDetBtsDistance" class="text-[11px] text-cyan-300 mt-1"></div>
+          <a id="btnModalDetMapsRoute" href="#" target="_blank" rel="noopener noreferrer" class="hidden inline-flex items-center gap-1.5 mt-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[11px] transition">
+            <i class="fa-solid fa-diamond-turn-right"></i> Buka Rute Google Maps
+          </a>
         </div>
         <div>
           <span class="text-slate-400">Tipe Bangunan:</span>
@@ -1064,7 +1068,10 @@
           <i class="fa-solid fa-map-location-dot mr-1"></i> Cakupan Area
         </button>
         <button type="button" class="ops-tab-btn px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 font-bold transition" data-ops-tab="referrals">
-          <i class="fa-solid fa-gift mr-1"></i> Referral <span id="opsReferralPendingCount" class="ml-1 px-1.5 py-0.2 rounded-full bg-emerald-950 text-emerald-300 font-mono text-[10px]">0</span>
+          <i class="fa-solid fa-gift mr-1"></i> Referral &amp; Loyalti <span id="opsReferralPendingCount" class="ml-1 px-1.5 py-0.2 rounded-full bg-emerald-950 text-emerald-300 font-mono text-[10px]">0</span>
+        </button>
+        <button type="button" class="ops-tab-btn px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 font-bold transition" data-ops-tab="broadcast">
+          <i class="fa-solid fa-bullhorn mr-1 text-cyan-400"></i> Broadcast <span id="opsBroadcastCountBadge" class="ml-1 px-1.5 py-0.2 rounded-full bg-cyan-950 text-cyan-300 font-mono text-[10px]">0</span>
         </button>
         <button type="button" class="ops-tab-btn px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 font-bold transition" data-ops-tab="promo">
           <i class="fa-solid fa-calendar-check mr-1 text-emerald-400"></i> Promo Bayar Sekaligus <span id="opsPromoStatusBadge" class="ml-1 px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-400 font-mono text-[10px]">OFF</span>
@@ -1118,11 +1125,11 @@
         <div id="opsUpgradesList" class="space-y-2.5 text-xs"></div>
       </div>
 
-      <!-- Tab 3: Kelola Cakupan Area (Coverage Checker) -->
+      <!-- Tab 3: Kelola Cakupan Area (Coverage Checker + Titik Pemancar BTS) -->
       <div id="opsPaneCoverage" class="ops-pane hidden space-y-4">
         <form id="adminAddCoverageForm" class="p-3.5 rounded-2xl bg-slate-950/80 border border-cyan-500/30 grid grid-cols-1 sm:grid-cols-12 gap-2.5 text-xs items-end">
           <div class="sm:col-span-4">
-            <label class="block text-slate-300 font-bold mb-1">Nama Wilayah / Kecamatan</label>
+            <label class="block text-slate-300 font-bold mb-1">Nama Wilayah / BTS</label>
             <input type="text" id="covNewAreaName" required placeholder="Contoh: Ampenan" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
           </div>
           <div class="sm:col-span-3">
@@ -1133,9 +1140,21 @@
               <option value="segera">🔵 Segera Hadir</option>
             </select>
           </div>
-          <div class="sm:col-span-3">
+          <div class="sm:col-span-5">
             <label class="block text-slate-300 font-bold mb-1">Catatan</label>
             <input type="text" id="covNewNote" placeholder="Pasang 1x24 Jam" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
+          </div>
+          <div class="sm:col-span-4">
+            <label class="block text-slate-400 font-semibold mb-1">Latitude BTS (Opsional)</label>
+            <input type="number" step="any" id="covNewLat" placeholder="-8.5833" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono">
+          </div>
+          <div class="sm:col-span-4">
+            <label class="block text-slate-400 font-semibold mb-1">Longitude BTS (Opsional)</label>
+            <input type="number" step="any" id="covNewLng" placeholder="116.1167" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono">
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-slate-400 font-semibold mb-1">Radius (km)</label>
+            <input type="number" min="1" max="50" id="covNewRadiusKm" value="8" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono">
           </div>
           <div class="sm:col-span-2">
             <button type="submit" class="w-full py-2 rounded-xl btn-neon-cyan font-black uppercase">Tambah</button>
@@ -1144,8 +1163,9 @@
         <div id="opsCoverageList" class="space-y-2 text-xs"></div>
       </div>
 
-      <!-- Tab 4: Program Referral Pelanggan -->
-      <div id="opsPaneReferrals" class="ops-pane hidden space-y-3">
+      <!-- Tab 4: Program Referral & Poin Loyalti Pelanggan -->
+      <div id="opsPaneReferrals" class="ops-pane hidden space-y-4">
+        <div id="opsLoyaltyBoostList" class="space-y-2.5 text-xs"></div>
         <div id="opsReferralsList" class="space-y-2.5 text-xs"></div>
       </div>
 
@@ -1240,6 +1260,65 @@
           </div>
         </form>
         <div id="opsVouchersList" class="space-y-2.5 text-xs"></div>
+      </div>
+
+      <!-- Tab 7: Broadcast Pengumuman & Notifikasi Push PWA ke Pelanggan -->
+      <div id="opsPaneBroadcast" class="ops-pane hidden space-y-4">
+        <form id="adminBroadcastForm" class="p-4 sm:p-5 rounded-2xl bg-slate-950/80 border border-cyan-500/35 space-y-3.5 text-xs">
+          <div class="font-extrabold text-cyan-300 text-sm flex items-center gap-1.5">
+            <i class="fa-solid fa-bullhorn"></i> Kirim Broadcast Pengumuman &amp; Push Notifikasi
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="opsBcTitle" class="block text-slate-300 font-bold mb-1">Judul Pengumuman *</label>
+              <input type="text" id="opsBcTitle" required maxlength="100" placeholder="Contoh: Maintenance Pemancar Mataram / Promo Spesial" class="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white focus:border-cyan-400 focus:outline-none">
+            </div>
+            <div>
+              <label for="opsBcCategory" class="block text-slate-300 font-bold mb-1">Kategori</label>
+              <select id="opsBcCategory" class="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white focus:border-cyan-400 focus:outline-none">
+                <option value="info">📢 Info Resmi Pelanggan</option>
+                <option value="maintenance">🛠️ Jadwal Maintenance</option>
+                <option value="warning">⚠️ Peringatan Penting / Cuaca</option>
+                <option value="promo">🎁 Promo &amp; Penawaran</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="opsBcTargetType" class="block text-slate-300 font-bold mb-1">Target Penerima</label>
+              <select id="opsBcTargetType" class="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white focus:border-cyan-400 focus:outline-none">
+                <option value="all">Semua Pelanggan Terdaftar</option>
+                <option value="active">Khusus Pelanggan Aktif</option>
+                <option value="package">Berdasarkan Paket (isi di kanan)</option>
+                <option value="area">Berdasarkan Wilayah/Alamat (isi di kanan)</option>
+              </select>
+            </div>
+            <div>
+              <label for="opsBcTargetValue" class="block text-slate-300 font-bold mb-1">Filter Paket / Wilayah (Jika dipilih)</label>
+              <input type="text" id="opsBcTargetValue" placeholder="Contoh: 150 Mbps atau Ampenan" class="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white focus:border-cyan-400 focus:outline-none">
+            </div>
+          </div>
+          <div>
+            <label for="opsBcMessage" class="block text-slate-300 font-bold mb-1">Isi Pengumuman *</label>
+            <textarea id="opsBcMessage" required rows="3" placeholder="Tulis pesan lengkap yang akan tampil di Portal Akun, notifikasi PWA, dan Email..." class="w-full p-3 rounded-xl bg-slate-900 border border-slate-700 text-white focus:border-cyan-400 focus:outline-none"></textarea>
+          </div>
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+            <div class="flex flex-wrap items-center gap-4">
+              <label class="inline-flex items-center gap-2 text-slate-200 cursor-pointer">
+                <input type="checkbox" id="opsBcActiveBanner" checked class="w-4 h-4 rounded border-cyan-500 bg-slate-950 text-cyan-500 focus:ring-0">
+                <span>Tampilkan Banner &amp; Push PWA</span>
+              </label>
+              <label class="inline-flex items-center gap-2 text-slate-200 cursor-pointer">
+                <input type="checkbox" id="opsBcSendEmail" class="w-4 h-4 rounded border-emerald-500 bg-slate-950 text-emerald-500 focus:ring-0">
+                <span>Kirim Email Massal via Resend</span>
+              </label>
+            </div>
+            <button type="submit" id="btnSendAdminBroadcast" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition">
+              <i class="fa-solid fa-paper-plane"></i> Publikasikan Broadcast
+            </button>
+          </div>
+        </form>
+        <div id="opsBroadcastList" class="space-y-2.5 text-xs"></div>
       </div>
       </div>
       </div>

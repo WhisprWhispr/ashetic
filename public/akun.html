@@ -184,6 +184,8 @@
     <!-- SECTION 2: DASHBOARD AKUN PELANGGAN (AFTER LOGIN) -->
     <!-- ====================================================== -->
     <section id="accountDashboardSection" class="hidden space-y-6 animate-fade-in">
+      <!-- Broadcast Pengumuman Prioritas Admin -->
+      <div id="accountBroadcastBannerList" class="hidden space-y-2.5"></div>
 
       <!-- 2A. Header Profil Pelanggan -->
       <div class="p-4 sm:p-7 rounded-2xl sm:rounded-3xl bg-gradient-to-br from-[#071330] via-[#0a193d] to-[#050b1d] border-2 border-cyan-500/40 glow-cyan-sm space-y-4">
@@ -196,6 +198,7 @@
               <div class="flex items-center gap-2 flex-wrap">
                 <span id="accStatusBadge" class="px-2.5 py-0.5 rounded text-[10px] font-black uppercase bg-emerald-400 text-black font-mono">AKTIF</span>
                 <span id="accDurationBadge" class="px-2.5 py-0.5 rounded text-[10px] font-bold bg-cyan-950 border border-cyan-500/40 text-cyan-300 font-mono">-</span>
+                <span id="accTurboBoostBadge" class="hidden px-2.5 py-0.5 rounded text-[10px] font-black bg-amber-950 border border-amber-400/50 text-amber-300 font-mono"><i class="fa-solid fa-bolt mr-1"></i>TURBO</span>
               </div>
               <h2 id="accFullName" class="text-lg sm:text-2xl font-black text-white mt-1 leading-tight break-words">-</h2>
               <p class="text-xs text-slate-400 font-mono mt-0.5 break-all">
@@ -209,6 +212,9 @@
             <!-- Selector jika 1 nomor memiliki lebih dari 1 langganan -->
             <select id="multiAccountSelect" class="hidden px-3 py-2 rounded-xl bg-slate-950 border border-cyan-500/40 text-xs text-cyan-300 font-mono focus:outline-none">
             </select>
+            <button type="button" id="btnEnableBroadcastPush" class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-emerald-500/35 text-emerald-300 text-xs font-bold flex items-center gap-1.5 transition" title="Aktifkan Notifikasi Pengumuman PWA">
+              <i class="fa-regular fa-bell"></i> <span>Notif</span>
+            </button>
             <button type="button" id="btnRefreshAccount" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-cyan-500/30 text-cyan-300 text-xs font-bold flex items-center gap-1.5 transition">
               <i class="fa-solid fa-rotate-right"></i> <span>Perbarui</span>
             </button>
@@ -381,6 +387,7 @@
               </button>
             </form>
           </div>
+          <div id="loyaltyVoucherQuickChips" class="hidden flex flex-wrap items-center gap-1.5 pt-1"></div>
           <div id="voucherAppliedBanner" class="hidden p-2.5 rounded-xl bg-emerald-950/75 border border-emerald-500/45 flex items-center justify-between gap-2 text-xs text-emerald-200">
             <span id="voucherAppliedText" class="font-semibold truncate">-</span>
             <button type="button" id="btnClearVoucherCode" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-rose-300 text-[11px] font-bold shrink-0">
@@ -934,25 +941,58 @@
             </div>
           </div>
 
-          <!-- FITUR #7: PROGRAM KODE REFERRAL PELANGGAN -->
-          <div class="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-emerald-950/40 via-slate-950/80 to-cyan-950/40 border border-emerald-500/40 space-y-3">
+          <!-- FITUR #4 & #7: DOMPET KOMISI REFERRAL & POIN LOYALTI BAYAR TEPAT WAKTU -->
+          <div class="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-emerald-950/40 via-slate-950/85 to-cyan-950/40 border border-emerald-500/40 space-y-4">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-black uppercase">
-                  <i class="fa-solid fa-gift"></i> Ajak Tetangga Pasang WiFi
+                  <i class="fa-solid fa-gift"></i> Dompet Referral &amp; Poin Loyalti
                 </span>
-                <h4 class="text-sm sm:text-base font-black text-white mt-1.5">Dapatkan Diskon Tagihan 1x Bayar Rp 20.000 per Referral!</h4>
-                <p class="text-[11px] text-slate-300 mt-0.5">Bagikan kode atau link Anda ke tetangga. Saat tetangga aktif berlangganan, Anda mendapat 1 kupon potongan <strong>Rp 20.000 sekali pakai</strong> untuk 1 bulan tagihan (tidak berlaku berulang setiap bulan).</p>
+                <h4 class="text-sm sm:text-base font-black text-white mt-1.5">Bonus Bayar Tepat Waktu &amp; Diskon Referral Tetangga</h4>
+                <p class="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
+                  Raih <strong>+100 Poin</strong> tiap bayar tagihan sebelum tgl 15 dan <strong>+150 Poin + Kupon Rp 20.000</strong> per tetangga yang aktif lewat kode Anda!
+                </p>
               </div>
-              <div class="p-3 rounded-xl bg-slate-950/90 border border-emerald-500/40 text-center shrink-0">
-                <div class="text-[10px] uppercase text-slate-400 font-bold">Saldo Diskon Anda</div>
-                <div id="accReferralCreditsText" class="text-base font-black text-emerald-400 font-mono mt-0.5">Rp 0 (0 Kupon)</div>
+              <div class="grid grid-cols-2 gap-2 shrink-0">
+                <div class="p-2.5 sm:p-3 rounded-xl bg-slate-950/90 border border-amber-500/40 text-center">
+                  <div class="text-[10px] uppercase text-slate-400 font-bold">Poin Loyalti</div>
+                  <div id="loyaltyAvailablePoints" class="text-base font-black text-amber-300 font-mono mt-0.5">0 Poin</div>
+                </div>
+                <div class="p-2.5 sm:p-3 rounded-xl bg-slate-950/90 border border-emerald-500/40 text-center">
+                  <div class="text-[10px] uppercase text-slate-400 font-bold">Saldo Referral</div>
+                  <div id="accReferralCreditsText" class="text-sm sm:text-base font-black text-emerald-400 font-mono mt-0.5">Rp 0 (0 Kupon)</div>
+                </div>
               </div>
             </div>
 
-            <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 text-xs">
+            <!-- Streak & Progress Bar Poin Loyalti -->
+            <div class="p-3.5 rounded-xl bg-slate-950/85 border border-slate-800 space-y-2 text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-slate-200 font-bold flex items-center gap-1.5">
+                  <i class="fa-solid fa-fire text-amber-400"></i> Streak Tepat Waktu: <strong id="loyaltyOnTimeStreak" class="text-emerald-300 font-mono">0 Bulan</strong>
+                </span>
+                <span id="loyaltyProgressText" class="text-[11px] text-cyan-300 font-mono">0 / 150 Poin menuju Turbo Boost</span>
+              </div>
+              <div class="w-full h-2.5 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
+                <div id="loyaltyProgressBar" class="h-full bg-gradient-to-r from-amber-400 via-emerald-400 to-cyan-400 transition-all duration-300" style="width: 0%"></div>
+              </div>
+              <div id="loyaltyBreakdownText" class="text-[11px] text-slate-400">Belum ada riwayat poin. Lunasi tagihan sebelum tgl 15 atau ajak tetangga untuk mulai mengumpulkan poin.</div>
+            </div>
+
+            <div id="loyaltyTurboStatusBanner" class="hidden p-3 rounded-xl bg-amber-950/35 border border-amber-500/45 text-xs text-amber-100"></div>
+
+            <!-- Penukaran Poin Loyalti -->
+            <div class="space-y-2">
+              <div class="text-xs font-extrabold text-white flex items-center gap-1.5">
+                <i class="fa-solid fa-award text-amber-400"></i> Tukar Poin Loyalti Anda
+              </div>
+              <div id="loyaltyRewardsGrid" class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs"></div>
+            </div>
+
+            <!-- Bagikan Kode Referral -->
+            <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 text-xs pt-1 border-t border-slate-800/70">
               <div class="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 flex items-center justify-between gap-2">
-                <span class="text-slate-400">Kode Anda:</span>
+                <span class="text-slate-400">Kode Referral:</span>
                 <span id="accReferralCodeText" class="font-mono font-black text-cyan-300 text-sm">-</span>
               </div>
               <div class="grid grid-cols-2 sm:flex items-center gap-2">

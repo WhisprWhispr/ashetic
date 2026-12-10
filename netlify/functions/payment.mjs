@@ -7,7 +7,8 @@ import {
   sendReportStatusCustomerEmail,
   sendPackageUpgradeCustomerEmail,
   sendAddonExpiryH3CustomerEmail,
-  sendAddonDecisionAdminEmail
+  sendAddonDecisionAdminEmail,
+  sendBroadcastAnnouncementEmail
 } from "../../lib/resend-mailer.js";
 import { verifyFirebaseIdToken } from "../../lib/firebase-auth.js";
 import { applyOneClickAddonDecision, buildAddonDecisionResultHtml } from "../../lib/addon-decision-service.js";
@@ -262,6 +263,11 @@ export default async (req) => {
         emailRes = await sendReportStatusCustomerEmail(payload, mailerOpts);
       } else if (type === "package_upgrade") {
         emailRes = await sendPackageUpgradeCustomerEmail(payload, mailerOpts);
+      } else if (type === "broadcast_announcement") {
+        emailRes = await sendBroadcastAnnouncementEmail({
+          ...payload,
+          baseSiteUrl: payload.baseSiteUrl || process.env.URL || url.origin || "https://ashtatic.netlify.app"
+        }, mailerOpts);
       } else {
         return new Response(JSON.stringify({ success: false, error: "Tipe notifikasi tidak dikenal." }), { status: 400, headers: corsHeaders });
       }

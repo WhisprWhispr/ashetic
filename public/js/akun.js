@@ -52,7 +52,14 @@ import {
   getCustomerReferralCode,
   getCustomerReferralCredits,
   REFERRAL_DISCOUNT_AMOUNT,
-  LATE_FEE_AMOUNT
+  LATE_FEE_AMOUNT,
+  subscribeBroadcastAnnouncements,
+  doesBroadcastMatchCustomer,
+  triggerBrowserPwaNotification,
+  computeCustomerLoyaltyWallet,
+  getMergedCustomerVouchers,
+  redeemCustomerLoyaltyReward,
+  LOYALTY_REWARDS
 } from "./firebase-config.js";
 import { showToast } from "./toast.js";
 
@@ -125,8 +132,11 @@ document.addEventListener("DOMContentLoaded", () => {
   let currentActiveTx = null;
   let currentBillForModal = null;
   let currentMultiMonthPromo = null;
+  let adminBasePromoVouchers = [];
   let availablePromoVouchers = [];
   let appliedVoucherCode = "";
+  let unsubBroadcasts = null;
+  let latestBroadcastList = [];
 
   // Helpers
   const formatRp = (num) => `Rp ${Number(num || 0).toLocaleString("id-ID")}`;
@@ -630,7 +640,8 @@ document.addEventListener("DOMContentLoaded", () => {
       return bm >= "2027-03" || hasCoveredOfficial;
     });
     currentMultiMonthPromo = promoCfg;
-    availablePromoVouchers = Array.isArray(voucherList) ? voucherList : [];
+    adminBasePromoVouchers = Array.isArray(voucherList) ? voucherList : [];
+    availablePromoVouchers = getMergedCustomerVouchers(adminBasePromoVouchers, activeAccount, allTransactions, new Date());
     monthlyBills = generateMonthlyBills(activeAccount, allTransactions, new Date());
 
     // Otomatis isolir jika ada tagihan aktif yang melewati tanggal 27 (denda dihentikan)
@@ -662,6 +673,7 @@ document.addEventListener("DOMContentLoaded", () => {
     renderMonthlyBills();
     renderTransactionHistory();
     renderFullProfileSection();
+    mountAccountBroadcasts();
     bindCustomerCsLiveChat(activeAccount.ticketId);
     await loadAccountReports();
   }
@@ -1235,6 +1247,36 @@ document.addEventListener("DOMContentLoaded", () => {
 
     currentBillForModal = bill;
     let appliedVoucherEval = null;
+    const chipsEl = document.getElementById("loyaltyVoucherQuickChips");
+    if (chipsEl) {
+      const loyaltyVouchers = (Array.isArray(availablePromoVouchers) ? availablePromoVouchers : []).filter(v => {
+        if (!v.isLoyaltyVoucher || !v.active) return false;
+        const ev = evaluateVoucherDiscount(v.code, 9999999, availablePromoVouchers, allTransactions, new Date());
+        return ev.valid;
+      });
+      if (loyaltyVouchers.length > 0) {
+        chipsEl.classList.remove("hidden");
+        chipsEl.innerHTML = `<span class="text-[11px] text-amber-300 font-semibold mr-1">Kupon Loyalti Anda:</span>` + loyaltyVouchers.map(v => `
+          <button type="button" data-pick-loyalty-voucher="${escapeHtml(v.code)}" class="px-2.5 py-1 rounded-lg bg-amber-950/75 hover:bg-amber-900 border border-amber-500/45 text-amber-200 text-[11px] font-bold transition">
+            <i class="fa-solid fa-ticket mr-1"></i>${escapeHtml(v.code)} (-${formatRp(v.discountValue)})
+          </button>
+        `).join("");
+        chipsEl.querySelectorAll("[data-pick-loyalty-voucher]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            const code = btn.getAttribute("data-pick-loyalty-voucher");
+            const inp = document.getElementById("voucherCodeInput");
+            if (inp) inp.value = code;
+            appliedVoucherCode = code;
+            renderCustomerVoucherBox();
+            showToast(`Kupon Loyalti ${code} dipasang ke tagihan!`, "success");
+          });
+        });
+      } else {
+        chipsEl.classList.add("hidden");
+        chipsEl.innerHTML = "";
+      }
+    }
+
     if (appliedVoucherCode) {
       const checkV = evaluateVoucherDiscount(appliedVoucherCode, bill.totalAmount, availablePromoVouchers, allTransactions, new Date());
       if (checkV.valid) {
@@ -2745,7 +2787,235 @@ document.addEventListener("DOMContentLoaded", () => {
     setEl("memberCardName", activeAccount.fullName || "Pelanggan Ashtatic");
     setEl("memberCardSubId", subId);
     setEl("memberCardPackage", `${activeAccount.packageName || "WiFi AirPro"} (${activeAccount.packageSpeed || "150 Mbps"})`);
+    renderLoyaltyWalletSection();
     renderSpeedTestHistoryChart();
+  }
+
+  function renderLoyaltyWalletSection() {
+    if (!activeAccount) return;
+    const wallet = computeCustomerLoyaltyWallet(activeAccount, allTransactions, new Date());
+
+    const ptsEl = document.getElementById("loyaltyAvailablePoints");
+    const streakEl = document.getElementById("loyaltyOnTimeStreak");
+    const progTxtEl = document.getElementById("loyaltyProgressText");
+    const progBarEl = document.getElementById("loyaltyProgressBar");
+    const breakEl = document.getElementById("loyaltyBreakdownText");
+    const turboBanner = document.getElementById("loyaltyTurboStatusBanner");
+    const turboHeaderBadge = document.getElementById("accTurboBoostBadge");
+    const rewardsGrid = document.getElementById("loyaltyRewardsGrid");
+
+    if (ptsEl) ptsEl.innerText = `${wallet.availablePoints} Poin`;
+    if (streakEl) streakEl.innerText = `${wallet.onTimeStreak} Bulan`;
+    if (progTxtEl) {
+      progTxtEl.innerText = wallet.pointsToNext === 0
+        ? `Siap tukar ${wallet.nextReward?.title || "Hadiah Utama"}!`
+        : `${wallet.availablePoints} / ${wallet.nextReward?.costPoints || 150} Poin menuju ${wallet.nextReward?.badge || "Hadiah"}`;
+    }
+    if (progBarEl) progBarEl.style.width = `${wallet.progressPercent}%`;
+    if (breakEl) {
+      breakEl.innerText = `Sumber poin: ${wallet.onTimeCount}x bayar tepat waktu (+${wallet.onTimePoints} Poin) • ${Number(activeAccount.referralRewardCount || 0)}x referral (+${wallet.referralPoints} Poin)${wallet.spentPoints > 0 ? ` • Terpakai -${wallet.spentPoints} Poin` : ""}`;
+    }
+
+    const tb = wallet.turboBoost;
+    const tbStatus = String(tb?.status || "").toLowerCase();
+    if (turboHeaderBadge) {
+      if (tb && (tbStatus === "pending" || tbStatus === "active")) {
+        turboHeaderBadge.classList.remove("hidden");
+        turboHeaderBadge.innerHTML = `<i class="fa-solid fa-bolt mr-1"></i>${tbStatus === "active" ? "TURBO AKTIF" : "TURBO DIPROSES"}`;
+      } else {
+        turboHeaderBadge.classList.add("hidden");
+      }
+    }
+    if (turboBanner) {
+      if (tb && tbStatus === "pending") {
+        turboBanner.classList.remove("hidden");
+        turboBanner.innerHTML = `<i class="fa-solid fa-bolt text-amber-300 mr-1.5"></i><strong>Permintaan Turbo Boost +${tb.boostMbps || 50} Mbps (${tb.durationDays || 3} Hari)</strong> sedang diproses tim jaringan.`;
+      } else if (tb && tbStatus === "active") {
+        const expText = tb.expiresAt ? new Date(tb.expiresAt).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "-";
+        turboBanner.classList.remove("hidden");
+        turboBanner.innerHTML = `<i class="fa-solid fa-bolt text-emerald-300 mr-1.5"></i><strong>Turbo Boost +${tb.boostMbps || 50} Mbps AKTIF!</strong> Nikmati kecepatan ekstra hingga ${expText}.`;
+      } else {
+        turboBanner.classList.add("hidden");
+      }
+    }
+
+    if (rewardsGrid) {
+      rewardsGrid.innerHTML = LOYALTY_REWARDS.map(r => {
+        const canAfford = wallet.availablePoints >= r.costPoints;
+        return `
+          <div class="p-3 rounded-xl bg-slate-950/90 border ${canAfford ? "border-emerald-500/40" : "border-slate-800"} flex flex-col justify-between gap-2.5">
+            <div class="space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <span class="px-2 py-0.5 rounded bg-amber-950/80 border border-amber-500/40 text-amber-300 font-mono text-[10px] font-bold">${r.costPoints} Poin</span>
+                <i class="fa-solid ${r.icon} text-cyan-400"></i>
+              </div>
+              <div class="font-bold text-white text-xs">${r.title}</div>
+              <p class="text-[11px] text-slate-400 leading-snug">${r.desc}</p>
+            </div>
+            <button type="button" data-loyalty-redeem="${r.id}" ${canAfford ? "" : "disabled"} class="w-full py-2 rounded-lg text-[11px] font-black uppercase transition ${
+              canAfford
+                ? "bg-gradient-to-r from-amber-500 to-emerald-500 hover:brightness-110 text-slate-950 cursor-pointer"
+                : "bg-slate-900 border border-slate-800 text-slate-500 cursor-not-allowed"
+            }">
+              ${canAfford ? `Tukar ${r.costPoints} Poin` : `Kurang ${r.costPoints - wallet.availablePoints} Poin`}
+            </button>
+          </div>
+        `;
+      }).join("");
+
+      rewardsGrid.querySelectorAll("[data-loyalty-redeem]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const rId = btn.getAttribute("data-loyalty-redeem");
+          const reward = LOYALTY_REWARDS.find(x => x.id === rId);
+          if (!reward) return;
+          if (!window.confirm(`Tukar ${reward.costPoints} Poin Loyalti Anda untuk "${reward.title}"?`)) return;
+          btn.disabled = true;
+          const res = await redeemCustomerLoyaltyReward(activeAccount, rId, allTransactions);
+          if (res.success) {
+            activeAccount.loyaltyRedemptions = res.loyaltyRedemptions;
+            if (res.turboBoostRequest) activeAccount.turboBoostRequest = res.turboBoostRequest;
+            const mIdx = allAccounts.findIndex(a => a.ticketId === activeAccount.ticketId);
+            if (mIdx !== -1) allAccounts[mIdx] = activeAccount;
+            try { localStorage.setItem(SESSION_ACCOUNTS_CACHE_KEY, JSON.stringify(allAccounts)); } catch {}
+            availablePromoVouchers = getMergedCustomerVouchers(adminBasePromoVouchers, activeAccount, allTransactions, new Date());
+            if (res.redemption?.voucherCode) {
+              appliedVoucherCode = res.redemption.voucherCode;
+              const vInp = document.getElementById("voucherCodeInput");
+              if (vInp) vInp.value = appliedVoucherCode;
+            }
+            renderCustomerVoucherBox();
+            renderLoyaltyWalletSection();
+            showToast(res.message, "success", 4500);
+          } else {
+            btn.disabled = false;
+            showToast(res.message || "Gagal menukar poin.", "error");
+          }
+        });
+      });
+    }
+  }
+
+  function updatePushNotificationButtonUI() {
+    const btn = document.getElementById("btnEnableBroadcastPush");
+    if (!btn) return;
+    if (!("Notification" in window)) {
+      btn.classList.add("hidden");
+      return;
+    }
+    const granted = Notification.permission === "granted";
+    btn.className = granted
+      ? "px-3 py-2 rounded-xl bg-emerald-950/75 border border-emerald-500/45 text-emerald-300 text-xs font-bold flex items-center gap-1.5 transition"
+      : "px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-amber-300 text-xs font-bold flex items-center gap-1.5 transition";
+    btn.innerHTML = granted
+      ? `<i class="fa-solid fa-bell"></i> <span>Notif Aktif</span>`
+      : `<i class="fa-regular fa-bell"></i> <span>Notif</span>`;
+  }
+
+  const btnEnableBroadcastPush = document.getElementById("btnEnableBroadcastPush");
+  if (btnEnableBroadcastPush) {
+    updatePushNotificationButtonUI();
+    btnEnableBroadcastPush.addEventListener("click", async () => {
+      if (!("Notification" in window)) {
+        showToast("Browser ini belum mendukung notifikasi push.", "warning");
+        return;
+      }
+      if (Notification.permission === "granted") {
+        await triggerBrowserPwaNotification("Notifikasi Ashtatic Aktif", "Anda akan menerima pengumuman penting & maintenance jaringan langsung di perangkat ini.");
+        showToast("Notifikasi pengumuman sudah aktif di perangkat ini.", "success");
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      updatePushNotificationButtonUI();
+      if (perm === "granted") {
+        await triggerBrowserPwaNotification("Notifikasi Ashtatic Diaktifkan!", "Terima kasih! Pengumuman penting & promo akan muncul di perangkat Anda.");
+        showToast("Notifikasi pengumuman PWA berhasil diaktifkan!", "success");
+      } else {
+        showToast("Izin notifikasi ditolak di browser Anda.", "warning");
+      }
+    });
+  }
+
+  function renderCustomerBroadcastBanners() {
+    const wrap = document.getElementById("accountBroadcastBannerList");
+    if (!wrap || !activeAccount) return;
+    let dismissed = [];
+    try {
+      dismissed = JSON.parse(localStorage.getItem("ashtatic_dismissed_broadcasts") || "[]");
+    } catch {}
+    let pushed = [];
+    try {
+      pushed = JSON.parse(localStorage.getItem("ashtatic_pushed_broadcasts") || "[]");
+    } catch {}
+
+    const visible = (Array.isArray(latestBroadcastList) ? latestBroadcastList : []).filter(item =>
+      doesBroadcastMatchCustomer(item, activeAccount) && !dismissed.includes(item.id)
+    );
+
+    if (visible.length === 0) {
+      wrap.classList.add("hidden");
+      wrap.innerHTML = "";
+      return;
+    }
+
+    const newestUnpushed = visible.find(item => !pushed.includes(item.id));
+    if (newestUnpushed && typeof Notification !== "undefined" && Notification.permission === "granted") {
+      pushed.push(newestUnpushed.id);
+      try { localStorage.setItem("ashtatic_pushed_broadcasts", JSON.stringify(pushed.slice(-40))); } catch {}
+      triggerBrowserPwaNotification(newestUnpushed.title, newestUnpushed.message, "/akun");
+    }
+
+    const styles = {
+      maintenance: { box: "bg-amber-950/60 border-amber-500/50 text-amber-100", badge: "bg-amber-400 text-slate-950", icon: "fa-screwdriver-wrench text-amber-400", label: "Maintenance" },
+      warning: { box: "bg-rose-950/65 border-rose-500/50 text-rose-100", badge: "bg-rose-500 text-white", icon: "fa-triangle-exclamation text-rose-400", label: "Penting" },
+      promo: { box: "bg-emerald-950/55 border-emerald-500/50 text-emerald-100", badge: "bg-emerald-400 text-slate-950", icon: "fa-gift text-emerald-400", label: "Promo" },
+      info: { box: "bg-cyan-950/55 border-cyan-500/45 text-cyan-100", badge: "bg-cyan-400 text-slate-950", icon: "fa-bullhorn text-cyan-300", label: "Pengumuman" }
+    };
+
+    wrap.classList.remove("hidden");
+    wrap.innerHTML = visible.map(item => {
+      const st = styles[String(item.category || "info").toLowerCase()] || styles.info;
+      const dt = item.createdAt ? new Date(item.createdAt).toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+      return `
+        <div class="p-3.5 sm:p-4 rounded-2xl border ${st.box} flex items-start justify-between gap-3 text-xs shadow-lg">
+          <div class="flex items-start gap-2.5 min-w-0 flex-1">
+            <div class="w-8 h-8 rounded-xl bg-black/30 border border-white/10 flex items-center justify-center shrink-0 mt-0.5">
+              <i class="fa-solid ${st.icon}"></i>
+            </div>
+            <div class="min-w-0 space-y-1">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${st.badge}">${st.label}</span>
+                <strong class="text-white text-xs sm:text-sm">${escapeHtml(item.title)}</strong>
+                ${dt ? `<span class="text-[10px] font-mono opacity-75">${escapeHtml(dt)}</span>` : ""}
+              </div>
+              <p class="text-[11px] sm:text-xs opacity-90 leading-relaxed whitespace-pre-line">${escapeHtml(item.message)}</p>
+            </div>
+          </div>
+          <button type="button" data-dismiss-bc="${escapeHtml(item.id)}" class="px-2.5 py-1 rounded-lg bg-black/30 hover:bg-black/50 border border-white/15 text-[10px] font-bold shrink-0 transition">
+            Tutup
+          </button>
+        </div>
+      `;
+    }).join("");
+
+    wrap.querySelectorAll("[data-dismiss-bc]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-dismiss-bc");
+        try {
+          const cur = JSON.parse(localStorage.getItem("ashtatic_dismissed_broadcasts") || "[]");
+          if (!cur.includes(id)) cur.push(id);
+          localStorage.setItem("ashtatic_dismissed_broadcasts", JSON.stringify(cur.slice(-40)));
+        } catch {}
+        renderCustomerBroadcastBanners();
+      });
+    });
+  }
+
+  function mountAccountBroadcasts() {
+    if (typeof unsubBroadcasts === "function") return;
+    unsubBroadcasts = subscribeBroadcastAnnouncements((items) => {
+      latestBroadcastList = Array.isArray(items) ? items : [];
+      renderCustomerBroadcastBanners();
+    });
   }
 
   const btnProfToggleWifiPass = document.getElementById("btnProfToggleWifiPass");
@@ -4439,6 +4709,36 @@ document.addEventListener("DOMContentLoaded", () => {
 
     box.classList.remove("hidden");
     if (errEl) errEl.classList.add("hidden");
+
+    const chipsEl = document.getElementById("loyaltyVoucherQuickChips");
+    if (chipsEl) {
+      const loyaltyVouchers = (Array.isArray(availablePromoVouchers) ? availablePromoVouchers : []).filter(v => {
+        if (!v.isLoyaltyVoucher || !v.active) return false;
+        const ev = evaluateVoucherDiscount(v.code, 9999999, availablePromoVouchers, allTransactions, new Date());
+        return ev.valid;
+      });
+      if (loyaltyVouchers.length > 0) {
+        chipsEl.classList.remove("hidden");
+        chipsEl.innerHTML = `<span class="text-[11px] text-amber-300 font-semibold mr-1">Kupon Loyalti Anda:</span>` + loyaltyVouchers.map(v => `
+          <button type="button" data-pick-loyalty-voucher="${escapeHtml(v.code)}" class="px-2.5 py-1 rounded-lg bg-amber-950/75 hover:bg-amber-900 border border-amber-500/45 text-amber-200 text-[11px] font-bold transition">
+            <i class="fa-solid fa-ticket mr-1"></i>${escapeHtml(v.code)} (-${formatRp(v.discountValue)})
+          </button>
+        `).join("");
+        chipsEl.querySelectorAll("[data-pick-loyalty-voucher]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            const code = btn.getAttribute("data-pick-loyalty-voucher");
+            const inp = document.getElementById("voucherCodeInput");
+            if (inp) inp.value = code;
+            appliedVoucherCode = code;
+            renderCustomerVoucherBox();
+            showToast(`Kupon Loyalti ${code} dipasang ke tagihan!`, "success");
+          });
+        });
+      } else {
+        chipsEl.classList.add("hidden");
+        chipsEl.innerHTML = "";
+      }
+    }
 
     if (appliedVoucherCode) {
       const sampleBill = monthlyBills.find(b => b.status !== "paid" && !b.isLockedBeforeLaunch);

@@ -2901,12 +2901,12 @@ export function getCustomerReferralCredits(customer, transactions = []) {
 }
 
 export const DEFAULT_COVERAGE_AREAS = [
-  { id: "cov-mataram", areaName: "Mataram & Selaparang", status: "tersedia", note: "Sinyal Penuh AirPro • Pasang 1x24 Jam" },
-  { id: "cov-ampenan", areaName: "Ampenan & Sekarbela", status: "tersedia", note: "Tercover Pemancar Utama" },
-  { id: "cov-cakra", areaName: "Cakranegara & Sandubaya", status: "tersedia", note: "Tersedia Paket 100-200 Mbps" },
-  { id: "cov-batulayar", areaName: "Batu Layar & Senggigi", status: "terbatas", note: "Slot Pemancar Terbatas" },
-  { id: "cov-gerung", areaName: "Gerung & Kediri (Lobar)", status: "terbatas", note: "Survey Titik Lokasi Cepat" },
-  { id: "cov-praya", areaName: "Praya & Sekitarnya", status: "segera", note: "Pemasangan Tower Baru Segera Hadir" }
+  { id: "cov-mataram", areaName: "Mataram & Selaparang", status: "tersedia", note: "Sinyal Penuh AirPro • Pasang 1x24 Jam", lat: -8.5833, lng: 116.1167, radiusKm: 8 },
+  { id: "cov-ampenan", areaName: "Ampenan & Sekarbela", status: "tersedia", note: "Tercover Pemancar Utama", lat: -8.5758, lng: 116.0772, radiusKm: 7 },
+  { id: "cov-cakra", areaName: "Cakranegara & Sandubaya", status: "tersedia", note: "Tersedia Paket 100-200 Mbps", lat: -8.5875, lng: 116.1365, radiusKm: 8 },
+  { id: "cov-batulayar", areaName: "Batu Layar & Senggigi", status: "terbatas", note: "Slot Pemancar Terbatas", lat: -8.5236, lng: 116.0686, radiusKm: 9 },
+  { id: "cov-gerung", areaName: "Gerung & Kediri (Lobar)", status: "terbatas", note: "Survey Titik Lokasi Cepat", lat: -8.6852, lng: 116.1258, radiusKm: 9 },
+  { id: "cov-praya", areaName: "Praya & Sekitarnya", status: "segera", note: "Pemasangan Tower Baru Segera Hadir", lat: -8.7058, lng: 116.2703, radiusKm: 10 }
 ];
 
 const DEFAULT_NET_STATUS = {
@@ -4214,4 +4214,529 @@ export async function saveCustomerSpeedTestHistory(ticketId, speedRes = {}, exis
   }
 
   return { success: fsOk || srvOk, entry, speedTestHistory: nextHistory };
+}
+
+// ============================================================================
+// FITUR #1: PINPOINT GPS, PETA JANGKAUAN BTS & RUTE TEKNISI GOOGLE MAPS
+// ============================================================================
+
+export function parseCoordinatesString(coordStr) {
+  const raw = String(coordStr || "").trim();
+  if (!raw) return null;
+  const m = raw.match(/(-?\d{1,3}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)/);
+  if (!m) return null;
+  const lat = Number(m[1]);
+  const lng = Number(m[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  const latFixed = Number(lat.toFixed(6));
+  const lngFixed = Number(lng.toFixed(6));
+  return {
+    lat: latFixed,
+    lng: lngFixed,
+    coordText: `${latFixed}, ${lngFixed}`,
+    mapsPinUrl: `https://maps.google.com/?q=${latFixed},${lngFixed}`,
+    mapsDirUrl: `https://www.google.com/maps/dir/?api=1&destination=${latFixed},${lngFixed}`,
+    osmEmbedUrl: buildOsmEmbedUrl(latFixed, lngFixed)
+  };
+}
+
+export function buildOsmEmbedUrl(lat, lng, delta = 0.008) {
+  const nLat = Number(lat);
+  const nLng = Number(lng);
+  if (!Number.isFinite(nLat) || !Number.isFinite(nLng)) return "";
+  const minLng = (nLng - delta).toFixed(6);
+  const minLat = (nLat - delta).toFixed(6);
+  const maxLng = (nLng + delta).toFixed(6);
+  const maxLat = (nLat + delta).toFixed(6);
+  return `https://www.openstreetmap.org/export/embed.html?bbox=${minLng}%2C${minLat}%2C${maxLng}%2C${maxLat}&layer=mapnik&marker=${nLat.toFixed(6)}%2C${nLng.toFixed(6)}`;
+}
+
+export function buildTechnicianMapsRouteUrl(coordinates = "", address = "") {
+  const parsed = parseCoordinatesString(coordinates);
+  if (parsed) return parsed.mapsDirUrl;
+  const cleanAddr = String(address || "").trim();
+  if (!cleanAddr) return "";
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(cleanAddr)}`;
+}
+
+export function calculateHaversineKm(lat1, lng1, lat2, lng2) {
+  const toRad = (deg) => (Number(deg) * Math.PI) / 180;
+  const dLat = toRad(Number(lat2) - Number(lat1));
+  const dLng = toRad(Number(lng2) - Number(lng1));
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return 6371 * c;
+}
+
+export function evaluateGpsCoverage(lat, lng, areasList = []) {
+  const nLat = Number(lat);
+  const nLng = Number(lng);
+  if (!Number.isFinite(nLat) || !Number.isFinite(nLng)) return null;
+  const list = Array.isArray(areasList) && areasList.length > 0 ? areasList : DEFAULT_COVERAGE_AREAS;
+
+  const withCoords = list
+    .filter(a => Number.isFinite(Number(a?.lat)) && Number.isFinite(Number(a?.lng)))
+    .map(a => {
+      const distKm = calculateHaversineKm(nLat, nLng, Number(a.lat), Number(a.lng));
+      const radiusKm = Math.max(1, Number(a.radiusKm || 8));
+      return {
+        ...a,
+        radiusKm,
+        distanceKm: Number(distKm.toFixed(2)),
+        inRadius: distKm <= radiusKm
+      };
+    })
+    .sort((a, b) => a.distanceKm - b.distanceKm);
+
+  if (withCoords.length === 0) return null;
+  const nearest = withCoords[0];
+  let signalTier = "far";
+  if (nearest.status !== "segera" && nearest.distanceKm <= nearest.radiusKm * 0.65) {
+    signalTier = "strong";
+  } else if (nearest.distanceKm <= nearest.radiusKm) {
+    signalTier = "reachable";
+  }
+
+  return {
+    nearestArea: nearest,
+    distanceKm: nearest.distanceKm,
+    radiusKm: nearest.radiusKm,
+    signalTier,
+    allDistances: withCoords.slice(0, 4)
+  };
+}
+
+// ============================================================================
+// FITUR #3: BROADCAST PENGUMUMAN RESMI & NOTIFIKASI PUSH PWA PELANGGAN
+// ============================================================================
+
+export async function getBroadcastAnnouncements() {
+  if (isFirestoreAvailable && db) {
+    try {
+      const snap = await getDoc(doc(db, "settings", "broadcast_announcements"));
+      if (snap.exists() && Array.isArray(snap.data()?.items)) {
+        return snap.data().items;
+      }
+    } catch {}
+  }
+  try {
+    const res = await fetch("/api/broadcasts");
+    if (res.ok && (res.headers.get("content-type") || "").includes("application/json")) {
+      const json = await res.json();
+      if (json?.success && Array.isArray(json.items)) return json.items;
+    }
+  } catch {}
+  return [];
+}
+
+export async function saveBroadcastAnnouncements(items = [], adminToken = "") {
+  const cleanItems = (Array.isArray(items) ? items : []).slice(0, 30);
+  let fsOk = false;
+  let srvOk = false;
+  if (isFirestoreAvailable && db) {
+    try {
+      await setDoc(doc(db, "settings", "broadcast_announcements"), {
+        items: cleanItems,
+        updatedAt: new Date().toISOString()
+      }, { merge: true });
+      fsOk = true;
+    } catch {}
+  }
+  try {
+    const res = await fetch("/api/admin/broadcasts", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ items: cleanItems })
+    });
+    if (res.ok) srvOk = true;
+  } catch {}
+  return { success: fsOk || srvOk, items: cleanItems };
+}
+
+export function subscribeBroadcastAnnouncements(onChange) {
+  getBroadcastAnnouncements().then(items => {
+    if (typeof onChange === "function") onChange(items);
+  });
+  if (isFirestoreAvailable && db) {
+    try {
+      return onSnapshot(doc(db, "settings", "broadcast_announcements"), (snap) => {
+        if (snap.exists() && Array.isArray(snap.data()?.items) && typeof onChange === "function") {
+          onChange(snap.data().items);
+        }
+      });
+    } catch {}
+  }
+  return () => {};
+}
+
+export function doesBroadcastMatchCustomer(announcement, customer) {
+  if (!announcement || announcement.active === false) return false;
+  const targetType = String(announcement.targetType || "all").toLowerCase();
+  const targetValue = String(announcement.targetValue || "").trim().toLowerCase();
+  if (targetType === "all") return true;
+  if (!customer) return false;
+
+  const st = String(customer.status || "").toLowerCase();
+  if (targetType === "active") return st === "selesai" || st === "aktif";
+  if (targetType === "package") {
+    const pkgHay = `${customer.packageId || ""} ${customer.packageName || ""} ${customer.packageSpeed || ""}`.toLowerCase();
+    return targetValue ? pkgHay.includes(targetValue) : true;
+  }
+  if (targetType === "area") {
+    const addrHay = `${customer.address || ""} ${customer.area || ""}`.toLowerCase();
+    return targetValue ? addrHay.includes(targetValue) : true;
+  }
+  return true;
+}
+
+export async function sendBroadcastEmailNotification(payload = {}, adminToken = "") {
+  try {
+    const res = await fetch("/api/notify/customer-update", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({
+        type: "broadcast_announcement",
+        ...payload
+      })
+    });
+    return await res.json();
+  } catch (err) {
+    return { success: false, error: err?.message || "network_error" };
+  }
+}
+
+export async function triggerBrowserPwaNotification(title, body, urlPath = "/akun") {
+  if (typeof window === "undefined" || !("Notification" in window)) return false;
+  if (Notification.permission !== "granted") return false;
+  try {
+    const options = {
+      body: String(body || ""),
+      icon: "/images/ashtatic-logo.png",
+      badge: "/images/ashtatic-logo.png",
+      tag: `ashtatic-bc-${Date.now()}`,
+      data: { url: urlPath }
+    };
+    if ("serviceWorker" in navigator) {
+      const reg = await navigator.serviceWorker.ready;
+      if (reg && typeof reg.showNotification === "function") {
+        await reg.showNotification(String(title || "Info Ashtatic"), options);
+        return true;
+      }
+    }
+    new Notification(String(title || "Info Ashtatic"), options);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ============================================================================
+// FITUR #4: DOMPET KOMISI REFERRAL & POIN LOYALTI "BAYAR TEPAT WAKTU"
+// ============================================================================
+
+export const ON_TIME_PAYMENT_POINTS = 100;
+export const REFERRAL_LOYALTY_POINTS = 150;
+
+export const LOYALTY_REWARDS = [
+  {
+    id: "turbo_boost_3d",
+    type: "turbo_boost",
+    title: "Turbo Boost +50 Mbps (3 Hari)",
+    costPoints: 150,
+    boostMbps: 50,
+    durationDays: 3,
+    badge: "+50 Mbps • 3 Hari",
+    icon: "fa-bolt",
+    desc: "Ajukan upgrade kecepatan sementara +50 Mbps selama 3 hari tanpa biaya tambahan."
+  },
+  {
+    id: "disc_15k",
+    type: "bill_discount",
+    title: "Kupon Potongan Tagihan Rp 15.000",
+    costPoints: 200,
+    discountAmount: 15000,
+    badge: "Diskon Rp 15.000",
+    icon: "fa-ticket",
+    desc: "Langsung menjadi voucher potongan Rp 15.000 untuk pembayaran tagihan QRIS."
+  },
+  {
+    id: "disc_30k",
+    type: "bill_discount",
+    title: "Kupon Potongan Tagihan Rp 30.000",
+    costPoints: 350,
+    discountAmount: 30000,
+    badge: "Diskon Rp 30.000",
+    icon: "fa-sack-dollar",
+    desc: "Potongan tagihan Rp 30.000 untuk pelanggan setia dengan riwayat bayar tepat waktu."
+  }
+];
+
+export function computeCustomerLoyaltyWallet(customer, transactions = [], now = new Date()) {
+  if (!customer) {
+    return {
+      onTimeCount: 0,
+      onTimeStreak: 0,
+      onTimePoints: 0,
+      referralPoints: 0,
+      bonusPoints: 0,
+      totalEarnedPoints: 0,
+      spentPoints: 0,
+      availablePoints: 0,
+      nextReward: LOYALTY_REWARDS[0],
+      progressPercent: 0,
+      pointsToNext: LOYALTY_REWARDS[0].costPoints,
+      activeVouchers: [],
+      redemptions: [],
+      turboBoost: null
+    };
+  }
+
+  const txList = Array.isArray(transactions) ? transactions : [];
+  const paidSorted = txList
+    .filter(t => ["paid", "lunas", "settlement", "completed"].includes(String(t?.status || "").toLowerCase()))
+    .sort((a, b) => String(a.billingMonth || "").localeCompare(String(b.billingMonth || "")));
+
+  const seenOnTimeMonth = new Set();
+  let onTimeCount = 0;
+  let onTimeStreak = 0;
+
+  for (const tx of paidSorted) {
+    const bm = String(tx.billingMonth || "");
+    const paidAtRaw = tx.paidAt || tx.updatedAt || tx.createdAt;
+    const paidDate = paidAtRaw ? new Date(paidAtRaw) : null;
+    let isOnTime = Number(tx.lateFee || 0) === 0;
+    if (isOnTime && bm && /^\d{4}-\d{2}$/.test(bm) && paidDate && !Number.isNaN(paidDate.getTime())) {
+      const [yy, mm] = bm.split("-").map(Number);
+      const dueDeadline = new Date(yy, mm - 1, DUE_DAY_OF_MONTH, 23, 59, 59, 999);
+      if (paidDate.getTime() > dueDeadline.getTime()) isOnTime = false;
+    }
+    if (bm && seenOnTimeMonth.has(bm)) continue;
+    if (bm) seenOnTimeMonth.add(bm);
+
+    if (isOnTime) {
+      onTimeCount += 1;
+      onTimeStreak += 1;
+    } else {
+      onTimeStreak = 0;
+    }
+  }
+
+  const onTimePoints = onTimeCount * ON_TIME_PAYMENT_POINTS;
+  const referralCount = Number(customer.referralRewardCount || 0);
+  const referralPoints = referralCount * REFERRAL_LOYALTY_POINTS;
+  const bonusPoints = Math.max(0, Number(customer.bonusLoyaltyPoints || 0));
+  const totalEarnedPoints = onTimePoints + referralPoints + bonusPoints;
+
+  const redemptions = Array.isArray(customer.loyaltyRedemptions) ? customer.loyaltyRedemptions : [];
+  const spentPoints = redemptions.reduce((sum, r) => sum + Math.max(0, Number(r?.costPoints || 0)), 0);
+  const availablePoints = Math.max(0, totalEarnedPoints - spentPoints);
+
+  // Hitung voucher loyalti yang masih aktif (belum terpakai pada transaksi lunas/pending aktif)
+  const activeVouchers = redemptions
+    .filter(r => r && r.type === "bill_discount" && r.voucherCode && Number(r.discountAmount || 0) > 0)
+    .map(r => ({
+      id: r.id || r.voucherCode,
+      code: String(r.voucherCode).toUpperCase(),
+      title: r.title || `Kupon Loyalti Rp ${Number(r.discountAmount).toLocaleString("id-ID")}`,
+      discountType: "fixed",
+      discountValue: Number(r.discountAmount),
+      minSubtotal: Math.max(10000, Number(r.discountAmount) + 5000),
+      expiresAt: "",
+      perCustomerOnce: true,
+      active: true,
+      isLoyaltyVoucher: true,
+      redeemedAt: r.redeemedAt || ""
+    }))
+    .filter(v => {
+      const used = txList.some(tx => {
+        if (String(tx.voucherCode || "").toUpperCase() !== v.code) return false;
+        const st = String(tx.status || "").toLowerCase();
+        const notExpiredPending = st === "pending" && (!tx.expiredAtISO || new Date(tx.expiredAtISO).getTime() > now.getTime());
+        return ["paid", "lunas", "settlement", "completed"].includes(st) || notExpiredPending;
+      });
+      return !used;
+    });
+
+  const sortedRewards = [...LOYALTY_REWARDS].sort((a, b) => a.costPoints - b.costPoints);
+  const nextReward = sortedRewards.find(r => r.costPoints > availablePoints) || sortedRewards[sortedRewards.length - 1];
+  const progressPercent = nextReward ? Math.min(100, Math.round((availablePoints / nextReward.costPoints) * 100)) : 100;
+  const pointsToNext = nextReward ? Math.max(0, nextReward.costPoints - availablePoints) : 0;
+
+  return {
+    onTimeCount,
+    onTimeStreak,
+    onTimePoints,
+    referralPoints,
+    bonusPoints,
+    totalEarnedPoints,
+    spentPoints,
+    availablePoints,
+    nextReward,
+    progressPercent,
+    pointsToNext,
+    activeVouchers,
+    redemptions,
+    turboBoost: customer.turboBoostRequest || null
+  };
+}
+
+export function getMergedCustomerVouchers(adminVouchers = [], customer, transactions = [], now = new Date()) {
+  const wallet = computeCustomerLoyaltyWallet(customer, transactions, now);
+  const base = Array.isArray(adminVouchers) ? adminVouchers : [];
+  return [...wallet.activeVouchers, ...base];
+}
+
+export async function redeemCustomerLoyaltyReward(customer, rewardId, transactions = []) {
+  if (!customer || !customer.ticketId) return { success: false, message: "Data pelanggan tidak ditemukan." };
+  const reward = LOYALTY_REWARDS.find(r => r.id === rewardId);
+  if (!reward) return { success: false, message: "Jenis hadiah tidak valid." };
+
+  const wallet = computeCustomerLoyaltyWallet(customer, transactions, new Date());
+  if (wallet.availablePoints < reward.costPoints) {
+    return {
+      success: false,
+      message: `Poin loyalti Anda belum cukup (${wallet.availablePoints} / ${reward.costPoints} Poin).`
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+  const redemption = {
+    id: `LYT-${Date.now()}-${suffix}`,
+    rewardId: reward.id,
+    type: reward.type,
+    title: reward.title,
+    costPoints: reward.costPoints,
+    discountAmount: reward.discountAmount || 0,
+    boostMbps: reward.boostMbps || 0,
+    durationDays: reward.durationDays || 0,
+    voucherCode: reward.type === "bill_discount" ? `ASH-LYT-${suffix}` : "",
+    status: reward.type === "turbo_boost" ? "pending" : "available",
+    redeemedAt: nowIso
+  };
+
+  const nextRedemptions = [redemption, ...(Array.isArray(customer.loyaltyRedemptions) ? customer.loyaltyRedemptions : [])].slice(0, 50);
+  const updatePayload = {
+    loyaltyRedemptions: nextRedemptions,
+    updatedAt: nowIso
+  };
+
+  let nextTurbo = customer.turboBoostRequest || null;
+  if (reward.type === "turbo_boost") {
+    nextTurbo = {
+      status: "pending",
+      rewardId: reward.id,
+      title: reward.title,
+      boostMbps: reward.boostMbps,
+      durationDays: reward.durationDays,
+      requestedAt: nowIso
+    };
+    updatePayload.turboBoostRequest = nextTurbo;
+  }
+
+  let fsOk = false;
+  let srvOk = false;
+  const cleanTicket = String(customer.ticketId).trim().toUpperCase();
+
+  if (isFirestoreAvailable && db) {
+    try {
+      await updateDoc(doc(db, "registrations", cleanTicket), updatePayload);
+      fsOk = true;
+    } catch {}
+  }
+
+  try {
+    const res = await fetch("/api/account/loyalty-redeem", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ticketId: cleanTicket,
+        redemption,
+        turboBoostRequest: reward.type === "turbo_boost" ? nextTurbo : undefined
+      })
+    });
+    if (res.ok) srvOk = true;
+  } catch {}
+
+  if (fsOk || srvOk) {
+    appendCustomerActivityLog(cleanTicket, {
+      action: "loyalty_redeemed",
+      label: `Penukaran ${reward.costPoints} Poin Loyalti`,
+      detail: `${reward.title}${redemption.voucherCode ? ` (Kode: ${redemption.voucherCode})` : ""}`,
+      actor: "Pelanggan",
+      timestamp: nowIso
+    });
+  }
+
+  return {
+    success: fsOk || srvOk,
+    redemption,
+    loyaltyRedemptions: nextRedemptions,
+    turboBoostRequest: nextTurbo,
+    message: fsOk || srvOk
+      ? `${reward.title} berhasil ditukar!`
+      : "Gagal menukar poin. Pastikan aturan database & koneksi tersedia."
+  };
+}
+
+export async function resolveCustomerTurboBoost(ticketId, nextStatus = "active", currentTurbo = {}, adminToken = "") {
+  const cleanTicket = String(ticketId || "").trim().toUpperCase();
+  if (!cleanTicket) return { success: false };
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const durationDays = Math.max(1, Number(currentTurbo?.durationDays || 3));
+  const expiresAt = nextStatus === "active"
+    ? new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString()
+    : currentTurbo?.expiresAt || "";
+
+  const nextTurbo = {
+    ...(currentTurbo || {}),
+    status: nextStatus,
+    activatedAt: nextStatus === "active" ? nowIso : (currentTurbo?.activatedAt || ""),
+    expiresAt,
+    updatedAt: nowIso
+  };
+
+  let fsOk = false;
+  let srvOk = false;
+  if (isFirestoreAvailable && db) {
+    try {
+      await updateDoc(doc(db, "registrations", cleanTicket), {
+        turboBoostRequest: nextTurbo,
+        updatedAt: nowIso
+      });
+      fsOk = true;
+    } catch {}
+  }
+  try {
+    const res = await fetch("/api/admin/loyalty/turbo-boost", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ ticketId: cleanTicket, turboBoostRequest: nextTurbo })
+    });
+    if (res.ok) srvOk = true;
+  } catch {}
+
+  if (fsOk || srvOk) {
+    appendCustomerActivityLog(cleanTicket, {
+      action: "turbo_boost_updated",
+      label: nextStatus === "active" ? "Turbo Boost +50 Mbps Diaktifkan" : "Status Turbo Boost Diperbarui",
+      detail: nextStatus === "active" ? `Aktif selama ${durationDays} hari hingga ${new Date(expiresAt).toLocaleDateString("id-ID")}` : `Status: ${nextStatus}`,
+      actor: "Admin",
+      timestamp: nowIso
+    });
+  }
+  return { success: fsOk || srvOk, turboBoostRequest: nextTurbo };
 }

@@ -18,7 +18,8 @@ import {
   sendReportStatusCustomerEmail,
   sendPackageUpgradeCustomerEmail,
   sendAddonExpiryH3CustomerEmail,
-  sendAddonDecisionAdminEmail
+  sendAddonDecisionAdminEmail,
+  sendBroadcastAnnouncementEmail
 } from "./lib/resend-mailer.js";
 import { verifyFirebaseIdToken } from "./lib/firebase-auth.js";
 import { applyOneClickAddonDecision, buildAddonDecisionResultHtml, patchFirestoreRegistration } from "./lib/addon-decision-service.js";
@@ -46,6 +47,7 @@ const WIFI_SYNC_CONFIG_FILE = path.join(__dirname, "data", "wifi-cloud-sync.json
 const NETWORK_STATUS_FILE = path.join(__dirname, "data", "network-status.json");
 const CS_CHATS_FILE = path.join(__dirname, "data", "cs-chats.json");
 const COVERAGE_AREAS_FILE = path.join(__dirname, "data", "coverage-areas.json");
+const BROADCAST_ANNOUNCEMENTS_FILE = path.join(__dirname, "data", "broadcast-announcements.json");
 const MULTI_MONTH_PROMO_FILE = path.join(__dirname, "data", "multi-month-promo.json");
 const PROMO_VOUCHERS_FILE = path.join(__dirname, "data", "promo-vouchers.json");
 const DEFAULT_MULTI_MONTH_PROMO = {
@@ -1738,6 +1740,12 @@ app.post("/api/notify/customer-update", verifyAdmin, async (req, res) => {
       emailRes = await sendReportStatusCustomerEmail(body);
     } else if (type === "package_upgrade") {
       emailRes = await sendPackageUpgradeCustomerEmail(body);
+    } else if (type === "broadcast_announcement") {
+      const reqOrigin = `${req.protocol}://${req.get("host")}`;
+      emailRes = await sendBroadcastAnnouncementEmail({
+        ...body,
+        baseSiteUrl: body.baseSiteUrl || reqOrigin
+      });
     } else {
       return res.status(400).json({ success: false, error: "Tipe notifikasi tidak dikenal." });
     }
@@ -2019,12 +2027,12 @@ const DEFAULT_NETWORK_STATUS = {
 };
 
 const DEFAULT_COVERAGE_AREAS = [
-  { id: "cov-mataram", areaName: "Mataram & Selaparang", status: "tersedia", note: "Sinyal Penuh AirPro • Pasang 1x24 Jam" },
-  { id: "cov-ampenan", areaName: "Ampenan & Sekarbela", status: "tersedia", note: "Tercover Pemancar Utama" },
-  { id: "cov-cakra", areaName: "Cakranegara & Sandubaya", status: "tersedia", note: "Tersedia Paket 100-200 Mbps" },
-  { id: "cov-batulayar", areaName: "Batu Layar & Senggigi", status: "terbatas", note: "Slot Pemancar Terbatas" },
-  { id: "cov-gerung", areaName: "Gerung & Kediri (Lobar)", status: "terbatas", note: "Survey Titik Lokasi Cepat" },
-  { id: "cov-prayalobar", areaName: "Praya & Sekitarnya", status: "segera", note: "Pemasangan Tower Baru Segera Hadir" }
+  { id: "cov-mataram", areaName: "Mataram & Selaparang", status: "tersedia", note: "Sinyal Penuh AirPro • Pasang 1x24 Jam", lat: -8.5833, lng: 116.1167, radiusKm: 8 },
+  { id: "cov-ampenan", areaName: "Ampenan & Sekarbela", status: "tersedia", note: "Tercover Pemancar Utama", lat: -8.5758, lng: 116.0772, radiusKm: 7 },
+  { id: "cov-cakra", areaName: "Cakranegara & Sandubaya", status: "tersedia", note: "Tersedia Paket 100-200 Mbps", lat: -8.5875, lng: 116.1365, radiusKm: 8 },
+  { id: "cov-batulayar", areaName: "Batu Layar & Senggigi", status: "terbatas", note: "Slot Pemancar Terbatas", lat: -8.5236, lng: 116.0686, radiusKm: 9 },
+  { id: "cov-gerung", areaName: "Gerung & Kediri (Lobar)", status: "terbatas", note: "Survey Titik Lokasi Cepat", lat: -8.6852, lng: 116.1258, radiusKm: 9 },
+  { id: "cov-prayalobar", areaName: "Praya & Sekitarnya", status: "segera", note: "Pemasangan Tower Baru Segera Hadir", lat: -8.7058, lng: 116.2703, radiusKm: 10 }
 ];
 
 async function readJsonSafe(filePath, defaultVal) {
@@ -2072,6 +2080,68 @@ app.post("/api/admin/coverage", verifyAdmin, async (req, res) => {
     await fs.mkdir(path.dirname(COVERAGE_AREAS_FILE), { recursive: true });
     await fs.writeFile(COVERAGE_AREAS_FILE, JSON.stringify(areas, null, 2), "utf-8");
     return res.json({ success: true, areas });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get("/api/admin/coverage", verifyAdmin, async (req, res) => {
+  const areas = await readJsonSafe(COVERAGE_AREAS_FILE, DEFAULT_COVERAGE_AREAS);
+  return res.json({ success: true, areas });
+});
+
+app.get("/api/broadcasts", async (req, res) => {
+  const items = await readJsonSafe(BROADCAST_ANNOUNCEMENTS_FILE, []);
+  return res.json({ success: true, items: Array.isArray(items) ? items : [] });
+});
+
+app.post("/api/admin/broadcasts", verifyAdmin, async (req, res) => {
+  try {
+    const { items } = req.body || {};
+    if (!Array.isArray(items)) return res.status(400).json({ success: false, message: "Array items wajib diisi." });
+    await fs.mkdir(path.dirname(BROADCAST_ANNOUNCEMENTS_FILE), { recursive: true });
+    await fs.writeFile(BROADCAST_ANNOUNCEMENTS_FILE, JSON.stringify(items, null, 2), "utf-8");
+    return res.json({ success: true, items });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post("/api/account/loyalty-redeem", async (req, res) => {
+  try {
+    const { ticketId, redemption, turboBoostRequest } = req.body || {};
+    const cleanTicket = String(ticketId || "").trim().toUpperCase();
+    if (!cleanTicket || !redemption) {
+      return res.status(400).json({ success: false, message: "ticketId dan redemption wajib diisi." });
+    }
+    const list = await readRegistrations();
+    const idx = list.findIndex(r => String(r.ticketId || "").toUpperCase() === cleanTicket);
+    if (idx === -1) return res.status(404).json({ success: false, message: "Pelanggan tidak ditemukan." });
+
+    const existing = Array.isArray(list[idx].loyaltyRedemptions) ? list[idx].loyaltyRedemptions : [];
+    list[idx].loyaltyRedemptions = [redemption, ...existing].slice(0, 50);
+    if (turboBoostRequest) {
+      list[idx].turboBoostRequest = turboBoostRequest;
+    }
+    list[idx].updatedAt = new Date().toISOString();
+    await saveRegistrations(list);
+    return res.json({ success: true, data: list[idx] });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post("/api/admin/loyalty/turbo-boost", verifyAdmin, async (req, res) => {
+  try {
+    const { ticketId, turboBoostRequest } = req.body || {};
+    const cleanTicket = String(ticketId || "").trim().toUpperCase();
+    const list = await readRegistrations();
+    const idx = list.findIndex(r => String(r.ticketId || "").toUpperCase() === cleanTicket);
+    if (idx === -1) return res.status(404).json({ success: false, message: "Pelanggan tidak ditemukan." });
+    list[idx].turboBoostRequest = turboBoostRequest || null;
+    list[idx].updatedAt = new Date().toISOString();
+    await saveRegistrations(list);
+    return res.json({ success: true, data: list[idx] });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
